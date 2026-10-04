@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panduan Pemakaian — GudangKu by iNOX</title><style>
+:root{--biru:#1b4b8f;--garis:#dbe2ea;--lembut:#64748b}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+     margin:0;padding:22px;color:#16202e;line-height:1.65;max-width:820px;margin:0 auto;
+     background:#fff;font-size:15px}
+h1{font-size:26px;color:var(--biru);border-bottom:3px solid var(--biru);padding-bottom:10px;margin-top:0}
+h2{font-size:21px;color:var(--biru);margin-top:34px;padding-top:14px;border-top:1px solid var(--garis)}
+a{color:var(--biru);text-decoration:none;border-bottom:1px dotted var(--biru)}
+a:active{background:#eef3fa}
+h3{font-size:17px;margin-top:24px;color:#1e3a5f}
+h4{font-size:15px;margin-top:18px}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+th{background:#eef3fa;text-align:left;padding:9px 10px;border:1px solid var(--garis);font-weight:700}
+td{padding:9px 10px;border:1px solid var(--garis);vertical-align:top}
+tr:nth-child(even) td{background:#fafcff}
+pre{background:#f4f7fb;border:1px solid var(--garis);border-left:4px solid var(--biru);
+    border-radius:7px;padding:13px;overflow-x:auto;font-size:13px;line-height:1.55}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+     background:#eef3fa;padding:2px 6px;border-radius:4px;font-size:13px}
+pre code{background:none;padding:0}
+ul,ol{margin:10px 0;padding-left:24px}
+li{margin:5px 0}
+hr{border:0;border-top:1px solid var(--garis);margin:26px 0}
+blockquote{margin:14px 0;padding:11px 16px;background:#fffbeb;border-left:4px solid #f59e0b;border-radius:0 7px 7px 0}
+p{margin:10px 0}
+strong{color:#0f172a}
+@media print{
+  body{padding:0;font-size:12px}
+  h2{page-break-after:avoid}
+  table,pre{page-break-inside:avoid}
+}
+</style></head>
+<body><h2 id="panduan-pemakaian-gudangku-by-inox">📘 Panduan Pemakaian — GudangKu by iNOX</h2>
+<p>Panduan lengkap untuk pengguna gudang. Ikuti urutannya.</p>
+<hr>
+<h3 id="daftar-isi">Daftar Isi</h3>
+<ol>
+<li><a href="#1-memulai">Memulai</a></li>
+<li><a href="#2-menyiapkan-gudang">Menyiapkan Gudang (sekali saja)</a></li>
+<li><a href="#3-pekerjaan-harian">Pekerjaan Harian</a></li>
+<li><a href="#4-opname">Opname (Hitung Fisik)</a></li>
+<li><a href="#5-label-qr">Cetak &amp;amp; Pakai Label QR</a></li>
+<li><a href="#6-hak-akses">Hak Akses &amp;amp; Pengguna</a></li>
+<li><a href="#7-laporan">Laporan &amp;amp; Pengecekan</a></li>
+</ol>
+<p>7b. <a href="#7b-bandingkan-dengan-inox">Bandingkan dengan iNOX</a></p>
+<p>7c. <a href="#7c-peta-rak--pemetaan-barang">Peta Rak &amp;amp; Pemetaan Barang</a></p>
+<ol>
+<li><a href="#8-perawatan">Perawatan &amp;amp; Backup</a></li>
+<li><a href="#9-kalau-ada-masalah">Kalau Ada Masalah</a></li>
+</ol>
+<hr>
+<h3 id="1-memulai">1. Memulai</h3>
+<h4 id="cara-buka-aplikasi">Cara Buka Aplikasi</h4>
+<ol>
+<li>Buka <strong>Files</strong> di iPhone</li>
+<li>Masuk ke folder <strong>Minis → iNOX → gudangku</strong></li>
+<li>Ketuk file <strong><code>index.html</code></strong></li>
+<li>Pilih <strong>Buka di Safari</strong></li>
+</ol>
+<p>&gt; ⚠️ <strong>Jangan buka dari dalam aplikasi chat</strong> — tampilannya tidak muncul sempurna. Harus lewat Safari.</p>
+<h4 id="login-pertama-kali">Login Pertama Kali</h4>
+<table><thead><tr><th>Kolom</th><th>Isi</th></tr></thead><tbody>
+<tr><td>Nama Pengguna</td><td><code>admin</code></td></tr>
+<tr><td>PIN</td><td><code>1234</code></td></tr>
+</tbody></table>
+<p><strong>Segera ganti PIN</strong> setelah masuk:</p>
+<p><code>Menu ☰ → Pengaturan → Ganti PIN</code></p>
+<h4 id="mengenal-layar">Mengenal Layar</h4>
+<pre><code>
+┌──────────────────────────────────────┐
+│ ☰   GudangKu          KWSN · Mega Mas│  ← lokasi aktif
+├──────────────────────────────────────┤
+│                                      │
+│   Isi halaman yang sedang dibuka     │
+│                                      │
+└──────────────────────────────────────┘
+</code></pre>
+<p>Tekan <strong>☰</strong> (kiri atas) untuk membuka menu.</p>
+<hr>
+<h3 id="2-menyiapkan-gudang">2. Menyiapkan Gudang</h3>
+<p>Kerjakan <strong>sekali saja</strong> di awal. Tidak perlu diulang.</p>
+<h4 id="urutan-yang-benar">Urutan yang Benar</h4>
+<pre><code>
+1. Buat Lokasi  →  2. Buat Zona  →  3. Buat Rak  →  4. Impor Produk
+</code></pre>
+<p>&gt; ⚠️ <strong>Jangan dibalik.</strong> Produk harus sudah punya rak sebelum bisa ditempatkan.</p>
+<hr>
+<h4 id="langkah-2-1-buat-lokasi">Langkah 2.1 — Buat Lokasi</h4>
+<p><strong>Menu ☰ → 🗄️ Master Rak → tab &quot;Lokasi&quot;</strong></p>
+<table><thead><tr><th>Kolom</th><th>Isi</th><th>Contoh</th></tr></thead><tbody>
+<tr><td>Nama Lokasi</td><td>Nama cabang</td><td><code>Mega Mas</code></td></tr>
+<tr><td>Kode</td><td>Singkatan</td><td><code>KWSN</code></td></tr>
+</tbody></table>
+<p>Klik <strong>Tambah Lokasi</strong>.</p>
+<p><strong>Lakukan untuk setiap cabang</strong> yang akan dipakai, misalnya:</p>
+<ul>
+<li>Mega Mas → <code>KWSN</code></li>
+<li>MC Donald Warehouse → <code>MDC</code></li>
+<li>Sinindian Kotamobagu → <code>SDNKG</code></li>
+<li>Waibulan Lelilef → <code>LLF</code></li>
+</ul>
+<hr>
+<h4 id="langkah-2-2-buat-zona">Langkah 2.2 — Buat Zona</h4>
+<p><strong>Menu ☰ → 🗄️ Master Rak → tab &quot;Zona&quot;</strong></p>
+<p>Zona = pengelompokan besar di dalam gudang.</p>
+<table><thead><tr><th>Kolom</th><th>Isi</th><th>Contoh</th></tr></thead><tbody>
+<tr><td>Lokasi</td><td>Pilih lokasi</td><td><code>Mega Mas</code></td></tr>
+<tr><td>Nama Zona</td><td>Kelompok barang</td><td><code>Battery</code></td></tr>
+<tr><td>Kode</td><td>Singkatan</td><td><code>B</code></td></tr>
+</tbody></table>
+<p>Klik <strong>Tambah Zona</strong>.</p>
+<p><strong>Contoh zona yang biasa dipakai:</strong></p>
+<table><thead><tr><th>Zona</th><th>Isi</th><th>Kode</th></tr></thead><tbody>
+<tr><td>LCD / Touchscreen</td><td>Semua layar</td><td><code>A</code></td></tr>
+<tr><td>Battery</td><td>Semua baterai</td><td><code>B</code></td></tr>
+<tr><td>Sparepart &amp; Flex</td><td>Komponen kecil</td><td><code>C</code></td></tr>
+<tr><td>Aksesoris</td><td>Kabel, charger, casing</td><td><code>D</code></td></tr>
+<tr><td>Barang Servis</td><td>Barang tunggu ambil</td><td><code>E</code></td></tr>
+<tr><td>Barang Rusak</td><td>Retur &amp; rusak</td><td><code>F</code></td></tr>
+</tbody></table>
+<p>&gt; 💡 <strong>Bebas dikustom.</strong> Ini cuma saran. Sesuaikan dengan gudang Anda.</p>
+<hr>
+<h4 id="langkah-2-3-buat-rak">Langkah 2.3 — Buat Rak</h4>
+<p><strong>Menu ☰ → 🗄️ Master Rak → tab &quot;Rak&quot;</strong></p>
+<table><thead><tr><th>Kolom</th><th>Isi</th><th>Contoh</th></tr></thead><tbody>
+<tr><td>Zona</td><td>Pilih zona</td><td><code>Battery</code></td></tr>
+<tr><td>Kode Rak</td><td>Nama fisik rak</td><td><code>B1</code></td></tr>
+<tr><td>Nama Rak</td><td>Keterangan</td><td><code>Rak Battery 1</code></td></tr>
+<tr><td>Jumlah Level</td><td>Berapa tingkat</td><td><code>4</code></td></tr>
+</tbody></table>
+<p>Klik <strong>Tambah Rak</strong>.</p>
+<p><strong>Kode rak yang dihasilkan otomatis:</strong></p>
+<pre><code>
+KWSN-B-B1
+ ↑    ↑ ↑
+ |    | └─ Kode rak
+ |    └─── Kode zona
+ └──────── Kode lokasi
+</code></pre>
+<p>&gt; 💡 Kalau rak punya <strong>kotak/bin</strong> di dalam level, tidak perlu diatur di sini — nanti diisi saat barang masuk.</p>
+<hr>
+<h4 id="langkah-2-4-impor-produk-massal">Langkah 2.4 — Impor Produk Massal</h4>
+<p><strong>Ini yang menghemat waktu.</strong> Jangan ketik satu-satu.</p>
+<p><strong>Menu ☰ → 📦 Produk → 📥 Impor Massal</strong></p>
+<h5 id="siapkan-datanya">Siapkan datanya:</h5>
+<ol>
+<li>Buka file <strong><code>impor-produk-kwsn.csv</code></strong> di Excel / Numbers</li>
+<li>Pilih semua baris <strong>termasuk baris judul</strong></li>
+<li><strong>Copy</strong></li>
+</ol>
+<h5 id="tempel-di-aplikasi">Tempel di aplikasi:</h5>
+<ol>
+<li>Ketuk kotak besar <strong>&quot;Tempel Data&quot;</strong></li>
+<li><strong>Paste</strong></li>
+<li>Klik <strong>👁 Pratinjau</strong></li>
+<li>Periksa: kolom terdeteksi benar? berapa baru?</li>
+<li>Kalau sudah benar → klik <strong>📥 Impor Sekarang</strong></li>
+</ol>
+<h5 id="hasilnya">Hasilnya:</h5>
+<pre><code>
+✅ Impor selesai
+779 produk baru · 0 diperbarui
+Total produk sekarang: 779
+</code></pre>
+<p>&gt; 💡 <strong>Impor ulang tidak menggandakan.</strong> SKU yang sudah ada otomatis diperbarui.</p>
+<h5 id="format-yang-didukung">Format yang didukung:</h5>
+<p>Semua ini dikenali otomatis:</p>
+<pre><code>
+SKU;Produk;Varian;Kategori         ← titik-koma (Excel Indonesia)
+SKU,Produk,Varian,Kategori         ← koma
+SKU	Produk	Varian	Kategori      ← tab (copy dari Excel)
+code,name,category,type            ← istilah Inggris
+Kode Barang, Nama Item, Tipe       ← istilah Indonesia lain
+</code></pre>
+<hr>
+<h3 id="3-pekerjaan-harian">3. Pekerjaan Harian</h3>
+<h4 id="3-1-mengisi-barang-masuk">3.1 Mengisi Barang Masuk</h4>
+<p><strong>Menu ☰ → 📥 Barang Masuk</strong></p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td><strong>Scan QR rak</strong> (atau pilih manual)</td></tr>
+<tr><td>2</td><td>Scan / ketik SKU produk di kolom &quot;Produk&quot;</td></tr>
+<tr><td>3</td><td>Pilih <strong>Level</strong></td></tr>
+<tr><td>4</td><td>Isi <strong>Kotak</strong> (kalau ada, kalau tidak biarkan kosong)</td></tr>
+<tr><td>5</td><td>Isi <strong>Jumlah</strong></td></tr>
+<tr><td>6</td><td>Isi <strong>No. Referensi</strong> (opsional)</td></tr>
+<tr><td>7</td><td>Klik <strong>Simpan Barang Masuk</strong></td></tr>
+</tbody></table>
+<p><strong>Hasil:</strong> stok bertambah, tercatat di riwayat.</p>
+<hr>
+<h4 id="3-2-mengeluarkan-barang">3.2 Mengeluarkan Barang</h4>
+<p><strong>Menu ☰ → 📤 Barang Keluar</strong></p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td><strong>Scan QR rak</strong> asal</td></tr>
+<tr><td>2</td><td>Scan / ketik SKU</td></tr>
+<tr><td>3</td><td>Pilih <strong>Jenis Keluar</strong></td></tr>
+<tr><td>4</td><td>Isi <strong>Jumlah</strong></td></tr>
+<tr><td>5</td><td>Isi <strong>Alasan</strong> ⚠️ <strong>WAJIB</strong></td></tr>
+<tr><td>6</td><td>Klik <strong>Simpan Barang Keluar</strong></td></tr>
+</tbody></table>
+<p><strong>Jenis keluar:</strong></p>
+<table><thead><tr><th>Jenis</th><th>Kapan dipakai</th></tr></thead><tbody>
+<tr><td>Penjualan</td><td>Barang terjual</td></tr>
+<tr><td>Servis / Teknisi</td><td>Diambil teknisi</td></tr>
+<tr><td>Rusak</td><td>Barang rusak</td></tr>
+<tr><td>Pindah Rak</td><td>(pakai menu Pindah Rak, bukan ini)</td></tr>
+</tbody></table>
+<p>&gt; ⚠️ <strong>Alasan wajib diisi.</strong> Ini yang mencegah barang hilang tanpa jejak.</p>
+<p>&gt; Contoh: <code>diambil teknisi Raffa - job sheet INX-2026/0142</code></p>
+<hr>
+<h4 id="3-3-pindah-rak-antar-rak">3.3 Pindah Rak (antar rak)</h4>
+<p><strong>Menu ☰ → ↔️ Pindah Rak</strong></p>
+<p>Dipakai kalau barang pindah dari <strong>satu rak ke rak lain</strong> di lokasi yang sama.</p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Scan QR <strong>rak asal</strong></td></tr>
+<tr><td>2</td><td><strong>Centang</strong> barang yang mau dipindah</td></tr>
+<tr><td>3</td><td>Isi jumlah (kalau sebagian)</td></tr>
+<tr><td>4</td><td>Scan QR <strong>rak tujuan</strong></td></tr>
+<tr><td>5</td><td>Klik <strong>Pindahkan Sekarang</strong></td></tr>
+</tbody></table>
+<p><strong>Yang terjadi:</strong> stok berkurang di rak asal, bertambah di rak tujuan — <strong>sekaligus</strong>. Tidak ada selisih.</p>
+<p>&gt; 💡 Level &amp; kotak <strong>dipertahankan</strong>. Kalau barang dari Level 2, tetap di Level 2.</p>
+<hr>
+<h4 id="3-4-pindah-level-dalam-rak-yang-sama">3.4 Pindah Level (dalam rak yang sama)</h4>
+<p><strong>Menu ☰ → ↔️ Pindah Rak → panel &quot;🎯 Pindah Antar Level&quot;</strong></p>
+<p>Dipakai kalau rak bertingkat dan barang mau digeser naik/turun level.</p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Scan QR rak</td></tr>
+<tr><td>2</td><td>Lihat isi per level</td></tr>
+<tr><td>3</td><td>Klik <strong>Pilih</strong> pada barang</td></tr>
+<tr><td>4</td><td>Tentukan <strong>Level Tujuan</strong></td></tr>
+<tr><td>5</td><td>Isi <strong>Kotak Tujuan</strong> (kalau ada)</td></tr>
+<tr><td>6</td><td>Klik <strong>Pindahkan ke Level Tujuan</strong></td></tr>
+</tbody></table>
+<p><strong>Tampilan isi rak:</strong></p>
+<pre><code>
+Level 1                    45 pcs
+  Battery 13 LF PP         45 pcs  [Pilih]
+Level 2             35 pcs · 2 kotak
+  📦 Kotak A               15 pcs
+    Battery 13 LF PP       15 pcs  [Pilih]
+  📦 Kotak B               20 pcs
+    Battery 13 Pro BR P    20 pcs  [Pilih]
+Level 3             30 pcs · 1 kotak
+  📦 Kotak C               30 pcs
+    Battery 13 LF PP       30 pcs  [Pilih]
+Level 4            — kosong —
+</code></pre>
+<hr>
+<h4 id="3-5-transfer-antar-cabang">3.5 Transfer Antar Cabang</h4>
+<p><strong>Menu ☰ → 🔁 Transfer Antar Lokasi</strong></p>
+<p>Beda dengan pindah rak — ini <strong>antar cabang</strong>, jadi butuh <strong>2 langkah</strong>.</p>
+<h5 id="langkah-a-kirim">Langkah A — Kirim</h5>
+<table><thead><tr><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Pilih <strong>Dari Lokasi</strong> (terkunci ke lokasi Anda)</td></tr>
+<tr><td>2</td><td>Pilih <strong>Ke Lokasi</strong></td></tr>
+<tr><td>3</td><td>Klik <strong>+ Buat Transfer Baru</strong></td></tr>
+<tr><td>4</td><td>Tambahkan barang satu per satu</td></tr>
+<tr><td>5</td><td>Selesai — status jadi <strong>&quot;Dalam Transit&quot;</strong></td></tr>
+</tbody></table>
+<h5 id="langkah-b-terima-dilakukan-cabang-penerima">Langkah B — Terima (dilakukan cabang penerima)</h5>
+<table><thead><tr><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Buka menu Transfer</td></tr>
+<tr><td>2</td><td>Cari transfer yang statusnya <strong>&quot;Dalam Transit&quot;</strong></td></tr>
+<tr><td>3</td><td>Klik <strong>📥 Terima Barang</strong></td></tr>
+<tr><td>4</td><td><strong>Hitung fisik</strong> — ubah angka kalau tidak sesuai</td></tr>
+<tr><td>5</td><td>Klik <strong>✓ Konfirmasi Penerimaan</strong></td></tr>
+</tbody></table>
+<p><strong>Hasil:</strong></p>
+<ul>
+<li>Cocok → status <strong>&quot;Selesai&quot;</strong> ✅</li>
+<li>Beda → status <strong>&quot;Ada Selisih&quot;</strong> ⚠️ + masuk notifikasi</li>
+</ul>
+<p>&gt; ⚠️ <strong>Selalu hitung fisik.</strong> Jangan asal klik terima. Ini titik utama penangkap selisih.</p>
+<hr>
+<h3 id="4-opname">4. Opname</h3>
+<p>Opname = menghitung fisik barang dan membandingkan dengan catatan sistem.</p>
+<h4 id="mulai-sesi-opname">Mulai Sesi Opname</h4>
+<p><strong>Menu ☰ → 📋 Opname → &quot;+ Mulai Sesi Opname Baru&quot;</strong></p>
+<h4 id="cara-menghitung-mode-scan-bertambah-paling-cepat">Cara Menghitung — Mode Scan Bertambah ⭐⭐ (paling cepat)</h4>
+<p><strong>Menu ☰ → 📋 Opname → Lanjut Hitung → pilih mode &quot;📷 Scan bertambah&quot;</strong></p>
+<p><strong>Cara pakai:</strong></p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td><strong>Scan QR rak</strong></td></tr>
+<tr><td>2</td><td><strong>Tembak barcode barang</strong> berulang kali — tiap scan +1</td></tr>
+<tr><td>3</td><td>Selesai — tutup sesi</td></tr>
+</tbody></table>
+<p><strong>Tidak perlu ketik sama sekali.</strong> Sistem yang menghitung.</p>
+<pre><code>
+Tembak barang 1  →  fisik jadi 1
+Tembak lagi      →  fisik jadi 2
+Tembak lagi      →  fisik jadi 3
+...dan seterusnya
+</code></pre>
+<p>&gt; 💡 Sangat cepat: <strong>100 kali scan = 14 milidetik</strong>. Cocok untuk barang banyak.</p>
+<p><strong>Salah tembak?</strong> Tekan tombol <strong>↺ (reset)</strong> di baris barang → hitung ulang dari nol.</p>
+<h4 id="mode-manual-cadangan">Mode Manual (cadangan)</h4>
+<p>Kalau barcode tidak tersedia:</p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Pilih mode <strong>⌨️ Isi manual</strong></td></tr>
+<tr><td>2</td><td>Scan barcode / ketik SKU → baris tersorot</td></tr>
+<tr><td>3</td><td>Ketik jumlah fisik</td></tr>
+<tr><td>4</td><td>Tekan Enter</td></tr>
+</tbody></table>
+<p><strong>Kursor otomatis balik ke kolom scan</strong> — siap barang berikutnya.</p>
+<h4 id="tanda-hasil">Tanda Hasil</h4>
+<table><thead><tr><th>Tanda</th><th>Arti</th></tr></thead><tbody>
+<tr><td>🟠 <strong>Oranye</strong></td><td>Barang sedang dihitung</td></tr>
+<tr><td>🟢 <strong>Hijau + ✓ cocok</strong></td><td>Fisik sama dengan sistem</td></tr>
+<tr><td>🔴 <strong>Merah + (−5)</strong></td><td>Ada selisih</td></tr>
+<tr><td>⚠️ <strong>&quot;tidak terdaftar di rak ini&quot;</strong></td><td>Barang ada di rak lain — mungkin salah taruh</td></tr>
+</tbody></table>
+<p><strong>Ringkasan berjalan</strong> tampil di bawah daftar:</p>
+<pre><code>
+📋 Sudah dihitung: 12 dari 22 barang · ✅ 10 cocok · ⚠️ 2 selisih
+</code></pre>
+<h4 id="jadwal-opname-yang-disarankan">Jadwal Opname yang Disarankan</h4>
+<table><thead><tr><th>Frekuensi</th><th>Cakupan</th><th>Siapa</th></tr></thead><tbody>
+<tr><td><strong>Harian</strong></td><td>10 SKU terlaris</td><td>Staf gudang</td></tr>
+<tr><td><strong>Mingguan</strong></td><td>1 zona</td><td>Kepala gudang</td></tr>
+<tr><td><strong>Bulanan</strong></td><td>Per kategori (mis. semua battery)</td><td>Kepala gudang</td></tr>
+<tr><td><strong>Kuartalan</strong></td><td>Seluruh lokasi</td><td>Admin</td></tr>
+</tbody></table>
+<p>&gt; 💡 <strong>Kecil tapi sering</strong> jauh lebih akurat daripada setahun sekali besar-besaran.</p>
+<h4 id="tutup-sesi">Tutup Sesi</h4>
+<p>Setelah selesai, klik <strong>✓ Tutup Sesi</strong>. Sistem tunjukkan ringkasan selisih.</p>
+<h4 id="atur-pengingat-otomatis">Atur Pengingat Otomatis</h4>
+<p><strong>Menu ☰ → 🔔 Notifikasi → bagian &quot;Jadwal Opname&quot;</strong></p>
+<p>Isi nama jadwal, frekuensi, cakupan → sistem akan mengingatkan saat jatuh tempo.</p>
+<hr>
+<h3 id="5-label-qr">5. Label QR</h3>
+<p>Tujuan: staf <strong>scan</strong> QR yang nempel di rak, bukan pilih manual. Mengurangi salah input.</p>
+<h4 id="cetak-label">Cetak Label</h4>
+<p><strong>Menu ☰ → 🏷️ Cetak Label Rak</strong></p>
+<table><thead><tr><th>Langkah</th><th>Yang Dilakukan</th></tr></thead><tbody>
+<tr><td>1</td><td>Pilih <strong>Rak</strong></td></tr>
+<tr><td>2</td><td>Pilih <strong>Ukuran</strong></td></tr>
+<tr><td>3</td><td>Klik <strong>🖨 Cetak Label Ini</strong></td></tr>
+<tr><td>4</td><td>Layar cetak muncul → Print</td></tr>
+</tbody></table>
+<p><strong>Ukuran tersedia:</strong></p>
+<table><thead><tr><th>Ukuran</th><th>Cocok untuk</th></tr></thead><tbody>
+<tr><td>Kecil (5 cm)</td><td>Rak kecil / sempit</td></tr>
+<tr><td>Sedang (7 cm)</td><td>Umum — paling sering dipakai</td></tr>
+<tr><td>Besar (10 cm)</td><td>Rak besar, mudah dilihat</td></tr>
+</tbody></table>
+<h4 id="cetak-semua-sekaligus">Cetak Semua Sekaligus</h4>
+<p>Klik <strong>🖨 Cetak Semua</strong> — satu lembar berisi label semua rak.</p>
+<h4 id="cara-tempel">Cara Tempel</h4>
+<ol>
+<li>Cetak</li>
+<li><strong>Laminating</strong> atau lapisi lakban bening</li>
+<li>Tempel di rak fisik, posisi mudah dijangkau</li>
+<li>Pastikan QR tidak tertekuk/tergores</li>
+</ol>
+<h4 id="scan-dengan-scanner-bluetooth">Scan dengan Scanner Bluetooth</h4>
+<p><strong>Persiapan sekali:</strong></p>
+<ol>
+<li>Nyalakan scanner</li>
+<li>Pair lewat <strong>Pengaturan Bluetooth</strong> di iPhone</li>
+<li>Pastikan mode <strong>keyboard-wedge</strong> (default hampir semua scanner)</li>
+</ol>
+<p><strong>Cara pakai:</strong></p>
+<ol>
+<li>Buka menu yang butuh rak (Barang Masuk / Keluar / Pindah)</li>
+<li>Kolom scan <strong>otomatis siap</strong> — tidak perlu ketuk</li>
+<li>Arahkan scanner ke QR di rak</li>
+<li>Tekan pelatuk — <strong>rak terisi sendiri</strong></li>
+</ol>
+<p>&gt; 💡 QR yang bisa dibaca: <code>KWSN-B-B1</code>, <code>B1</code>, atau <code>kwsn-b-b1</code> — semuanya dikenali.</p>
+<hr>
+<h3 id="6-hak-akses">6. Hak Akses</h3>
+<h4 id="peran-pengguna">Peran Pengguna</h4>
+<table><thead><tr><th>Peran</th><th>Bisa apa</th><th>Lingkup</th></tr></thead><tbody>
+<tr><td><strong>Admin</strong></td><td>Semua, termasuk hapus</td><td>Semua lokasi</td></tr>
+<tr><td><strong>Kepala Gudang</strong></td><td>Lihat, tambah, ubah</td><td>Lokasinya saja</td></tr>
+<tr><td><strong>Staf Gudang</strong></td><td>Lihat, tambah, ubah</td><td>Lokasinya saja</td></tr>
+</tbody></table>
+<p>&gt; 💡 Yang <strong>tidak bisa</strong> dilakukan staf: <strong>menghapus</strong> data.</p>
+<p>&gt; Staf <strong>bisa</strong> pindah barang — itu pekerjaan harian.</p>
+<h4 id="tambah-pengguna">Tambah Pengguna</h4>
+<p><strong>Menu ☰ → 🔐 Hak Akses</strong></p>
+<table><thead><tr><th>Kolom</th><th>Isi</th></tr></thead><tbody>
+<tr><td>Nama</td><td><code>Uzan</code></td></tr>
+<tr><td>Nama Pengguna</td><td><code>uzan</code></td></tr>
+<tr><td>PIN</td><td>min. 4 angka</td></tr>
+<tr><td>Peran</td><td>Pilih</td></tr>
+<tr><td>Lokasi</td><td>Centang yang boleh diakses</td></tr>
+<tr><td>Akses</td><td>Otomatis mengikuti peran</td></tr>
+</tbody></table>
+<p>Klik <strong>Tambah Pengguna</strong>.</p>
+<h4 id="lupa-pin">Lupa PIN</h4>
+<p>Admin bisa reset: <strong>🔐 Hak Akses → cari pengguna → 🔑 Reset PIN</strong></p>
+<hr>
+<h3 id="7-laporan">7. Laporan</h3>
+<p><strong>Menu ☰ → 📊 Laporan</strong></p>
+<h4 id="yang-bisa-dilihat">Yang Bisa Dilihat</h4>
+<table><thead><tr><th>Laporan</th><th>Isi</th></tr></thead><tbody>
+<tr><td><strong>Ringkasan</strong></td><td>Total unit, jumlah SKU, rak terisi</td></tr>
+<tr><td><strong>Selisih Opname</strong></td><td>Daftar barang yang tidak cocok</td></tr>
+<tr><td><strong>Isi Per Rak</strong></td><td>Barang apa saja di tiap rak</td></tr>
+<tr><td><strong>🩺 Cek Konsistensi</strong></td><td>Deteksi data cacat</td></tr>
+</tbody></table>
+<h4 id="cek-konsistensi-pakai-rutin">🩺 Cek Konsistensi — Pakai Rutin!</h4>
+<p><strong>Klik &quot;Periksa&quot;</strong> untuk mendeteksi:</p>
+<ul>
+<li>Qty negatif atau rusak</li>
+<li>Posisi menunjuk produk/rak yang sudah dihapus</li>
+<li>Level melebihi kapasitas rak</li>
+<li>Ketidakcocokan angka</li>
+</ul>
+<p><strong>Kalau ada masalah:</strong> klik <strong>&quot;Bersihkan&quot;</strong> untuk menghapus data cacat.</p>
+<p>&gt; 💡 <strong>Jalankan cek ini setiap minggu.</strong> Ini deteksi dini sebelum selisih membesar.</p>
+<h4 id="ekspor">Ekspor</h4>
+<p>Setiap laporan bisa diekspor ke <strong>Excel/CSV</strong> untuk diolah lebih lanjut.</p>
+<hr>
+<h3 id="7b-bandingkan-dengan-inox">7b. Bandingkan dengan iNOX</h3>
+<p><strong>Menu ☰ → 🔍 Bandingkan iNOX</strong></p>
+<p>Tujuan: membandingkan <strong>stok resmi di iNOX</strong> dengan <strong>hasil hitung fisik</strong> Anda.</p>
+<p>&gt; ⚠️ GudangKu <strong>tidak mengubah</strong> data iNOX. Ini hanya alat pembanding.</p>
+<h4 id="langkah-1-ekspor-dari-inox">Langkah 1 — Ekspor dari iNOX</h4>
+<ol>
+<li>Buka iNOX → menu <strong>Produk</strong></li>
+<li><strong>Filter lokasi</strong> ke cabang yang mau diopname (mis. KWSN)</li>
+<li>Klik <strong>Ekspor ke Excel</strong></li>
+<li>Buka file-nya, <strong>pilih semua baris termasuk judul</strong>, lalu <strong>Copy</strong></li>
+</ol>
+<h4 id="langkah-2-impor-ke-gudangku">Langkah 2 — Impor ke GudangKu</h4>
+<p><strong>Satu kali tempel, semua terisi:</strong></p>
+<ol>
+<li>GudangKu → menu <strong>🔍 Bandingkan iNOX</strong></li>
+<li>Pilih <strong>Lokasi / Cabang</strong> (mis. KWSN)</li>
+<li><strong>Tempel</strong> data di kotak besar</li>
+<li>Klik <strong>👁 Pratinjau</strong> — cek: berapa produk baru, berapa unit</li>
+<li>Klik <strong>📥 Impor Sekarang</strong></li>
+</ol>
+<p><strong>Yang otomatis terisi:</strong></p>
+<table><thead><tr><th>Yang Diisi</th><th>Keterangan</th></tr></thead><tbody>
+<tr><td><strong>Master produk</strong></td><td>Produk baru langsung ditambahkan</td></tr>
+<tr><td><strong>Stok sistem cabang</strong></td><td>Angka resmi iNOX untuk lokasi itu</td></tr>
+<tr><td><strong>Siap opname</strong></td><td>Langsung bisa dipakai di menu Opname</td></tr>
+</tbody></table>
+<p><strong>Yang dikenali otomatis:</strong> kolom <code>SKU</code>, <code>Produk</code>, <code>Varian</code>, <code>Stok (Pc)</code>, <code>Kategori</code></p>
+<p>&gt; 💡 Impor ulang akan <strong>mengganti</strong> data lama untuk lokasi itu, bukan menumpuk.</p>
+<p>&gt; Produk yang sudah ada <strong>tidak digandakan</strong>.</p>
+<h4 id="cek-status-semua-cabang">Cek Status Semua Cabang</h4>
+<p>Di halaman yang sama ada kartu <strong>📊 Data Tersimpan per Cabang</strong>:</p>
+<pre><code>
+KWSN   Mega Mas             779 produk · 2.193 unit   ✓
+MDC    MC Donald Warehouse  ⚠️ belum ada data          —
+SDNKG  Sinindian Kotagoban  ⚠️ belum ada data          —
+LLF    Waibulan Lelilef     ⚠️ belum ada data          —
+</code></pre>
+<p>Langsung terlihat cabang mana yang sudah diisi dan mana yang belum.</p>
+<h4 id="langkah-3-hitung-fisik">Langkah 3 — Hitung Fisik</h4>
+<p>Lakukan opname seperti biasa (menu 📋 Opname), pakai <strong>scan barcode</strong>.</p>
+<h4 id="langkah-4-bandingkan">Langkah 4 — Bandingkan</h4>
+<ol>
+<li>Kembali ke menu <strong>🔍 Bandingkan iNOX</strong></li>
+<li>Klik <strong>Bandingkan</strong></li>
+</ol>
+<p><strong>Hasilnya:</strong></p>
+<pre><code>
+⚠️ Ada selisih
+Cocok: 1 · Selisih: 1
+Belum dihitung: 1 dari 3 produk
+
+Battery iPhone 13 — LF PP        -5
+INX1033-6  iNOX: 75 · fisik: 70
+
+Battery iPhone 13 Pro — BR P      0
+INX1035-3  iNOX: 22 · fisik: 22
+</code></pre>
+<h4 id="langkah-5-ekspor-tindak-lanjut">Langkah 5 — Ekspor &amp; Tindak Lanjut</h4>
+<p>Klik <strong>⬇ Ekspor CSV</strong> → dapat file berisi daftar selisih.</p>
+<p>Pakai file itu untuk membenahi data di iNOX.</p>
+<h4 id="perbandingan-dengan-lokasi-lain">Perbandingan dengan Lokasi Lain</h4>
+<p>Bisa impor <strong>beberapa lokasi sekaligus</strong> — datanya terpisah per lokasi.</p>
+<p>Impor KWSN, lalu MDC, lalu SDNKG — masing-masing tersimpan sendiri.</p>
+<hr>
+<h3 id="7c-peta-rak-pemetaan-barang">7c. Peta Rak &amp; Pemetaan Barang</h3>
+<p><strong>Menu ☰ → 🗺️ Peta Rak</strong></p>
+<h4 id="buat-rak-banyak-sekaligus">Buat Rak Banyak Sekaligus</h4>
+<p>Struktur standar otomatis untuk satu cabang:</p>
+<table><thead><tr><th>Zona</th><th>Kode</th><th>Rak</th><th>Level</th></tr></thead><tbody>
+<tr><td>LCD / Touchscreen</td><td>A</td><td>A1–A10</td><td>5</td></tr>
+<tr><td>Battery</td><td>B</td><td>B1–B10</td><td>4</td></tr>
+<tr><td>Sparepart &amp; Flex</td><td>C</td><td>C1–C20</td><td>6</td></tr>
+<tr><td>Aksesoris</td><td>D</td><td>D1–D8</td><td>3</td></tr>
+</tbody></table>
+<p>Klik <strong>⚡ Buat Struktur Standar</strong> → <strong>48 rak</strong> langsung dibuat.</p>
+<p>&gt; 💡 Jalankan sekali per cabang. Rak yang sudah ada akan dilewati.</p>
+<h4 id="lihat-peta-rak">Lihat Peta Rak</h4>
+<pre><code>
+KWSN-A-A1                    17 pcs
+  Lcd iPhone 12 — JK          17 pcs
+KWSN-A-A2                    kosong
+KWSN-B-B1                    75 pcs
+  Battery iPhone 13 — LF PP   75 pcs
+KWSN-B-B2                    22 pcs
+  Battery iPhone 13 Pro       22 pcs
+</code></pre>
+<p><strong>Tombol:</strong></p>
+<ul>
+<li><strong>Tampilkan hanya yang kosong</strong> — untuk tahu rak mana yang belum dipakai</li>
+<li><strong>Cari rak / SKU</strong> — cari cepat</li>
+</ul>
+<hr>
+<h4 id="memetakan-barang-ke-rak">🎯 Memetakan Barang ke Rak</h4>
+<p>Ada <strong>2 cara</strong>. Pilih yang paling pas.</p>
+<h5 id="cara-1-petakan-sambil-opname-disarankan">Cara 1 — Petakan Sambil Opname ⭐ (disarankan)</h5>
+<p>Paling praktis: sekalian saat menghitung fisik.</p>
+<pre><code>
+1. Menu 📋 Opname → Lanjut Hitung
+2. Scan barcode barang
+3. Kalau barang BELUM punya rak → muncul tanya:
+   ┌─────────────────────────────┐
+   │ 📍 Taruh Battery iPhone 13  │
+   │                             │
+   │ Scan QR Rak: [_____]        │
+   │ Rak: [KWSN-B-B1 ▼]          │
+   │ Jumlah Fisik: [75]          │
+   │ [✓ Petakan &amp; Hitung]        │
+   └─────────────────────────────┘
+4. Scan QR rak → isi jumlah → Petakan
+5. Sekali isi, tersimpan permanen
+</code></pre>
+<p>&gt; 💡 Sekali dipetakan, barang berikutnya di rak sama lebih cepat.</p>
+<h5 id="cara-2-impor-dengan-kolom-rak">Cara 2 — Impor dengan Kolom RAK</h5>
+<p>Kalau Anda sudah tahu rak mana untuk tiap barang:</p>
+<pre><code>
+SKU;Produk;Varian;Kategori;Stok (Pc);RAK
+INX1033-6;Battery iPhone 13;LF PP;SPAREPART;75;B1
+INX1035-3;Battery iPhone 13 Pro;BR P;SPAREPART;22;B2
+INX0992-2;Lcd iPhone 12;JK;SPAREPART;17;A1
+</code></pre>
+<p>Tambahkan kolom <strong><code>RAK</code></strong> → impor → <strong>otomatis dipetakan</strong>.</p>
+<p><strong>Format kode rak yang dikenali:</strong></p>
+<table><thead><tr><th>Yang Ditulis</th><th>Dikenali</th></tr></thead><tbody>
+<tr><td><code>B1</code></td><td>✅ kode rak saja</td></tr>
+<tr><td><code>KWSN-B-B1</code></td><td>✅ label lengkap</td></tr>
+<tr><td><code>kwsn-b-b1</code></td><td>✅ huruf kecil</td></tr>
+<tr><td><code>ZZZ-99</code></td><td>❌ dilaporkan &quot;rak tidak ditemukan&quot;</td></tr>
+</tbody></table>
+<p>Setelah impor, hasilnya dilaporkan:</p>
+<pre><code>
+✅ 4 produk · 3 dipetakan · 1 rak tidak ditemukan
+</code></pre>
+<hr>
+<h3 id="8-perawatan">8. Perawatan</h3>
+<h4 id="backup-wajib-rutin">Backup — WAJIB RUTIN ⚠️</h4>
+<p><strong>Menu ☰ → ⚙️ Pengaturan → ⬇ Ekspor Semua Data (JSON)</strong></p>
+<p>File akan diunduh. Simpan di:</p>
+<ul>
+<li>iCloud Drive</li>
+<li>Google Drive</li>
+<li>Kirim ke diri sendiri lewat WhatsApp/Email</li>
+</ul>
+<p><strong>Jadwal backup yang disarankan:</strong></p>
+<table><thead><tr><th>Frekuensi</th><th>Kapan</th></tr></thead><tbody>
+<tr><td><strong>Harian</strong></td><td>Setelah jam kerja tutup</td></tr>
+<tr><td><strong>Mingguan</strong></td><td>Simpan salinan di tempat lain</td></tr>
+<tr><td><strong>Sebelum opname</strong></td><td>Wajib!</td></tr>
+</tbody></table>
+<p>&gt; ⚠️ <strong>Data disimpan di HP saja.</strong> Kalau cache browser dibersihkan atau HP hilang — data ikut hilang. Backup bukan opsional.</p>
+<h4 id="restore-dari-backup">Restore dari Backup</h4>
+<p><strong>Pengaturan → kotak &quot;Impor Data&quot; → tempel isi JSON → ⬆ Impor</strong></p>
+<h4 id="reset-hati-hati">Reset (Hati-hati!)</h4>
+<p><strong>Pengaturan → 🗑 Reset Semua Data</strong> — menghapus SEMUA data. Tidak bisa dibatalkan.</p>
+<hr>
+<h3 id="9-kalau-ada-masalah">9. Kalau Ada Masalah</h3>
+<h4 id="aplikasi-tidak-tampil-layar-kosong">Aplikasi tidak tampil (layar kosong)</h4>
+<p><strong>Penyebab:</strong> dibuka dari dalam chat, bukan Safari.</p>
+<p><strong>Solusi:</strong> buka lewat <strong>Files → Minis/iNOX/gudangku → index.html → Safari</strong>.</p>
+<h4 id="data-tidak-berubah-setelah-update">Data tidak berubah setelah update</h4>
+<p><strong>Penyebab:</strong> browser masih pakai versi lama (cache).</p>
+<p><strong>Solusi:</strong> tutup tab, buka ulang. Atau tambahkan <code>?v=15</code> di akhir alamat.</p>
+<h4 id="stok-tidak-berkurang-setelah-barang-keluar">Stok tidak berkurang setelah barang keluar</h4>
+<p><strong>Cek:</strong> apakah barangnya ada di <strong>Level ≥2</strong>?</p>
+<p><strong>Solusi:</strong> jalankan <strong>Laporan → 🩺 Cek Konsistensi → Bersihkan</strong>.</p>
+<h4 id="qr-tidak-terbaca-scanner">QR tidak terbaca scanner</h4>
+<ol>
+<li>Pastikan QR <strong>tidak tertekuk/tergores</strong></li>
+<li>Cetak ulang dengan ukuran lebih besar</li>
+<li>Jauhkan/dekatkan scanner</li>
+<li>Pastikan lampu cukup terang</li>
+</ol>
+<h4 id="tidak-bisa-pindah-barang-di-lokasi-lain">Tidak bisa pindah barang di lokasi lain</h4>
+<p><strong>Ini memang aturan.</strong> Staf hanya bisa akses lokasi yang jadi haknya.</p>
+<p><strong>Solusi:</strong> minta Admin menambahkan lokasi di <strong>🔐 Hak Akses</strong>.</p>
+<h4 id="scanner-bluetooth-tidak-berfungsi">Scanner Bluetooth tidak berfungsi</h4>
+<ol>
+<li>Cek baterai scanner</li>
+<li>Cek koneksi Bluetooth di Pengaturan iPhone</li>
+<li>Pastikan mode <strong>keyboard-wedge</strong></li>
+<li>Coba ketik manual — kalau berhasil, masalahnya di scanner</li>
+</ol>
+<hr>
+<h3 id="ringkasan-alur-harian">📋 Ringkasan Alur Harian</h3>
+<pre><code>
+PAGI
+  ├─ Buka aplikasi → Login
+  ├─ Barang Masuk (kalau ada kiriman)
+  └─ Scan QR rak → isi barang
+
+SIANG
+  ├─ Barang Keluar (penjualan/servis) → scan rak + alasan
+  └─ Pindah rak/level (kalau perlu menata)
+
+SORE
+  ├─ Transfer ke cabang lain (kalau ada)
+  └─ Hitung fisik barang terjual
+
+AKHIR HARI
+  ├─ Laporan → Cek Konsistensi → Periksa
+  └─ Pengaturan → Ekspor Semua Data (BACKUP!)
+</code></pre>
+<hr>
+<h3 id="tiga-aturan-emas">🎯 Tiga Aturan Emas</h3>
+<h4 id="1-barang-keluar-wajib-dicatat">1. Barang keluar WAJIB dicatat</h4>
+<p>Tidak ada &quot;ambil dulu, catat nanti&quot;. Sekali lupa, selisih langsung terjadi.</p>
+<h4 id="2-hitung-fisik-saat-terima-transfer">2. Hitung fisik saat terima transfer</h4>
+<p>Jangan asal klik &quot;Terima&quot;. Ini titik utama penangkap selisih.</p>
+<h4 id="3-backup-setiap-hari">3. Backup setiap hari</h4>
+<p>Data di HP saja. Kalau hilang, tidak ada yang bisa dikembalikan.</p>
+<hr>
+<p><em>GudangKu by iNOX — v1.0</em></p>
+<p><em>Panduan ini untuk pengguna gudang. Untuk dokumentasi teknis, lihat CATATAN.md</em></p>
+<script>
+// tombol cetak mengambang
+var b=document.createElement('button');
+b.textContent='🖨 Cetak';
+b.style.cssText='position:fixed;bottom:18px;right:18px;padding:13px 20px;background:#1b4b8f;color:#fff;border:0;border-radius:11px;font-size:15px;font-weight:700;box-shadow:0 5px 18px rgba(0,0,0,.28);cursor:pointer;z-index:99';
+b.onclick=function(){window.print()};
+document.body.appendChild(b);
+</script></body></html>

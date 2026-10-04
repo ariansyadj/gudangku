@@ -1,0 +1,2761 @@
+/* ============================================================
+   GudangKu by iNOX — app.js  (bagian 1/3)
+   Navigasi, util, beranda, scan/cari
+   ============================================================ */
+
+/* ---------- UTIL ---------- */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function rp(n) { return 'Rp ' + Number(n || 0).toLocaleString('id-ID'); }
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('tampil');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('tampil'), 2200);
+}
+
+function modal(judul, html) {
+  $('#modalJudul').textContent = judul;
+  $('#modalBody').innerHTML = html;
+  $('#modal').classList.add('buka');
+}
+function tutupModal() { $('#modal').classList.remove('buka'); }
+
+/* ---------- NAVIGASI ---------- */
+function bukaDrawer(b) {
+  $('#drawer').classList.toggle('buka', b);
+  $('#overlay').classList.toggle('buka', b);
+}
+function pindahPage(nama) {
+  $$('.page').forEach(p => p.classList.remove('active'));
+  const t = $('#page-' + nama);
+  if (t) t.classList.add('active');
+  $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === nama));
+  bukaDrawer(false);
+  window.scrollTo(0, 0);
+  // refresh isi halaman
+  if (nama === 'home') renderBeranda();
+  if (nama === 'scan') { setTimeout(() => $('#scanUtama').focus(), 120); }
+  if (nama === 'masuk') renderMasuk();
+  if (nama === 'keluar') renderKeluar();
+  if (nama === 'pindah') renderPindah();
+  if (nama === 'transfer') renderTransfer();
+  if (nama === 'notif') renderNotif();
+  if (nama === 'opname') renderOpname();
+  if (nama === 'rak') renderRak();
+  if (nama === 'label') renderLabel();
+  if (nama === 'peta') renderPeta();
+  if (nama === 'produk') renderProduk();
+  if (nama === 'laporan') renderLaporan();
+  if (nama === 'banding') renderBanding();
+  if (nama === 'hakakses') renderHakAkses();
+  if (nama === 'pengaturan') renderPengaturan();
+}
+
+/* ---------- LOKASI AKTIF ---------- */
+function segarkanLokasiPill() {
+  const id = GK.getLokasiAktif();
+  const l = GK.lokasiList().find(x => x.id === id);
+  $('#lokasiPill').textContent = l ? l.kode + ' · ' + l.nama : 'Belum ada lokasi';
+}
+function isiPilihanLokasi(sel, terpilih) {
+  const list = GK.lokasiBoleh();
+  sel.innerHTML = list.length
+    ? list.map(l => `<option value="${l.id}" ${l.id === terpilih ? 'selected' : ''}>${esc(l.kode)} · ${esc(l.nama)}</option>`).join('')
+    : '<option value="">— belum ada lokasi —</option>';
+}
+/* semua rak (dengan label lengkap) untuk dropdown */
+function semuaRak() {
+  return GK.rakBoleh().map(r => ({ ...r, label: GK.rakLabel(r) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+function isiPilihanRak(sel, terpilih) {
+  const list = semuaRak();
+  sel.innerHTML = list.length
+    ? list.map(r => `<option value="${r.id}" ${r.id === terpilih ? 'selected' : ''}>${esc(r.label)}${r.nama && r.nama !== r.kode ? ' — ' + esc(r.nama) : ''}</option>`).join('')
+    : '<option value="">— belum ada rak —</option>';
+}
+/* pilihan level sesuai jumlah level rak */
+function isiPilihanLevel(sel, rak_id) {
+  const rak = GK.rakList().find(r => r.id === rak_id);
+  const n = rak ? Number(rak.level_count) || 1 : 1;
+  let html = '';
+  for (let i = 1; i <= n; i++) html += `<option value="${i}">Level ${i}</option>`;
+  sel.innerHTML = html;
+}
+
+/* ============ BERANDA ============ */
+function renderBeranda() {
+  const r = GK.ringkasan();
+  const lokId = GK.getLokasiAktif();
+  const ss = GK.stokSistemList(lokId);
+  const unitSistem = ss.reduce((s, x) => s + Number(x.stok), 0);
+
+  $('#statGrid').innerHTML = `
+    <div class="stat"><div class="stat-num">${r.totalUnit.toLocaleString('id-ID')}</div><div class="stat-label">Unit di Rak</div></div>
+    <div class="stat"><div class="stat-num">${r.totalSKU.toLocaleString('id-ID')}</div><div class="stat-label">Total SKU</div></div>
+    <div class="stat"><div class="stat-num">${unitSistem.toLocaleString('id-ID')}</div><div class="stat-label">Unit iNOX${ss.length ? '' : ' (belum diimpor)'}</div></div>
+    <div class="stat"><div class="stat-num">${r.rakTerpakai}/${r.totalRak}</div><div class="stat-label">Rak Terisi</div></div>
+  `;
+
+  const mut = GK.mutasiList(6);
+  const el = $('#aktivitas');
+  if (!mut.length) {
+    el.innerHTML = '<div class="empty">Belum ada aktivitas.<br>Mulai dari menu <b>Barang Masuk</b>.</div>';
+    return;
+  }
+  el.innerHTML = mut.map(m => {
+    const p = GK.produkList().find(x => x.id === m.produk_id);
+    const rk = GK.rakLengkap(m.rak_id);
+    const keluar = ['Keluar', 'Rusak', 'Servis'].includes(m.tipe);
+    const warna = m.tipe === 'Masuk' ? 'hijau' : (keluar ? 'merah' : 'biru');
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(p ? p.nama : '(produk dihapus)')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <span class="badge badge-${warna}">${keluar ? '−' : '+'}${esc(m.qty)}</span>
+      </div>
+      <div class="item-sub">${esc(m.tipe)} · ${m.tipe === 'Pindah Rak' ? esc(m.dari_label) + ' → ' + esc(m.ke_label) : esc(rk.label)} · ${esc(m.oleh)} · ${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
+    </div>`;
+  }).join('');
+}
+
+/* ============ SCAN / CARI ============ */
+function renderCari(kata) {
+  const out = $('#hasilCari');
+  if (!kata || !kata.trim()) { out.innerHTML = ''; return; }
+  const hasil = GK.cariPosisi(kata);
+  if (!hasil.length) {
+    out.innerHTML = `<div class="empty">Tidak ditemukan: <b>${esc(kata)}</b><br><br>Produk belum ada di master?<br>Tambahkan di menu <b>Produk</b>.</div>`;
+    return;
+  }
+  out.innerHTML = hasil.map(h => {
+    const totalBadge = h.total > 0
+      ? `<span class="badge badge-hijau">${h.total} Pcs</span>`
+      : '<span class="badge badge-merah">0 Pcs</span>';
+    const raks = h.rak.length
+      ? h.rak.map(r => `<span class="rak-tag">📍 <b>${esc(r.info.label)}</b> · L${esc(r.level)} · ${esc(r.qty)} pcs</span>`).join('')
+      : '<span class="item-sub">Belum ditempatkan di rak mana pun.</span>';
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(h.produk.nama)}${h.produk.varian ? ' — ' + esc(h.produk.varian) : ''}</div>
+          <div class="item-sub">${esc(h.produk.kategori || '')}</div>
+        </div>
+        ${totalBadge}
+      </div>
+      <div style="margin-top:8px">
+        <span class="item-sku">${esc(h.produk.sku)}</span>
+      </div>
+      <div style="margin-top:6px">${raks}</div>
+    </div>`;
+  }).join('');
+}
+
+function aksiScanCepat(inputEl, targetEl) {
+  const kata = inputEl.value.trim();
+  if (!kata) { toast('Masukkan / scan kode dulu'); return; }
+  const p = GK.produkByBarcode(kata);
+  if (p) {
+    // langsung tampilkan posisi
+    if (targetEl) {
+      pindahPage('scan');
+      $('#scanUtama').value = kata;
+      renderCari(kata);
+    } else {
+      renderCari(kata);
+    }
+  } else {
+    if (targetEl) {
+      pindahPage('scan');
+      $('#scanUtama').value = kata;
+      renderCari(kata);
+    } else {
+      renderCari(kata);
+    }
+  }
+  inputEl.value = '';
+}
+
+/* ============================================================
+   app.js — bagian 2/3 : Barang Masuk, Barang Keluar
+   ============================================================ */
+
+let masukProdukTerpilih = null;
+let keluarProdukTerpilih = null;
+
+function infoProduk(p) {
+  if (!p) return '';
+  const pos = GK.posisiProduk(p.id);
+  const raks = pos.length
+    ? pos.map(x => `${GK.rakLengkap(x.rak_id).label}·L${x.level}${x.slot ? '/K' + x.slot : ''} (${x.qty})`).join(', ')
+    : 'belum ada di rak';
+  return `<b>${esc(p.nama)}${p.varian ? ' — ' + esc(p.varian) : ''}</b><br>
+          SKU: ${esc(p.sku)}<br>
+          Total stok: <b>${GK.stokProduk(p.id)} pcs</b><br>
+          Posisi: ${esc(raks)}`;
+}
+
+/* ---------- BARANG MASUK ---------- */
+function renderMasuk() {
+  isiPilihanRak($('#masukRak'));
+  isiPilihanLevel($('#masukLevel'), $('#masukRak').value);
+  const mut = GK.mutasiList().filter(m => m.tipe === 'Masuk').slice(0, 12);
+  const el = $('#riwayatMasuk');
+  if (!mut.length) { el.innerHTML = '<div class="empty">Belum ada barang masuk.</div>'; return; }
+  el.innerHTML = mut.map(m => {
+    const p = GK.produkList().find(x => x.id === m.produk_id);
+    const rk = GK.rakLengkap(m.rak_id);
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <span class="badge badge-hijau">+${esc(m.qty)}</span>
+      </div>
+      <div class="item-sub">${esc(rk.label)} · ${esc(m.ref || 'tanpa ref')} · ${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+    </div>`;
+  }).join('');
+}
+
+function cariProdukMasuk() {
+  const kata = $('#masukProduk').value.trim();
+  if (!kata) return;
+  const p = GK.produkByBarcode(kata) || GK.produkCari(kata)[0];
+  if (!p) {
+    $('#masukProdukInfo').innerHTML = `⚠️ Produk <b>${esc(kata)}</b> tidak ditemukan.<br>Tambahkan dulu di menu <b>Produk</b>.`;
+    masukProdukTerpilih = null;
+    return;
+  }
+  masukProdukTerpilih = p;
+  $('#masukProduk').value = p.sku;
+  $('#masukProdukInfo').innerHTML = infoProduk(p);
+}
+
+function simpanMasuk() {
+  if (!masukProdukTerpilih) { toast('Pilih produk dulu'); return; }
+  const rak_id = $('#masukRak').value;
+  const level = Number($('#masukLevel').value) || 1;
+  const slot = $('#masukSlot').value.trim().toUpperCase();
+  const qty = Number($('#masukQty').value);
+  if (!rak_id) { toast('Pilih rak tujuan'); return; }
+  if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
+  GK.mutasiTambahMasuk(masukProdukTerpilih.id, rak_id, level, qty, $('#masukRef').value.trim(), slot);
+  toast(`✅ ${qty} pcs masuk ke ${GK.rakLengkap(rak_id).label} · Level ${level}${slot ? ' · Kotak ' + slot : ''}`);
+  $('#masukQty').value = 1;
+  $('#masukRef').value = '';
+  $('#masukSlot').value = '';
+  $('#masukProduk').value = '';
+  $('#masukProdukInfo').innerHTML = '';
+  masukProdukTerpilih = null;
+  renderMasuk();
+  segarkanLokasiPill();
+}
+
+/* ---------- BARANG KELUAR ---------- */
+function renderKeluar() {
+  isiPilihanRak($('#keluarRak'));
+  const mut = GK.mutasiList().filter(m => ['Keluar', 'Servis', 'Rusak'].includes(m.tipe)).slice(0, 12);
+  const el = $('#riwayatKeluar');
+  if (!mut.length) { el.innerHTML = '<div class="empty">Belum ada barang keluar.</div>'; return; }
+  el.innerHTML = mut.map(m => {
+    const p = GK.produkList().find(x => x.id === m.produk_id);
+    const rk = GK.rakLengkap(m.rak_id);
+    const warna = m.tipe === 'Rusak' ? 'merah' : (m.tipe === 'Servis' ? 'kuning' : 'merah');
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <span class="badge badge-${warna}">−${esc(m.qty)}</span>
+      </div>
+      <div class="item-sub">${esc(m.tipe)} · ${esc(rk.label)} · ${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function cariProdukKeluar() {
+  const kata = $('#keluarProduk').value.trim();
+  if (!kata) return;
+  const p = GK.produkByBarcode(kata) || GK.produkCari(kata)[0];
+  if (!p) {
+    $('#keluarProdukInfo').innerHTML = `⚠️ Produk <b>${esc(kata)}</b> tidak ditemukan.`;
+    keluarProdukTerpilih = null;
+    return;
+  }
+  keluarProdukTerpilih = p;
+  $('#keluarProduk').value = p.sku;
+  $('#keluarProdukInfo').innerHTML = infoProduk(p);
+  // auto pilih rak yang ada stoknya
+  const pos = GK.posisiProduk(p.id).filter(x => x.qty > 0);
+  if (pos.length) $('#keluarRak').value = pos[0].rak_id;
+}
+
+function simpanKeluar() {
+  if (!keluarProdukTerpilih) { toast('Pilih produk dulu'); return; }
+  const rak_id = $('#keluarRak').value;
+  const jenis = $('#keluarJenis').value;
+  const qty = Number($('#keluarQty').value);
+  const alasan = $('#keluarAlasan').value.trim();
+  if (!rak_id) { toast('Pilih rak asal'); return; }
+  if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
+  if (!alasan) { toast('Alasan / pengambil wajib diisi'); $('#keluarAlasan').focus(); return; }
+
+  // validasi: total stok di rak ini (semua level digabung)
+  const stokRak = GK.posisiProduk(keluarProdukTerpilih.id)
+    .filter(x => x.rak_id === rak_id)
+    .reduce((s, x) => s + Number(x.qty), 0);
+  if ((jenis === 'Keluar' || jenis === 'Rusak' || jenis === 'Servis') && qty > stokRak) {
+    toast(`Stok di rak ini hanya ${stokRak} pcs`);
+    return;
+  }
+
+  const hasil = GK.mutasiTambah(keluarProdukTerpilih.id, rak_id, jenis, qty, '', alasan);
+  if (hasil && hasil.ok === false) { toast('⚠️ ' + hasil.pesan); return; }
+  toast(`✅ ${qty} pcs ${jenis.toLowerCase()} dari ${GK.rakLengkap(rak_id).label}`);
+  $('#keluarQty').value = 1;
+  $('#keluarAlasan').value = '';
+  $('#keluarProduk').value = '';
+  $('#keluarProdukInfo').innerHTML = '';
+  keluarProdukTerpilih = null;
+  renderKeluar();
+}
+
+/* ============================================================
+   app.js — bagian 3/3 : Opname, Master Rak, Produk, Laporan,
+   Pengaturan, dan pemasangan event
+   ============================================================ */
+
+let opnameTerpilih = null;
+
+/* ---------- OPNAME ---------- */
+function renderOpname() {
+  const list = GK.opnameList();
+  const aktif = list.filter(o => o.status === 'Berjalan');
+
+  $('#opnameAktif').innerHTML = aktif.length
+    ? aktif.map(o => {
+        const lok = GK.lokasiList().find(l => l.id === o.lokasi_id);
+        const jml = GK.opnameItem(o.id).length;
+        return `<div class="item">
+          <div class="item-top">
+            <div class="item-judul">${esc(o.kode)}</div>
+            <span class="badge badge-kuning">Berjalan</span>
+          </div>
+          <div class="item-sub">${esc(lok ? lok.kode + ' · ' + lok.nama : '?')} · ${jml} item dihitung</div>
+          <button class="btn-mini" style="margin-top:8px" onclick="bukaKerjaOpname('${o.id}')">▶ Lanjut Hitung</button>
+          <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="tutupOpname('${o.id}')">✓ Tutup Sesi</button>
+        </div>`;
+      }).join('')
+    : '<div class="empty">Tidak ada sesi berjalan.</div>';
+
+  const riw = list.filter(o => o.status === 'Selesai').slice(0, 8);
+  $('#opnameRiwayat').innerHTML = riw.length
+    ? riw.map(o => {
+        const lok = GK.lokasiList().find(l => l.id === o.lokasi_id);
+        const its = GK.opnameItem(o.id);
+        const sel = its.filter(x => x.selisih !== 0).length;
+        return `<div class="item">
+          <div class="item-top">
+            <div class="item-judul">${esc(o.kode)}</div>
+            <span class="badge ${sel ? 'badge-merah' : 'badge-hijau'}">${sel ? sel + ' selisih' : 'Cocok'}</span>
+          </div>
+          <div class="item-sub">${esc(lok ? lok.kode : '?')} · ${its.length} item · ${new Date(o.selesai).toLocaleDateString('id-ID')}</div>
+          <button class="btn-mini" style="margin-top:8px" onclick="lihatOpname('${o.id}')">Lihat Detail</button>
+        </div>`;
+      }).join('')
+    : '<div class="empty">Belum ada sesi selesai.</div>';
+}
+
+function mulaiOpname() {
+  const lokId = GK.getLokasiAktif() || (GK.lokasiList()[0] || {}).id;
+  if (!lokId) { toast('Buat lokasi dulu di Master Rak'); return; }
+  const o = GK.opnameMulai(lokId, 'Semua', '');
+  toast('Sesi ' + o.kode + ' dibuat');
+  bukaKerjaOpname(o.id);
+  renderOpname();
+}
+
+function bukaKerjaOpname(id) {
+  opnameTerpilih = id;
+  const o = GK.opnameList().find(x => x.id === id);
+  $('#opnameKerja').style.display = 'block';
+  $('#opnameKerjaJudul').textContent = 'Hitung — ' + o.kode;
+  isiPilihanRak($('#opnameRak'));
+  const radioTambah = document.querySelector('input[name="modeOpname"][value="tambah"]');
+  if (radioTambah) radioTambah.checked = true;
+  renderHitung();
+  setTimeout(() => { const el = $('#opnameScanBarang'); if (el) el.focus(); }, 300);
+}
+
+function renderHitung() {
+  const rak_id = $('#opnameRak').value;
+  if (!rak_id) { $('#opnameDaftar').innerHTML = '<div class="empty">Pilih rak dulu.</div>'; return; }
+  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  if (!pos.length) { $('#opnameDaftar').innerHTML = '<div class="empty">Rak ini kosong.</div>'; return; }
+
+  const sudah = GK.opnameItem(opnameTerpilih).filter(x => x.rak_id === rak_id);
+  $('#opnameDaftar').innerHTML = pos.map((p, i) => {
+    const prod = GK.produkList().find(x => x.id === p.produk_id);
+    if (!prod) return '';
+    const rec = sudah.find(s => s.produk_id === prod.id);
+    const fisik = rec ? rec.qty_fisik : '';
+    const sel = rec ? Number(rec.qty_fisik) - Number(p.qty) : null;
+    let kls = '';
+    if (rec) kls = sel === 0 ? 'selesai' : 'selisih';
+    return `<div class="hitung-row ${kls}" data-baris="${i}" id="baris-${prod.id}">
+      <div class="info">
+        <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+        <div class="item-sub">
+          <span class="item-sku">${esc(prod.sku)}</span>
+          sistem: <b>${p.qty}</b>${rec ? ` · fisik: <b>${rec.qty_fisik}</b>` : ''}
+          ${sel !== null && sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>` : ''}
+          ${sel === 0 ? '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>' : ''}
+        </div>
+      </div>
+      <input type="number" inputmode="numeric" placeholder="fisik" value="${fisik}"
+             data-prod="${prod.id}" data-sistem="${p.qty}" data-rak="${rak_id}" class="input-fisik">
+      ${rec ? `<button class="btn-reset" onclick="resetBarisOpname('${prod.id}')" title="Hitung ulang">↺</button>` : ''}
+    </div>`;
+  }).join('');
+
+  $$('.input-fisik').forEach(inp => {
+    inp.addEventListener('blur', simpanHitung);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); simpanHitung.call(inp); } });
+    inp.addEventListener('focus', () => sorotBaris(inp.dataset.prod));
+  });
+
+  // sembunyikan kolom input saat mode scan bertambah
+  const mode = modeOpname();
+  $$('.hitung-row').forEach(r => {
+    const inp = r.querySelector('.input-fisik');
+    if (inp) inp.style.display = mode === 'tambah' ? 'none' : '';
+  });
+
+  tampilkanRingkasOpname();
+}
+
+/* saat mode diganti */
+function gantiModeOpname() {
+  const mode = modeOpname();
+  const hint = $('#hintModeOpname');
+  if (hint) {
+    hint.innerText = mode === 'tambah'
+      ? 'Tembak barcode barang satu per satu — jumlahnya bertambah sendiri. Tidak perlu ketik.'
+      : 'Scan barcode → baris tersorot → ketik jumlah fisik → Enter.';
+  }
+  const inp = $('#opnameScanBarang');
+  if (inp) inp.placeholder = mode === 'tambah' ? 'Scan barang (tiap scan +1)…' : 'Scan barcode produk…';
+  renderHitung();
+  if (inp) inp.focus();
+}
+
+/* sorot baris yang sedang dihitung */
+function sorotBaris(prodId) {
+  $$('.hitung-row').forEach(r => r.classList.remove('aktif'));
+  const el = document.getElementById('baris-' + prodId);
+  if (el) {
+    el.classList.add('aktif');
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+/* ringkasan berjalan saat opname */
+function tampilkanRingkasOpname() {
+  const el = document.getElementById('opnameRingkas');
+  if (!el || !opnameTerpilih) return;
+  const semua = GK.opnameItem(opnameTerpilih);
+  const rak_id = $('#opnameRak').value;
+  const diRak = semua.filter(x => x.rak_id === rak_id);
+  const cocok = diRak.filter(x => x.selisih === 0).length;
+  const beda = diRak.filter(x => x.selisih !== 0).length;
+  const totalSistem = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0).length;
+
+  el.innerHTML = `📋 Sudah dihitung: <b>${diRak.length}</b> dari ${totalSistem} barang
+    &nbsp;·&nbsp; ✅ <b>${cocok}</b> cocok
+    ${beda ? `&nbsp;·&nbsp; ⚠️ <b>${beda}</b> selisih` : ''}`;
+}
+
+/* ==== MODE SCAN ====
+   Dua perilaku:
+   - "tambah" : tiap scan langsung +1 (seperti kasir)
+   - "manual" : scan menyorot baris, staf ketik jumlahnya
+   ==================== */
+function modeOpname() {
+  const r = document.querySelector('input[name="modeOpname"]:checked');
+  return r ? r.value : 'tambah';
+}
+
+function scanBarangOpname() {
+  const inp = $('#opnameScanBarang');
+  const kata = inp.value.trim();
+  if (!kata) { toast('Scan barcode dulu'); return; }
+
+  const rak_id = $('#opnameRak').value;
+  if (!rak_id) { toast('Pilih rak dulu'); inp.value = ''; return; }
+
+  // cari produk: barcode → SKU → nama
+  let prod = GK.produkByBarcode(kata);
+  if (!prod) {
+    const hasil = GK.produkCari(kata);
+    prod = hasil.find(p => GK.posisiProduk(p.id).some(x => x.rak_id === rak_id)) || hasil[0];
+  }
+  if (!prod) {
+    toast(`⚠️ Barcode "${kata}" tidak dikenali`);
+    inp.value = '';
+    return;
+  }
+
+  const pos = GK.posisiProduk(prod.id).find(x => x.rak_id === rak_id);
+  const adaDiRak = !!pos;
+
+  // === MODE TAMBAH: langsung +1 ===
+  if (modeOpname() === 'tambah') {
+    const sistem = adaDiRak ? Number(pos.qty) : 0;
+    // SATU operasi + satu simpan — cepat walau di-scan puluhan kali
+    const r = GK.opnameItemTambahSatu(
+      opnameTerpilih, prod.id, rak_id, sistem,
+      adaDiRak ? '' : 'Barang tidak terdaftar di rak ini'
+    );
+    const fisikBaru = r.item.qty_fisik;
+    inp.value = '';
+
+    if (!adaDiRak) {
+      // barang tidak ada di rak ini — cek apakah belum punya rak sama sekali
+      const punyaRak = GK.posisiProduk(prod.id).filter(x => Number(x.qty) > 0).length > 0;
+      if (!punyaRak) {
+        inp.value = '';
+        tawarkanPetakan(prod);
+        return;
+      }
+      if (r.baru) tambahBarisTakTerduga(prod, rak_id, fisikBaru);
+      else perbaruiBarisHitung(prod.id, 0, fisikBaru);
+      toast(`⚠️ +1 ${prod.nama} (tidak terdaftar di rak ini)`);
+      inp.focus();
+      return;
+    }
+
+    if (r.baru) tambahBarisKeDaftar(prod.id, sistem, fisikBaru);
+    else perbaruiBarisHitung(prod.id, sistem, fisikBaru);
+    sorotBaris(prod.id);
+    const beda = fisikBaru - sistem;
+    toast(`✅ ${fisikBaru}${beda !== 0 ? ' (sistem ' + sistem + ')' : ' — cocok'}`);
+    tampilkanRingkasOpname();
+    inp.focus();
+    return;
+  }
+
+  // === MODE MANUAL: sorot lalu ketik ===
+  if (!adaDiRak) {
+    const raks = GK.posisiProduk(prod.id).map(x => GK.rakLengkap(x.rak_id).label).join(', ');
+
+    // kalau barang BELUM punya rak sama sekali → tawarkan petakan
+    const punyaRak = GK.posisiProduk(prod.id).filter(x => Number(x.qty) > 0).length > 0;
+    if (!punyaRak) {
+      inp.value = '';
+      tawarkanPetakan(prod);
+      return;
+    }
+
+    toast(`⚠️ ${prod.nama} tidak di rak ini${raks ? ' — ada di: ' + raks : ''}`);
+    inp.value = '';
+    return;
+  }
+  sorotBaris(prod.id);
+  const inputFisik = document.querySelector(`.input-fisik[data-prod="${prod.id}"]`);
+  if (inputFisik) { inputFisik.focus(); inputFisik.select(); }
+  inp.value = '';
+  toast('📍 ' + prod.nama + (prod.varian ? ' — ' + prod.varian : ''));
+}
+
+/* perbarui satu baris tampilan tanpa render ulang seluruh daftar */
+function perbaruiBarisHitung(prodId, sistem, fisik) {
+  const baris = document.getElementById('baris-' + prodId);
+  if (!baris) { tambahBarisKeDaftar(prodId, sistem, fisik); return; }
+  const sel = fisik - sistem;
+  baris.classList.remove('aktif', 'selesai', 'selisih');
+  baris.classList.add(sel === 0 ? 'selesai' : 'selisih');
+  const info = baris.querySelector('.item-sub');
+  if (info) {
+    const prod = GK.produkList().find(x => x.id === prodId);
+    info.innerHTML = `<span class="item-sku">${esc(prod ? prod.sku : '')}</span>
+      sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
+      ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
+                  : '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>'}`;
+  }
+  const inp = baris.querySelector('.input-fisik');
+  if (inp) inp.value = fisik;
+}
+
+/* tambahkan baris barang yang tidak terdaftar di rak ini */
+function tambahBarisTakTerduga(prod, rak_id, fisik) {
+  const wadah = $('#opnameDaftar');
+  if (document.getElementById('baris-' + prod.id)) {
+    perbaruiBarisHitung(prod.id, 0, fisik);
+    return;
+  }
+  if (wadah.querySelector('.empty')) wadah.innerHTML = '';
+  if (wadah.querySelector('.empty')) wadah.innerHTML = '';
+  const div = document.createElement('div');
+  div.className = 'hitung-row selisih baris-baru';
+  div.id = 'baris-' + prod.id;
+  div.innerHTML = `
+    <div class="info">
+      <div class="item-judul" style="font-size:13px">⚠️ ${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+      <div class="item-sub">
+        <span class="item-sku">${esc(prod.sku)}</span>
+        sistem: <b>0</b> · fisik: <b>${fisik}</b>
+        <span class="selisih-tag" style="color:#b45309">(tidak terdaftar di rak ini)</span>
+      </div>
+    </div>
+    <button class="btn-reset" onclick="resetBarisOpname('${prod.id}')" title="Hitung ulang">↺</button>`;
+  wadah.appendChild(div);
+}
+
+/* tambahkan baris baru tanpa render ulang seluruh daftar */
+function tambahBarisKeDaftar(prodId, sistem, fisik) {
+  const rak_id = $('#opnameRak').value;
+  const prod = GK.produkList().find(x => x.id === prodId);
+  if (!prod || !rak_id) return;
+  const wadah = $('#opnameDaftar');
+  if (wadah.querySelector('.empty')) wadah.innerHTML = '';
+  if (document.getElementById('baris-' + prodId)) return;
+
+  const sel = fisik - sistem;
+  const div = document.createElement('div');
+  div.className = 'hitung-row ' + (sel === 0 ? 'selesai' : 'selisih') + ' baris-baru';
+  div.id = 'baris-' + prodId;
+  div.innerHTML = `
+    <div class="info">
+      <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+      <div class="item-sub">
+        <span class="item-sku">${esc(prod.sku)}</span>
+        sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
+        ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
+                    : '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>'}
+      </div>
+    </div>
+    <input type="number" inputmode="numeric" value="${fisik}"
+           data-prod="${prodId}" data-sistem="${sistem}" data-rak="${rak_id}" class="input-fisik" style="display:none">
+    <button class="btn-reset" onclick="resetBarisOpname('${prodId}')" title="Hitung ulang">↺</button>`;
+  wadah.appendChild(div);
+}
+
+/* reset satu baris opname */
+function resetBarisOpname(prodId) {
+  const rak_id = $('#opnameRak').value;
+  if (!opnameTerpilih || !rak_id) return;
+  if (!confirm('Hitung ulang barang ini dari nol?')) return;
+  const lama = GK.opnameItem(opnameTerpilih)
+    .filter(x => x.produk_id === prodId && x.rak_id === rak_id)
+    .map(x => x.id);
+  if (lama.length) GK.opnameItemHapus(lama);
+  // hapus tampilan barisnya saja
+  const baris = document.getElementById('baris-' + prodId);
+  if (baris) baris.remove();
+  if (!$('#opnameDaftar').children.length) {
+    $('#opnameDaftar').innerHTML = '<div class="empty">Belum ada yang dihitung. Scan barang untuk memulai.</div>';
+  }
+  tampilkanRingkasOpname();
+  toast('↺ Dihitung ulang dari nol');
+  const inp = $('#opnameScanBarang');
+  if (inp) inp.focus();
+}
+
+function simpanHitung() {
+  const inp = this;
+  if (inp.value === '') return;
+  if (modeOpname() === 'tambah') return;  // mode scan: angka diisi otomatis
+  const fisik = Number(inp.value);
+  const sistem = Number(inp.dataset.sistem);
+  const prodId = inp.dataset.prod;
+  const rakId = inp.dataset.rak;
+
+  // SATU operasi: hapus lama + simpan baru sekaligus
+  GK.opnameItemSet(opnameTerpilih, prodId, rakId, sistem, fisik, '');
+  const sel = fisik - sistem;
+
+  // tandai barisnya
+  const baris = document.getElementById('baris-' + prodId);
+  if (baris) {
+    baris.classList.remove('aktif', 'selesai', 'selisih');
+    baris.classList.add(sel === 0 ? 'selesai' : 'selisih');
+    const info = baris.querySelector('.item-sub');
+    if (info) {
+      const prod = GK.produkList().find(x => x.id === prodId);
+      info.innerHTML = `<span class="item-sku">${esc(prod ? prod.sku : '')}</span>
+        sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
+        ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
+                    : '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>'}`;
+    }
+  }
+
+  toast(sel === 0 ? '✅ Cocok' : `⚠️ Selisih ${sel > 0 ? '+' : ''}${sel}`);
+  tampilkanRingkasOpname();
+
+  // siap untuk scan berikutnya
+  const inpScan = $('#opnameScanBarang');
+  if (inpScan) {
+    inpScan.value = '';
+    inpScan.focus();
+  }
+}
+
+function tutupOpname(id) {
+  const its = GK.opnameItem(id);
+  const sel = its.filter(x => x.selisih !== 0);
+  if (sel.length) {
+    const daftar = sel.map(x => {
+      const p = GK.produkList().find(y => y.id === x.produk_id);
+      return `<li>${esc(p ? p.nama + ' ' + (p.varian || '') : '?')} — selisih <b>${x.selisih > 0 ? '+' : ''}${x.selisih}</b></li>`;
+    }).join('');
+    if (!confirm(`Ada ${sel.length} item selisih:\n\n` + sel.map(x => `${x.produk_id}: ${x.selisih > 0 ? '+' : ''}${x.selisih}`).join('\n') + '\n\nTutup sesi sekarang?')) return;
+  }
+  GK.opnameTutup(id);
+  toast('Sesi ditutup');
+  $('#opnameKerja').style.display = 'none';
+  opnameTerpilih = null;
+  renderOpname();
+  renderLaporan();
+}
+
+function lihatOpname(id) {
+  const its = GK.opnameItem(id);
+  const sel = its.filter(x => x.selisih !== 0);
+  const html = sel.length
+    ? '<table style="width:100%;border-collapse:collapse;font-size:13px">' +
+      '<tr style="background:#f1f5f9"><th style="text-align:left;padding:6px">Produk</th><th>Sistem</th><th>Fisik</th><th>Selisih</th></tr>' +
+      sel.map(x => {
+        const p = GK.produkList().find(y => y.id === x.produk_id);
+        const warna = x.selisih < 0 ? '#b91c1c' : '#b45309';
+        return `<tr><td style="padding:6px;border-bottom:1px solid #eee">${esc(p ? p.nama : '?')}<br><span style="font-size:11px;color:#64748b">${esc(p ? p.sku : '')}</span></td>
+          <td style="text-align:center">${x.qty_sistem}</td>
+          <td style="text-align:center">${x.qty_fisik}</td>
+          <td style="text-align:center;font-weight:700;color:${warna}">${x.selisih > 0 ? '+' : ''}${x.selisih}</td></tr>`;
+      }).join('') + '</table>'
+    : '<p>Semua item cocok. Tidak ada selisih. 🎉</p>';
+  modal('Detail Opname', html);
+}
+
+/* ---------- MASTER RAK ---------- */
+function pindahTab(tab) {
+  $$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+}
+
+function renderRak() {
+  // lokasi
+  const lok = GK.lokasiList();
+  const elLok = $('#listLokasi');
+  elLok.innerHTML = lok.length ? lok.map(l => {
+    const aktif = l.id === GK.getLokasiAktif();
+    const jmlZ = GK.zonaList(l.id).length;
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(l.nama)}</div>
+          <div class="item-sub">${esc(l.kode)} · ${jmlZ} zona</div>
+        </div>
+        ${aktif ? '<span class="badge badge-hijau">Aktif</span>' : ''}
+      </div>
+      <button class="btn-mini" style="margin-top:8px" onclick="pakaiLokasi('${l.id}')">Gunakan</button>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusLokasi('${l.id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada lokasi.</div>';
+
+  isiPilihanLokasi($('#zonaLokasi'), GK.getLokasiAktif());
+
+  // zona
+  const zona = GK.zonaList();
+  $('#listZona').innerHTML = zona.length ? zona.map(z => {
+    const l = GK.lokasiList().find(x => x.id === z.lokasi_id);
+    const jmlR = GK.rakList(z.id).length;
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(z.nama)}</div>
+          <div class="item-sub">${esc(l ? l.kode : '?')} · kode ${esc(z.kode)} · ${jmlR} rak</div>
+        </div>
+      </div>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusZona('${z.id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada zona.</div>';
+
+  // rak
+  const rak = semuaRak();
+  $('#listRak').innerHTML = rak.length ? rak.map(r => {
+    const isi = GK.posisiDiRak(r.id).reduce((s, p) => s + Number(p.qty), 0);
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(r.label)}</div>
+          <div class="item-sub">${esc(r.nama)} · ${r.level_count} level · ${isi} pcs</div>
+        </div>
+        <span class="badge badge-biru">QR</span>
+      </div>
+      <button class="btn-mini" style="margin-top:8px" onclick="qbRak('${r.id}')">🏷 Cetak Label QR</button>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusRak('${r.id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada rak.</div>';
+
+  isiPilihanZona();
+}
+
+function isiPilihanZona() {
+  const z = GK.zonaList();
+  const sel = $('#rakZona');
+  sel.innerHTML = z.length ? z.map(x => {
+    const l = GK.lokasiList().find(y => y.id === x.lokasi_id);
+    return `<option value="${x.id}">${esc(l ? l.kode : '?')} · ${esc(x.nama)}</option>`;
+  }).join('') : '<option value="">— buat zona dulu —</option>';
+}
+
+function pakaiLokasi(id) { GK.setLokasiAktif(id); segarkanLokasiPill(); toast('Lokasi aktif diubah'); renderRak(); }
+function hapusLokasi(id) { if (confirm('Hapus lokasi ini beserta zona & rak-nya?')) { GK.lokasiHapus(id); renderRak(); segarkanLokasiPill(); } }
+function hapusZona(id) { if (confirm('Hapus zona ini beserta rak-nya?')) { GK.zonaHapus(id); renderRak(); } }
+function hapusRak(id) { if (confirm('Hapus rak ini?')) { GK.rakHapus(id); renderRak(); } }
+
+function qbRak(id) {
+  const r = GK.rakLengkap(id);
+  modal('Label QR — ' + r.label,
+    `<div style="text-align:center">
+      <div id="qrbox" style="display:inline-block;background:#fff;padding:14px"></div>
+      <h3 style="margin:12px 0 4px">${esc(r.label)}</h3>
+      <p style="color:#64748b;font-size:13px">${esc(r.rak.nama)}<br>${esc(r.lokasi ? r.lokasi.nama : '')}</p>
+      <button class="btn-primary" onclick="window.print()">🖨 Cetak</button>
+    </div>`);
+  gambarQR($('#qrbox'), r.label);
+}
+
+/* QR sederhana (tanpa pustaka luar) — pola kotak */
+function gambarQR(el, teks) {
+  const n = 21, sel = 7;
+  let h = '<table style="border-collapse:collapse">';
+  let hash = 0;
+  for (let i = 0; i < teks.length; i++) hash = (hash * 31 + teks.charCodeAt(i)) >>> 0;
+  for (let y = 0; y < n; y++) {
+    h += '<tr>';
+    for (let x = 0; x < n; x++) {
+      const tepi = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+      let isi;
+      if (tepi) {
+        const lx = x % 7, ly = y % 7;
+        const dx = x >= n - 7 ? x - (n - 7) : x;
+        const dy = y >= n - 7 ? y - (n - 7) : y;
+        const px = dx % 7, py = dy % 7;
+        const batas = px === 0 || px === 6 || py === 0 || py === 6;
+        const tengah = px >= 2 && px <= 4 && py >= 2 && py <= 4;
+        isi = batas || tengah;
+        if (y >= n - 7 && x < 7) { isi = (lx === 0 || lx === 6 || ly === 0 || ly === 6) || (lx >= 2 && lx <= 4 && ly >= 2 && ly <= 4); }
+        if (x >= n - 7 && y < 7) { isi = (px === 0 || px === 6 || py === 0 || py === 6) || (px >= 2 && px <= 4 && py >= 2 && py <= 4); }
+        if (x >= n - 7 && y >= n - 7) isi = false;
+      } else {
+        isi = ((x * 7 + y * 13 + hash) % 3) === 0;
+      }
+      h += `<td style="width:${sel}px;height:${sel}px;background:${isi ? '#000' : '#fff'};padding:0"></td>`;
+    }
+    h += '</tr>';
+  }
+  h += '</table>';
+  el.innerHTML = h;
+}
+
+/* ---------- PRODUK ---------- */
+function renderProduk() {
+  $('#jmlProduk').textContent = GK.produkList().length;
+  const kata = ($('#cariProduk').value || '').trim();
+  const list = kata ? GK.produkCari(kata) : GK.produkList();
+  const lokId = GK.getLokasiAktif();
+
+  // hitung ringkasan data iNOX
+  const stokSistem = GK.stokSistemList(lokId);
+  const jumlahAda = list.filter(p => GK.stokSistemBySku(p.sku, lokId)).length;
+
+  let html = '';
+  if (stokSistem.length) {
+    html += `<div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
+      <div class="item-sub">
+        📊 <b>${stokSistem.length}</b> produk punya data stok iNOX untuk lokasi ini.
+        ${jumlahAda !== list.length ? `Dari daftar ini: <b>${jumlahAda}</b> punya angka iNOX.` : ''}
+      </div>
+    </div>`;
+  }
+
+  html += list.length ? list.slice(0, 100).map(p => {
+    const stokRak = GK.stokProduk(p.id);
+    const pos = GK.posisiProduk(p.id);
+    const ss = GK.stokSistemBySku(p.sku, lokId);
+    const adaSistem = !!ss;
+
+    // badge angka
+    const badgeRak = stokRak > 0
+      ? `<span class="badge badge-hijau">${stokRak} pcs</span>`
+      : `<span class="badge badge-abu">0 pcs</span>`;
+    const badgeSistem = adaSistem
+      ? `<span class="badge badge-biru" title="Data resmi iNOX">iNOX ${ss.stok}</span>`
+      : '';
+
+    // selisih kalau keduanya ada angka
+    let selisihHtml = '';
+    if (adaSistem && stokRak > 0) {
+      const sel = stokRak - Number(ss.stok);
+      if (sel !== 0) {
+        selisihHtml = `<span class="selisih-tag" style="color:${sel < 0 ? '#b91c1c' : '#b45309'}">
+          ${sel > 0 ? '+' : ''}${sel} vs iNOX</span>`;
+      } else {
+        selisihHtml = '<span class="selisih-tag" style="color:#15803d">✓ sama dengan iNOX</span>';
+      }
+    }
+
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(p.nama)}${p.varian ? ' — ' + esc(p.varian) : ''}</div>
+          <div class="item-sub">${esc(p.kategori || '')} · ${pos.length} rak</div>
+        </div>
+        <div style="text-align:right">
+          ${badgeSistem}
+          ${badgeRak}
+        </div>
+      </div>
+      <div style="margin-top:6px">
+        <span class="item-sku">${esc(p.sku)}</span>
+        ${selisihHtml}
+      </div>
+      ${adaSistem ? `<div class="item-sub" style="margin-top:4px;font-size:11px">
+        <span style="color:#1b4b8f">iNOX: ${ss.stok} pcs</span> ·
+        <span style="color:#64748b">di rak: ${stokRak} pcs</span>
+      </div>` : ''}
+      <button class="btn-mini" style="margin-top:8px" onclick="aturPosisi('${p.id}')">📍 Atur Posisi Rak</button>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusProduk('${p.id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada produk.</div>';
+
+  $('#listProduk').innerHTML = html;
+}
+
+function hapusProduk(id) { if (confirm('Hapus produk ini?')) { GK.produkHapus(id); renderProduk(); } }
+
+function aturPosisi(id) {
+  const p = GK.produkList().find(x => x.id === id);
+  if (!p) return;
+  const pos = GK.posisiProduk(id);
+  const rakOpt = semuaRak().map(r => `<option value="${r.id}">${esc(r.label)} — ${esc(r.nama)}</option>`).join('');
+  const daftar = pos.length ? pos.map(x => {
+    const r = GK.rakLengkap(x.rak_id);
+    return `<div class="item">
+      <div class="item-top">
+        <div><div class="item-judul">${esc(r.label)}</div><div class="item-sub">Level ${x.level}</div></div>
+        <span class="badge badge-biru">${x.qty} pcs</span>
+      </div>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusPosisi('${x.id}','${id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ditempatkan.</div>';
+
+  modal('Posisi Rak — ' + p.nama,
+    `<div style="margin-bottom:14px">${daftar}</div>
+     <hr style="border:0;border-top:1px solid #e2e8f0;margin:14px 0">
+     <label>Pilih Rak</label>
+     <select id="mpRak">${rakOpt || '<option value="">— belum ada rak —</option>'}</select>
+     <label>Level</label>
+     <input type="number" id="mpLevel" value="1" min="1">
+     <label>Jumlah</label>
+     <input type="number" id="mpQty" value="1" min="1">
+     <button class="btn-primary" onclick="simpanPosisi('${id}')">Tambah / Set Posisi</button>`);
+}
+
+function simpanPosisi(prodId) {
+  const rak_id = $('#mpRak').value;
+  const level = Number($('#mpLevel').value) || 1;
+  const qty = Number($('#mpQty').value) || 0;
+  if (!rak_id) { toast('Pilih rak'); return; }
+  GK.posisiSet(prodId, rak_id, level, qty);
+  toast('Posisi disimpan');
+  tutupModal();
+  renderProduk();
+}
+function hapusPosisi(posId, prodId) { GK.posisiHapus(posId); tutupModal(); aturPosisi(prodId); renderProduk(); }
+
+/* ---------- LAPORAN ---------- */
+function renderLaporan() {
+  const r = GK.ringkasan();
+  $('#statLaporan').innerHTML = `
+    <div class="stat"><div class="stat-num">${r.totalUnit.toLocaleString('id-ID')}</div><div class="stat-label">Total Unit</div></div>
+    <div class="stat"><div class="stat-num">${r.skuAdaStok}</div><div class="stat-label">SKU Ada Stok</div></div>
+    <div class="stat"><div class="stat-num">${r.rakTerpakai}</div><div class="stat-label">Rak Terisi</div></div>
+    <div class="stat"><div class="stat-num">${r.totalSKU}</div><div class="stat-label">Total SKU</div></div>`;
+
+  const sel = GK.laporanSelisih();
+  $('#listSelisih').innerHTML = sel.length ? sel.slice(0, 40).map(x => {
+    const p = x.produk;
+    const warna = x.selisih < 0 ? 'merah' : 'kuning';
+    return `<div class="item">
+      <div class="item-top">
+        <div><div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <div class="item-sub">${esc(x.rak.label)} · sistem ${x.qty_sistem} → fisik ${x.qty_fisik}</div></div>
+        <span class="badge badge-${warna}">${x.selisih > 0 ? '+' : ''}${x.selisih}</span>
+      </div>
+    </div>`;
+  }).join('') : '<div class="empty">Tidak ada selisih tercatat. 🎉</div>';
+
+  // isi per rak
+  const rak = semuaRak().filter(r => GK.posisiDiRak(r.id).length);
+  $('#listIsiRak').innerHTML = rak.length ? rak.map(r => {
+    const pos = GK.posisiDiRak(r.id);
+    const tot = pos.reduce((s, p) => s + Number(p.qty), 0);
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(r.label)}</div>
+        <span class="badge badge-biru">${tot} pcs</span>
+      </div>
+      <div class="item-sub">${pos.length} jenis barang</div>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada rak terisi.</div>';
+}
+
+function unduhCSV(nama, baris) {
+  const isi = baris.map(b => b.map(v => {
+    const s = String(v == null ? '' : v);
+    return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }).join(';')).join('\n');
+  const blob = new Blob(['\ufeff' + isi], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nama;
+  a.click();
+  toast('File diunduh: ' + nama);
+}
+
+function eksporSelisih() {
+  const sel = GK.laporanSelisih();
+  if (!sel.length) { toast('Tidak ada selisih'); return; }
+  unduhCSV('selisih-opname.csv', [
+    ['SKU', 'Produk', 'Varian', 'Rak', 'Qty Sistem', 'Qty Fisik', 'Selisih', 'Alasan'],
+    ...sel.map(x => [x.produk ? x.produk.sku : '', x.produk ? x.produk.nama : '', x.produk ? x.produk.varian : '', x.rak.label, x.qty_sistem, x.qty_fisik, x.selisih, x.alasan])
+  ]);
+}
+
+function eksporIsiRak() {
+  const baris = [['Lokasi', 'Zona', 'Rak', 'SKU', 'Produk', 'Varian', 'Level', 'Qty']];
+  semuaRak().forEach(r => {
+    const info = GK.rakLengkap(r.id);
+    GK.posisiDiRak(r.id).forEach(p => {
+      const prod = GK.produkList().find(x => x.id === p.produk_id);
+      if (!prod) return;
+      baris.push([
+        info.lokasi ? info.lokasi.nama : '', info.zona ? info.zona.nama : '', info.label,
+        prod.sku, prod.nama, prod.varian, p.level, p.qty
+      ]);
+    });
+  });
+  if (baris.length === 1) { toast('Belum ada data'); return; }
+  unduhCSV('isi-rak.csv', baris);
+}
+
+
+
+/* ---------- EVENT ---------- */
+function pasangEvent() {
+  $('#btnMenu').onclick = () => bukaDrawer(true);
+  $('#btnTutupDrawer').onclick = () => bukaDrawer(false);
+  $('#overlay').onclick = () => bukaDrawer(false);
+  $$('.nav-item').forEach(n => n.onclick = () => pindahPage(n.dataset.page));
+  $('#btnModalTutup').onclick = tutupModal;
+  $('#modal').onclick = e => { if (e.target.id === 'modal') tutupModal(); };
+
+  // beranda
+  $('#scanCepat').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); aksiScanCepat($('#scanCepat'), true); } });
+  $('#btnScanCepat').onclick = () => aksiScanCepat($('#scanCepat'), true);
+
+  // scan
+  $('#scanUtama').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); renderCari($('#scanUtama').value); } });
+  $('#scanUtama').addEventListener('input', () => { if ($('#scanUtama').value.length >= 3) renderCari($('#scanUtama').value); });
+  $('#btnScanUtama').onclick = () => renderCari($('#scanUtama').value);
+
+  // masuk
+  $('#masukProduk').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cariProdukMasuk(); } });
+  $('#btnMasukProduk').onclick = cariProdukMasuk;
+  $('#btnSimpanMasuk').onclick = simpanMasuk;
+  $('#masukRak').addEventListener('change', () => isiPilihanLevel($('#masukLevel'), $('#masukRak').value));
+
+  // keluar
+  $('#keluarProduk').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cariProdukKeluar(); } });
+  $('#btnKeluarProduk').onclick = cariProdukKeluar;
+  $('#btnSimpanKeluar').onclick = simpanKeluar;
+
+  // opname
+  $('#btnMulaiOpname').onclick = mulaiOpname;
+  $('#opnameRak').addEventListener('change', renderHitung);
+  if ($('#opnameScanBarang')) {
+    $('#opnameScanBarang').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); scanBarangOpname(); }
+    });
+  }
+  if ($('#btnOpnameScanBarang')) $('#btnOpnameScanBarang').onclick = scanBarangOpname;
+  document.querySelectorAll('input[name="modeOpname"]').forEach(r => {
+    r.addEventListener('change', gantiModeOpname);
+  });
+
+  // transfer
+  $('#btnTrfBuat').onclick = buatTransfer;
+  $('#btnTrfProduk').onclick = cariProdukTrf;
+  $('#trfProduk').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cariProdukTrf(); } });
+  $('#btnTrfTambahItem').onclick = tambahItemTrf;
+
+  // pindah rak
+  $('#pdRakAsal').addEventListener('change', gantiRakAsal);
+  $('#pdRakTujuan').addEventListener('change', pastikanRakBerbeda);
+  $('#btnPdProses').onclick = prosesPindah;
+
+  // pindah level
+  $('#lvRak').addEventListener('change', () => { lvTerpilih = null; renderIsiLevel(); renderPilihanLevelTujuan(); });
+  $('#btnLvProses').onclick = prosesPindahLevel;
+
+  // notifikasi
+  $('#btnNotifBaca').onclick = () => { GK.notifBacaSemua(); toast('Semua ditandai dibaca'); renderNotif(); };
+
+  // hak akses
+  if ($('#btnHaTambah')) $('#btnHaTambah').onclick = tambahUser;
+  if ($('#haUserAktif')) $('#haUserAktif').addEventListener('change', e => pakaiUser(e.target.value));
+  if ($('#haPeran')) $('#haPeran').addEventListener('change', presetIzinPeran);
+  $('#btnJadwalTambah').onclick = tambahJadwal;
+
+  // rak
+  $$('.tab-btn').forEach(b => b.onclick = () => pindahTab(b.dataset.tab));
+  $('#btnLokasiTambah').onclick = () => {
+    const n = $('#lokasiNama').value.trim(), k = $('#lokasiKode').value.trim();
+    if (!n) { toast('Isi nama lokasi'); return; }
+    const l = GK.lokasiTambah(n, k);
+    if (!GK.getLokasiAktif()) { GK.setLokasiAktif(l.id); segarkanLokasiPill(); }
+    $('#lokasiNama').value = ''; $('#lokasiKode').value = '';
+    toast('Lokasi ditambahkan'); renderRak();
+  };
+  $('#btnZonaTambah').onclick = () => {
+    const lok = $('#zonaLokasi').value, n = $('#zonaNama').value.trim(), k = $('#zonaKode').value.trim();
+    if (!lok) { toast('Buat lokasi dulu'); return; }
+    if (!n) { toast('Isi nama zona'); return; }
+    GK.zonaTambah(lok, n, k);
+    $('#zonaNama').value = ''; $('#zonaKode').value = '';
+    toast('Zona ditambahkan'); renderRak();
+  };
+  $('#btnRakTambah').onclick = () => {
+    const z = $('#rakZona').value, k = $('#rakKode').value.trim(), n = $('#rakNama').value.trim(), lv = $('#rakLevel').value;
+    if (!z) { toast('Buat zona dulu'); return; }
+    if (!k) { toast('Isi kode rak'); return; }
+    GK.rakTambah(z, k, n, lv);
+    $('#rakKode').value = ''; $('#rakNama').value = '';
+    toast('Rak ditambahkan'); renderRak();
+  };
+
+  // produk
+  $('#btnProdukTambah').onclick = () => {
+    const sku = $('#pSku').value.trim(), nama = $('#pNama').value.trim();
+    if (!sku || !nama) { toast('SKU & nama wajib'); return; }
+    if (GK.produkBySku(sku)) { toast('SKU sudah ada'); return; }
+    GK.produkTambah(sku, nama, $('#pVarian').value.trim(), $('#pKategori').value.trim());
+    $('#pSku').value = ''; $('#pNama').value = ''; $('#pVarian').value = ''; $('#pKategori').value = '';
+    toast('Produk ditambahkan'); renderProduk();
+  };
+  $('#cariProduk').addEventListener('input', renderProduk);
+  if ($('#btnImporPratinjau')) $('#btnImporPratinjau').onclick = imporPratinjauUI;
+  if ($('#btnImporJalankan')) $('#btnImporJalankan').onclick = imporJalankanUI;
+
+  // laporan
+  $('#btnEksporSelisih').onclick = eksporSelisih;
+  if ($('#btnCekKonsistensi')) $('#btnCekKonsistensi').onclick = renderKonsistensi;
+
+  // bandingkan iNOX
+  if ($('#btnBdPratinjau')) $('#btnBdPratinjau').onclick = pratinjauStokSistem;
+  if ($('#btnBdImpor')) $('#btnBdImpor').onclick = imporStokSistemUI;
+  if ($('#btnBdBandingkan')) $('#btnBdBandingkan').onclick = jalankanBandingkan;
+  if ($('#btnBdHapus')) $('#btnBdHapus').onclick = hapusStokSistemUI;
+  if ($('#bdLokasi')) $('#bdLokasi').addEventListener('change', () => {
+    renderStokSistemInfo();
+    $('#bdHasilBanding').innerHTML = '';
+  });
+  if ($('#btnBersihkan')) $('#btnBersihkan').onclick = bersihkanCacatUI;
+  $('#btnEksporRak').onclick = eksporIsiRak;
+
+  // pengaturan
+  $('#btnIsiContoh').onclick = () => {
+    if (!confirm('Isi data contoh KWSN? (data lama tetap ada)')) return;
+    GK.isiContoh(); segarkanLokasiPill(); toast('Data contoh dimuat'); renderBeranda(); renderRak(); renderProduk();
+  };
+  $('#btnEksporData').onclick = () => {
+    const blob = new Blob([GK.eksporSemua()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'gudangku-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+    toast('Backup diunduh');
+  };
+  $('#btnImporData').onclick = () => {
+    const t = $('#imporData').value.trim();
+    if (!t) { toast('Tempel JSON dulu'); return; }
+    try { GK.imporSemua(t); toast('Data diimpor'); $('#imporData').value = ''; segarkanLokasiPill(); renderBeranda(); }
+    catch (e) { toast('JSON tidak valid'); }
+  };
+  $('#btnReset').onclick = () => {
+    if (!confirm('HAPUS SEMUA DATA? Tidak bisa dibatalkan.')) return;
+    GK.resetSemua(); segarkanLokasiPill(); toast('Data direset'); renderBeranda();
+  };
+}
+
+/* ---------- START ---------- */
+document.addEventListener('DOMContentLoaded', () => {
+  pasangEvent();
+  pasangScanRak();
+  pasangEventLogin();
+
+  // gerbang login: kalau belum masuk, kunci aplikasi
+  if (!GK.sudahLogin()) {
+    tampilkanLogin(true);
+    return;
+  }
+  tampilkanLogin(false);
+  mulaiSesi();
+
+  // fokus otomatis untuk scanner Bluetooth
+  document.addEventListener('click', e => {
+    const aktif = $('.page.active');
+    if (!aktif) return;
+    if (aktif.id === 'page-scan' && !e.target.closest('input,select,button')) $('#scanUtama').focus();
+    if (aktif.id === 'page-home' && !e.target.closest('input,select,button')) $('#scanCepat').focus();
+  });
+});
+
+/* ============================================================
+   app.js — RILIS 2 : Transfer antar lokasi, Notifikasi, Jadwal
+   ============================================================ */
+
+let trfAktif = null;
+let trfProdukTerpilih = null;
+
+/* ---------- TRANSFER ---------- */
+function renderTransfer() {
+  isiPilihanLokasi($('#trfDari'), GK.getLokasiAktif());
+  isiPilihanLokasi($('#trfKe'));
+  // pastikan asal != tujuan
+  const dari = $('#trfDari').value, ke = $('#trfKe').value;
+  if (dari === ke) {
+    const lain = GK.lokasiList().find(l => l.id !== dari);
+    if (lain) $('#trfKe').value = lain.id;
+  }
+  isiPilihanRak($('#trfRakAsal'));
+  isiPilihanRak($('#trfRakTujuan'));
+
+  if (trfAktif) {
+    $('#trfKerja').style.display = 'block';
+    const t = GK.transferAmbil(trfAktif);
+    if (t) {
+      $('#trfKerjaJudul').textContent = 'Tambah Item — ' + t.kode;
+      renderTrfItem();
+    }
+  }
+
+  const r = GK.transferRingkas();
+  $('#trfRingkas').textContent = `${r.transit} transit · ${r.total} total`;
+
+  const list = GK.transferList();
+  $('#trfDaftar').innerHTML = list.length ? list.map(t => {
+    const dr = GK.lokasiList().find(l => l.id === t.dari_lokasi);
+    const ke = GK.lokasiList().find(l => l.id === t.ke_lokasi);
+    const items = GK.transferItem(t.id);
+    const st = t.status;
+    const warna = st === 'Dalam Transit' ? 'kuning' : st === 'Selesai' ? 'hijau' : st === 'Ada Selisih' ? 'merah' : 'abu';
+    let aksi = '';
+    if (st === 'Dalam Transit') {
+      aksi = `<button class="btn-mini" style="margin-top:8px" onclick="bukaTerima('${t.id}')">📥 Terima Barang</button>
+              <button class="btn-mini" style="margin-top:8px" onclick="aktifkanTrf('${t.id}')">+ Item</button>
+              <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="batalTrf('${t.id}')">Batalkan</button>`;
+    } else {
+      aksi = `<button class="btn-mini" style="margin-top:8px" onclick="lihatTrf('${t.id}')">Lihat Detail</button>`;
+    }
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(t.kode)}</div>
+          <div class="item-sub">${esc(dr ? dr.kode : '?')} → ${esc(ke ? ke.kode : '?')} · ${items.length} item · ${items.reduce((s, i) => s + i.qty_kirim, 0)} pcs</div>
+        </div>
+        <span class="badge badge-${warna}">${esc(st)}</span>
+      </div>
+      <div class="item-sub">Dikirim ${new Date(t.tgl_kirim).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} oleh ${esc(t.oleh_kirim)}</div>
+      ${t.catatan ? '<div class="item-sub">📝 ' + esc(t.catatan) + '</div>' : ''}
+      ${aksi}
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada transfer.</div>';
+}
+
+function buatTransfer() {
+  const dari = $('#trfDari').value, ke = $('#trfKe').value;
+  if (!dari || !ke) { toast('Pilih lokasi asal & tujuan'); return; }
+  if (dari === ke) { toast('Lokasi asal & tujuan tidak boleh sama'); return; }
+  const hasil = GK.transferBuat(dari, ke, $('#trfCatatan').value.trim());
+  if (!hasil.ok) { toast('⚠️ ' + hasil.pesan); return; }
+  const t = hasil.transfer;
+  trfAktif = t.id;
+  $('#trfCatatan').value = '';
+  toast('Transfer ' + t.kode + ' dibuat — tambahkan item');
+  renderTransfer();
+  segarkanBadgeNotif();
+}
+
+function aktifkanTrf(id) {
+  trfAktif = id;
+  renderTransfer();
+  $('#trfKerja').scrollIntoView({ behavior: 'smooth' });
+}
+
+function cariProdukTrf() {
+  const kata = $('#trfProduk').value.trim();
+  if (!kata) return;
+  const p = GK.produkByBarcode(kata) || GK.produkCari(kata)[0];
+  if (!p) {
+    $('#trfProdukInfo').innerHTML = `⚠️ Produk <b>${esc(kata)}</b> tidak ditemukan.`;
+    trfProdukTerpilih = null;
+    return;
+  }
+  trfProdukTerpilih = p;
+  $('#trfProduk').value = p.sku;
+  const t = GK.transferAmbil(trfAktif);
+  // tampilkan posisi di lokasi asal
+  const rakAsalIds = GK.rakList().filter(r => {
+    const z = GK.zonaList().find(x => x.id === r.zona_id);
+    return z && z.lokasi_id === t.dari_lokasi;
+  }).map(r => r.id);
+  const pos = GK.posisiProduk(p.id).filter(x => rakAsalIds.includes(x.rak_id));
+  const info = pos.length
+    ? pos.map(x => `${GK.rakLengkap(x.rak_id).label} (${x.qty})`).join(', ')
+    : '⚠️ tidak ada stok di lokasi asal';
+  $('#trfProdukInfo').innerHTML = `<b>${esc(p.nama)}${p.varian ? ' — ' + esc(p.varian) : ''}</b><br>SKU: ${esc(p.sku)}<br>Di lokasi asal: ${esc(info)}`;
+  // auto pilih rak asal yang ada stok
+  if (pos.length) $('#trfRakAsal').value = pos[0].rak_id;
+}
+
+function tambahItemTrf() {
+  if (!trfAktif) { toast('Buat transfer dulu'); return; }
+  if (!trfProdukTerpilih) { toast('Pilih produk dulu'); return; }
+  const rak_asal = $('#trfRakAsal').value;
+  const rak_tujuan = $('#trfRakTujuan').value;
+  const qty = Number($('#trfQty').value);
+  if (!rak_asal || !rak_tujuan) { toast('Pilih rak asal & tujuan'); return; }
+  if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
+
+  const pos = GK.posisiProduk(trfProdukTerpilih.id).find(x => x.rak_id === rak_asal);
+  const stok = pos ? Number(pos.qty) : 0;
+  if (qty > stok) { toast(`Stok di rak asal hanya ${stok} pcs`); return; }
+
+  GK.transferItemTambah(trfAktif, trfProdukTerpilih.id, rak_asal, rak_tujuan, qty);
+  toast(`✅ ${qty} pcs ditambahkan ke transfer`);
+  $('#trfQty').value = 1;
+  $('#trfProduk').value = '';
+  $('#trfProdukInfo').innerHTML = '';
+  trfProdukTerpilih = null;
+  renderTrfItem();
+  renderTransfer();
+}
+
+function renderTrfItem() {
+  const items = GK.transferItem(trfAktif);
+  $('#trfItemList').innerHTML = items.length
+    ? items.map(it => {
+        const p = GK.produkList().find(x => x.id === it.produk_id);
+        return `<div class="item">
+          <div class="item-top">
+            <div><div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+            <div class="item-sub">${esc(GK.rakLengkap(it.rak_asal).label)} → ${esc(GK.rakLengkap(it.rak_tujuan).label)}</div></div>
+            <span class="badge badge-biru">${it.qty_kirim} pcs</span>
+          </div>
+        </div>`;
+      }).join('')
+    : '<div class="empty">Belum ada item. Tambahkan di atas.</div>';
+}
+
+function bukaTerima(id) {
+  const t = GK.transferAmbil(id);
+  const items = GK.transferItem(id);
+  const dr = GK.lokasiList().find(l => l.id === t.dari_lokasi);
+  const ke = GK.lokasiList().find(l => l.id === t.ke_lokasi);
+  const html = `
+    <p style="margin-top:0"><b>${esc(t.kode)}</b><br>
+    ${esc(dr ? dr.nama : '?')} → ${esc(ke ? ke.nama : '?')}</p>
+    <p style="font-size:13px;color:#64748b">Hitung fisik barang yang diterima. Kosongkan jika sesuai.</p>
+    <div id="terimaRows">
+    ${items.map(it => {
+      const p = GK.produkList().find(x => x.id === it.produk_id);
+      return `<div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #eee">
+        <div style="flex:1">
+          <div style="font-weight:600;font-size:13px">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+          <div style="font-size:11px;color:#64748b">kirim: <b>${it.qty_kirim}</b> pcs → ${esc(GK.rakLengkap(it.rak_tujuan).label)}</div>
+        </div>
+        <input type="number" inputmode="numeric" placeholder="${it.qty_kirim}" value="${it.qty_kirim}"
+               data-item="${it.id}" class="input-terima" style="width:72px;text-align:center;font-weight:700">
+      </div>`;
+    }).join('')}
+    </div>
+    <button class="btn-primary" onclick="konfirmasiTerima('${id}')">✓ Konfirmasi Penerimaan</button>`;
+  modal('Terima Transfer', html);
+}
+
+function konfirmasiTerima(id) {
+  const map = {};
+  $$('.input-terima').forEach(inp => { map[inp.dataset.item] = Number(inp.value); });
+  const hasil = GK.transferTerima(id, map);
+  if (!hasil || !hasil.ok) { toast('⚠️ ' + (hasil ? hasil.pesan : 'Gagal menerima')); return; }
+  const t = hasil.transfer;
+  tutupModal();
+  toast(t.status === 'Selesai' ? '✅ Transfer selesai — cocok' : '⚠️ Transfer diterima dengan selisih');
+  renderTransfer();
+  renderBeranda();
+  segarkanBadgeNotif();
+}
+
+function batalTrf(id) {
+  if (!confirm('Batalkan transfer ini? Stok dikembalikan ke rak asal.')) return;
+  GK.transferBatal(id);
+  toast('Transfer dibatalkan');
+  renderTransfer();
+}
+
+function lihatTrf(id) {
+  const t = GK.transferAmbil(id);
+  const items = GK.transferItem(id);
+  const html = '<table style="width:100%;border-collapse:collapse;font-size:13px">' +
+    '<tr style="background:#f1f5f9"><th style="text-align:left;padding:6px">Produk</th><th>Kirim</th><th>Terima</th><th>Sel</th></tr>' +
+    items.map(it => {
+      const p = GK.produkList().find(x => x.id === it.produk_id);
+      const sel = it.selisih;
+      const w = sel === 0 ? '#15803d' : '#b91c1c';
+      return `<tr><td style="padding:6px;border-bottom:1px solid #eee">${esc(p ? p.nama : '?')}<br><span style="font-size:11px;color:#64748b">${esc(p ? p.sku : '')}</span></td>
+        <td style="text-align:center">${it.qty_kirim}</td>
+        <td style="text-align:center">${it.qty_terima === null ? '—' : it.qty_terima}</td>
+        <td style="text-align:center;font-weight:700;color:${w}">${sel === null ? '—' : (sel > 0 ? '+' : '') + sel}</td></tr>`;
+    }).join('') + '</table>';
+  modal('Detail ' + t.kode, html);
+}
+
+/* ---------- NOTIFIKASI ---------- */
+function segarkanBadgeNotif() {
+  const n = GK.notifJumlah();
+  const b = $('#badgeNotif');
+  if (!b) return;
+  b.textContent = n;
+  b.classList.toggle('tampil', n > 0);
+}
+
+function renderNotif() {
+  const list = GK.notifList();
+  $('#listNotif').innerHTML = list.length ? list.slice(0, 40).map(n => {
+    const ico = n.jenis === 'transfer' ? '🔁' : n.jenis === 'opname' ? '📋' : n.jenis === 'selisih' ? '⚠️' : '🔔';
+    return `<div class="item" style="${n.dibaca ? 'opacity:.6' : ''}">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${ico} ${esc(n.judul)}</div>
+          <div class="item-sub">${esc(n.pesan)}</div>
+        </div>
+        ${n.dibaca ? '' : '<span class="badge badge-merah">Baru</span>'}
+      </div>
+      <div class="item-sub">${new Date(n.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
+    </div>`;
+  }).join('') : '<div class="empty">Tidak ada notifikasi.</div>';
+
+  // jadwal opname
+  const jd = GK.jadwalList();
+  $('#listJadwal').innerHTML = jd.length ? jd.map(j => {
+    const lok = GK.lokasiList().find(l => l.id === j.lokasi_id);
+    const lewat = new Date(j.target_berikut) <= new Date();
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(j.nama)}</div>
+          <div class="item-sub">${esc(lok ? lok.kode : '?')} · ${esc(j.frekuensi)} · ${esc(j.cakupan)}</div>
+        </div>
+        <span class="badge badge-${lewat ? 'merah' : 'hijau'}">${lewat ? 'Jatuh tempo' : 'Terjadwal'}</span>
+      </div>
+      <div class="item-sub">Berikutnya: ${new Date(j.target_berikut).toLocaleDateString('id-ID')}</div>
+      <button class="btn-mini" style="margin-top:8px" onclick="selesaiJadwal('${j.id}')">✓ Tandai Selesai</button>
+      <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusJadwal('${j.id}')">Hapus</button>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada jadwal opname.</div>';
+
+  segarkanBadgeNotif();
+}
+
+function tambahJadwal() {
+  const nama = $('#jdNama').value.trim();
+  if (!nama) { toast('Isi nama jadwal'); return; }
+  const lok = GK.getLokasiAktif() || (GK.lokasiList()[0] || {}).id;
+  if (!lok) { toast('Buat lokasi dulu'); return; }
+  GK.jadwalTambah(lok, nama, $('#jdFrekuensi').value, $('#jdCakupan').value.trim());
+  $('#jdNama').value = ''; $('#jdCakupan').value = '';
+  toast('Jadwal ditambahkan');
+  renderNotif();
+}
+function selesaiJadwal(id) { GK.jadwalSelesai(id); toast('Jadwal direset ke periode berikutnya'); renderNotif(); }
+function hapusJadwal(id) { if (confirm('Hapus jadwal ini?')) { GK.jadwalHapus(id); renderNotif(); } }
+
+/* jalankan cek pengingat → tulis ke notifikasi (sekali per hari) */
+function jalankanPengingat() {
+  const kunci = 'gk_pengingat_' + new Date().toISOString().slice(0, 10);
+  if (localStorage.getItem(kunci)) return;
+  const daftar = GK.cekPengingat();
+  daftar.forEach(d => GK.notifTambah(d.jenis, d.judul, d.pesan, d.ref));
+  localStorage.setItem(kunci, '1');
+  segarkanBadgeNotif();
+}
+
+/* ============================================================
+   app.js — RILIS 3 : Pindah Rak (dalam lokasi yang sama)
+   Operasi atomik: kurangi asal + tambah tujuan sekaligus.
+   ============================================================ */
+
+let pdKeranjang = {};   // {produk_id: qty}
+
+/* ---------- PINDAH RAK ---------- */
+/* Inisialisasi halaman pindah rak — hanya saat halaman dibuka */
+function renderPindah() {
+  isiPilihanRak($('#pdRakAsal'));
+  isiPilihanRak($('#pdRakTujuan'));
+  pdKeranjang = {};
+
+  // pastikan rak asal != tujuan + tandai yang tidak bisa
+  tandaiRakSama();
+  pastikanRakBerbeda();
+
+  // tampilkan isi rak asal
+  renderIsiRakPindah();
+  renderKeranjangPindah();
+  renderRiwayatPindah();
+
+  // panel pindah level
+  lvTerpilih = null;
+  renderPindahLevel();
+}
+
+/* Saat rak asal diganti — JANGAN bangun ulang dropdown */
+function gantiRakAsal() {
+  pdKeranjang = {};                    // keranjang dikosongkan (barang beda rak)
+  renderKeranjangPindah();
+  renderIsiRakPindah();                // perbarui isi raknya
+  tandaiRakSama();                     // tandai rak tujuan yang sama (tidak bisa dipilih)
+  const asal = $('#pdRakAsal').value;
+  const tujuan = $('#pdRakTujuan').value;
+  if (asal === tujuan) {
+    // pilih otomatis rak lain supaya user tidak bingung
+    const lain = semuaRak().find(r => r.id !== asal);
+    if (lain) {
+      $('#pdRakTujuan').value = lain.id;
+      toast('Rak tujuan disesuaikan (tidak boleh sama dengan rak asal)');
+    }
+  }
+}
+
+/* Pastikan rak tujuan tidak sama dengan rak asal.
+   Kalau sama → beri tahu dengan jelas, JANGAN diam-diam dibalikkan. */
+function pastikanRakBerbeda() {
+  const asal = $('#pdRakAsal').value;
+  const tujuan = $('#pdRakTujuan').value;
+  if (!asal || !tujuan) return;
+
+  if (asal === tujuan) {
+    const lab = GK.rakLengkap(asal).label;
+    toast(`⚠️ Rak tujuan tidak boleh sama dengan rak asal (${lab})`);
+    // tunjukkan daftar rak yang bisa dipilih
+    tandaiRakSama();
+    return;
+  }
+  bersihkanTandaRakSama();
+}
+
+/* tandai opsi rak yang sama dengan rak asal */
+function tandaiRakSama() {
+  const asal = $('#pdRakAsal').value;
+  const sel = $('#pdRakTujuan');
+  Array.from(sel.options).forEach(o => {
+    if (o.value === asal) {
+      o.disabled = true;
+      if (!/\s— tidak bisa/.test(o.text)) o.text = o.text + ' — tidak bisa';
+    } else {
+      o.disabled = false;
+      o.text = o.text.replace(' — tidak bisa', '');
+    }
+  });
+}
+function bersihkanTandaRakSama() {
+  const sel = $('#pdRakTujuan');
+  if (!sel) return;
+  Array.from(sel.options).forEach(o => {
+    o.disabled = false;
+    o.text = o.text.replace(' — tidak bisa', '');
+  });
+}
+
+function renderIsiRakPindah() {
+  const rak_id = $('#pdRakAsal').value;
+  const el = $('#pdIsiRak');
+  if (!rak_id) { el.innerHTML = '<div class="empty">Pilih rak asal dulu.</div>'; return; }
+  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  if (!pos.length) {
+    const info = GK.rakLengkap(rak_id);
+    el.innerHTML = `<div class="empty">Rak <b>${esc(info.label)}</b> kosong.<br>Pilih rak lain.</div>`;
+    return;
+  }
+
+  el.innerHTML = pos.map(p => {
+    const prod = GK.produkList().find(x => x.id === p.produk_id);
+    if (!prod) return '';
+    const cek = pdKeranjang[prod.id] !== undefined;
+    const qtyVal = cek ? pdKeranjang[prod.id] : p.qty;
+    return `<div class="pindah-row ${cek ? 'terpilih' : ''}">
+      <input type="checkbox" data-prod="${prod.id}" data-max="${p.qty}" class="pd-cek" ${cek ? 'checked' : ''}>
+      <div class="info">
+        <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+        <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span> tersedia: <b>${p.qty}</b> pcs</div>
+      </div>
+      <input type="number" inputmode="numeric" value="${qtyVal}" min="1" max="${p.qty}"
+             data-prod="${prod.id}" class="pd-qty">
+    </div>`;
+  }).join('');
+
+  // pasang event
+  $$('.pd-cek').forEach(c => {
+    c.onchange = () => {
+      const pid = c.dataset.prod;
+      if (c.checked) pdKeranjang[pid] = Number(c.dataset.max);
+      else delete pdKeranjang[pid];
+      renderIsiRakPindah();
+      renderKeranjangPindah();
+    };
+  });
+  $$('.pd-qty').forEach(q => {
+    q.onblur = () => {
+      const pid = q.dataset.prod;
+      let v = Number(q.value);
+      const max = Number(q.dataset.max);
+      if (!v || v <= 0) v = 1;
+      if (v > max) { v = max; toast(`Maksimal ${max} pcs`); q.value = v; }
+      if (pdKeranjang[pid] !== undefined) { pdKeranjang[pid] = v; renderKeranjangPindah(); }
+    };
+    q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); q.blur(); } };
+  });
+}
+
+function renderKeranjangPindah() {
+  const ids = Object.keys(pdKeranjang);
+  const el = $('#pdKeranjang');
+  if (!ids.length) {
+    el.innerHTML = '<div class="empty">Centang barang di atas untuk dipindah.</div>';
+    return;
+  }
+  el.innerHTML = ids.map(pid => {
+    const prod = GK.produkList().find(x => x.id === pid);
+    if (!prod) return '';
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+        <span class="badge badge-biru">${pdKeranjang[pid]} pcs</span>
+      </div>
+      <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span></div>
+    </div>`;
+  }).join('') + `<div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
+      <div class="item-top">
+        <div class="item-judul">Total dipindah</div>
+        <span class="badge badge-hijau">${ids.reduce((s, k) => s + Number(pdKeranjang[k]), 0)} pcs</span>
+      </div>
+    </div>`;
+}
+
+function prosesPindah() {
+  const rak_asal = $('#pdRakAsal').value;
+  const rak_tujuan = $('#pdRakTujuan').value;
+  const catatan = $('#pdCatatan').value.trim();
+  const ids = Object.keys(pdKeranjang);
+
+  if (!rak_asal || !rak_tujuan) { toast('Pilih rak asal & tujuan'); return; }
+  if (rak_asal === rak_tujuan) { toast('Rak asal & tujuan sama'); return; }
+  if (!ids.length) { toast('Centang barang yang mau dipindah'); return; }
+
+  const labAsal = GK.rakLengkap(rak_asal).label;
+  const labTujuan = GK.rakLengkap(rak_tujuan).label;
+  const total = ids.reduce((s, k) => s + Number(pdKeranjang[k]), 0);
+  const daftar = ids.map(pid => ({ produk_id: pid, rak_asal, qty: pdKeranjang[pid] }));
+
+  if (!confirm(`Pindahkan ${ids.length} jenis barang (${total} pcs)\n\n${labAsal}  →  ${labTujuan}\n\nLanjutkan?`)) return;
+
+  const hasil = GK.pindahRakMassal(daftar, rak_tujuan, catatan);
+  if (hasil.gagal) {
+    toast(`⚠️ ${hasil.sukses} berhasil, ${hasil.gagal} gagal`);
+  } else {
+    toast(`✅ ${hasil.sukses} barang dipindah ke ${labTujuan}`);
+  }
+  $('#pdCatatan').value = '';
+  renderPindah();
+}
+
+function renderRiwayatPindah() {
+  const r = GK.riwayatPindah(12);
+  $('#pdRiwayat').innerHTML = r.length ? r.map(m => {
+    const p = GK.produkList().find(x => x.id === m.produk_id);
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <span class="badge badge-biru">${esc(m.qty)} pcs</span>
+      </div>
+      <div class="item-sub">${esc(m.dari_label || '?')} → <b>${esc(m.ke_label || '?')}</b></div>
+      <div class="item-sub">${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${esc(m.oleh)}</div>
+      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada riwayat pindah rak.</div>';
+}
+
+/* ============================================================
+   app.js — PINDAH LEVEL (dalam rak yang sama)
+   ============================================================ */
+
+let lvTerpilih = null;   // {produk_id, level, qty}
+
+function renderPindahLevel() {
+  const selRak = $('#lvRak');
+  isiPilihanRak(selRak);
+  renderIsiLevel();
+  renderPilihanLevelTujuan();
+  renderRiwayatLevel();
+}
+
+function renderIsiLevel() {
+  const rak_id = $('#lvRak').value;
+  const el = $('#lvIsi');
+  if (!rak_id) { el.innerHTML = '<div class="empty">Pilih rak dulu.</div>'; return; }
+  const perLevel = GK.isiRakPerLevel(rak_id);
+  if (!perLevel.some(l => l.isi.length)) {
+    el.innerHTML = '<div class="empty">Rak ini kosong.</div>';
+    return;
+  }
+  el.innerHTML = perLevel.map(l => `
+    <div class="level-blok">
+      <div class="level-head">
+        <span>Level ${l.level}</span>
+        <span class="jml">${l.total} pcs${l.pakaiKotak ? ' · ' + l.kotak.filter(k => k.slot).length + ' kotak' : ''}</span>
+      </div>
+      <div class="level-isi">
+        ${l.isi.length ? l.kotak.map(kt => `
+          ${kt.slot ? `<div class="kotak-label">📦 Kotak ${esc(kt.slot)} <span class="jml">${kt.total} pcs</span></div>` : ''}
+          ${kt.isi.map(x => {
+            const dipilih = lvTerpilih && lvTerpilih.produk_id === x.produk_id && Number(lvTerpilih.level) === l.level && (lvTerpilih.slot || '') === (x.slot || '');
+            return `<div class="lv-item" style="${dipilih ? 'background:#e8f0fc;border-radius:6px;padding-left:6px' : ''}">
+              <div class="nm">${esc(x.produk.nama)}${x.produk.varian ? ' — ' + esc(x.produk.varian) : ''}
+                <div class="item-sub" style="margin-top:2px"><span class="item-sku">${esc(x.produk.sku)}</span></div>
+              </div>
+              <span class="qt">${x.qty} pcs</span>
+              <button class="btn-mini" onclick="pilihLevel('${x.produk_id}',${l.level},${x.qty},'${esc(x.slot || '')}')">Pilih</button>
+            </div>`;
+          }).join('')}
+        `).join('') : '<div class="level-kosong">— kosong —</div>'}
+      </div>
+    </div>`).join('');
+
+  if (lvTerpilih) {
+    el.insertAdjacentHTML('afterbegin', `<div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
+      <div class="item-top">
+        <div class="item-judul">Akan dipindah</div>
+        <span class="badge badge-biru">Level ${lvTerpilih.level}${lvTerpilih.slot ? '/K' + esc(lvTerpilih.slot) : ''} → ?</span>
+      </div>
+      <div class="item-sub" id="lvRingkas">${esc(namaProduk(lvTerpilih.produk_id))} · ${lvTerpilih.qty} pcs${lvTerpilih.slot ? ' · Kotak ' + esc(lvTerpilih.slot) : ''}</div>
+    </div>`);
+  }
+}
+
+function namaProduk(pid) {
+  const p = GK.produkList().find(x => x.id === pid);
+  return p ? p.nama + (p.varian ? ' — ' + p.varian : '') : '?';
+}
+
+function renderPilihanLevelTujuan() {
+  const rak_id = $('#lvRak').value;
+  const sel = $('#lvTujuan');
+  const rak = GK.rakList().find(r => r.id === rak_id);
+  const n = rak ? Number(rak.level_count) || 1 : 1;
+  let html = '';
+  for (let i = 1; i <= n; i++) {
+    const dari = lvTerpilih && Number(lvTerpilih.level) === i;
+    html += `<option value="${i}" ${dari ? 'disabled' : ''}>Level ${i}${dari ? ' (asal)' : ''}</option>`;
+  }
+  sel.innerHTML = html;
+  if (lvTerpilih && Number(sel.value) === Number(lvTerpilih.level)) {
+    const lain = Array.from(sel.options).find(o => !o.disabled);
+    if (lain) sel.value = lain.value;
+  }
+}
+
+function pilihLevel(produk_id, level, qty, slot) {
+  const sl = slot || '';
+  if (lvTerpilih && lvTerpilih.produk_id === produk_id && Number(lvTerpilih.level) === Number(level) && (lvTerpilih.slot || '') === sl) {
+    lvTerpilih = null;  // batal
+  } else {
+    lvTerpilih = { produk_id, level: Number(level), qty: Number(qty), max: Number(qty), slot: sl };
+    const elSlot = $('#lvSlotTujuan');
+    if (elSlot && !elSlot.value) elSlot.value = sl;
+  }
+  renderIsiLevel();
+  renderPilihanLevelTujuan();
+}
+
+function prosesPindahLevel() {
+  if (!lvTerpilih) { toast('Pilih barang dulu (tombol Pilih)'); return; }
+  const rak_id = $('#lvRak').value;
+  const tujuan = Number($('#lvTujuan').value);
+  const catatan = $('#lvCatatan').value.trim();
+
+  if (tujuan === lvTerpilih.level) { toast('Level tujuan sama dengan asal'); return; }
+
+  const rak = GK.rakList().find(r => r.id === rak_id);
+  const n = rak ? Number(rak.level_count) || 1 : 1;
+  if (tujuan < 1 || tujuan > n) { toast(`Level tujuan harus 1–${n}`); return; }
+
+  // tanya jumlah kalau stok lebih dari 1
+  let qty = lvTerpilih.max;
+  if (lvTerpilih.max > 1) {
+    const jawab = prompt(`Berapa yang dipindah? (1–${lvTerpilih.max})`, String(lvTerpilih.max));
+    if (jawab === null) return;
+    qty = Number(jawab);
+    if (!qty || qty <= 0 || qty > lvTerpilih.max) { toast('Jumlah tidak valid'); return; }
+  }
+
+  const lab = GK.rakLengkap(rak_id).label;
+  if (!confirm(`Pindahkan ${qty} pcs\n\n${esc(namaProduk(lvTerpilih.produk_id))}\n${lab} · Level ${lvTerpilih.level} → Level ${tujuan}`)) return;
+
+  const slotTujuan = ($('#lvSlotTujuan').value || '').trim().toUpperCase();
+  const r = GK.pindahLevel(lvTerpilih.produk_id, rak_id, lvTerpilih.level, tujuan, qty, catatan, lvTerpilih.slot, slotTujuan);
+  if (r.ok) {
+    toast(`✅ ${qty} pcs dipindah ke Level ${tujuan}${slotTujuan ? ' · Kotak ' + slotTujuan : ''}`);
+    lvTerpilih = null;
+    $('#lvCatatan').value = '';
+    $('#lvSlotTujuan').value = '';
+    renderIsiLevel();
+    renderPilihanLevelTujuan();
+    renderRiwayatLevel();
+  } else {
+    toast('⚠️ ' + r.pesan);
+  }
+}
+
+function renderRiwayatLevel() {
+  const r = GK.riwayatPindahLevel(10);
+  const el = document.getElementById('pdRiwayat');
+  if (!el) return;
+  // gabung dengan riwayat pindah rak
+  const rr = GK.riwayatPindah(10);
+  const semua = [...r, ...rr].sort((a, b) => new Date(b.waktu) - new Date(a.waktu)).slice(0, 12);
+  el.innerHTML = semua.length ? semua.map(m => {
+    const p = GK.produkList().find(x => x.id === m.produk_id);
+    const iko = m.tipe === 'Pindah Level' ? '🎯' : '↔️';
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${iko} ${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
+        <span class="badge badge-biru">${esc(m.qty)} pcs</span>
+      </div>
+      <div class="item-sub">${esc(m.tipe)} · ${esc(m.dari_label || '?')} → <b>${esc(m.ke_label || '?')}</b></div>
+      <div class="item-sub">${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${esc(m.oleh)}</div>
+      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada riwayat pindah.</div>';
+}
+
+/* ============================================================
+   app.js — LABEL QR RAK + SCAN RAK
+   Tujuan: minim salah input — staf scan QR yang nempel di rak,
+   rak langsung terisi otomatis.
+   ============================================================ */
+
+/* QR berisi KODE rak saja (mis. "KWSN-B-B1") supaya pendek & mudah dibaca */
+function kodeQRRak(rak_id) { return GK.rakLengkap(rak_id).label; }
+
+/* cari rak dari hasil scan */
+function rakDariScan(teks) {
+  const t = String(teks).trim().toUpperCase();
+  if (!t) return null;
+  const semua = semuaRak();
+  // cocokkan label lengkap dulu
+  let r = semua.find(x => x.label.toUpperCase() === t);
+  if (r) return r;
+  // lalu kode rak saja
+  r = semua.find(x => (x.kode || '').toUpperCase() === t);
+  if (r) return r;
+  // terakhir: mengandung
+  return semua.find(x => x.label.toUpperCase().includes(t)) || null;
+}
+
+/* ---------- CETAK LABEL ---------- */
+function renderLabel() {
+  isiPilihanRak($('#lbRak'));
+  const jml = semuaRak().length;
+  $('#lbJumlahRak').textContent = jml;
+  tampilkanPreviewLabel();
+}
+
+function tampilkanPreviewLabel() {
+  const rak_id = $('#lbRak').value;
+  const el = $('#lbPreview');
+  if (!rak_id) { el.innerHTML = '<div class="empty">Pilih rak dulu.</div>'; return; }
+  el.innerHTML = kartuLabel(rak_id, 140);
+}
+
+function kartuLabel(rak_id, px) {
+  const r = GK.rakLengkap(rak_id);
+  const kode = r.label;
+  const div = document.createElement('div');
+  QR.gambar(div, kode, px);
+  const svg = div.innerHTML;
+  return `<div class="label-kartu" style="display:inline-block;text-align:center;padding:12px;border:1px solid #dbe2ea;border-radius:10px;background:#fff">
+    ${svg}
+    <div style="font-weight:800;font-size:16px;margin-top:8px;font-family:ui-monospace,monospace">${esc(kode)}</div>
+    <div style="font-size:12px;color:#64748b;margin-top:2px">${esc(r.rak.nama)}${r.lokasi ? ' · ' + esc(r.lokasi.nama) : ''}</div>
+  </div>`;
+}
+
+function cetakSatuLabel() {
+  const rak_id = $('#lbRak').value;
+  if (!rak_id) { toast('Pilih rak dulu'); return; }
+  const uk = $('#lbUkuran').value;
+  const px = uk === 'kecil' ? 130 : uk === 'besar' ? 260 : 190;
+  const cm = uk === 'kecil' ? '5cm' : uk === 'besar' ? '10cm' : '7cm';
+  const r = GK.rakLengkap(rak_id);
+  const div = document.createElement('div');
+  QR.gambar(div, r.label, px);
+
+  const w = window.open('', '_blank');
+  if (!w) { toast('Izinkan popup untuk mencetak'); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Label ${r.label}</title>
+    <style>
+      body{font-family:-apple-system,sans-serif;margin:0;padding:16px;text-align:center}
+      .kartu{width:${cm};display:inline-block;text-align:center;border:1.5px dashed #999;border-radius:8px;padding:10px;page-break-inside:avoid}
+      .kode{font-weight:800;font-size:${uk === 'kecil' ? 13 : uk === 'besar' ? 20 : 16}px;font-family:ui-monospace,monospace;margin-top:6px}
+      .nm{font-size:11px;color:#555;margin-top:2px}
+      @media print{.kartu{border:0}}
+    </style></head><body>
+    <div class="kartu">${div.innerHTML}<div class="kode">${esc(r.label)}</div><div class="nm">${esc(r.rak.nama)}${r.lokasi ? '<br>' + esc(r.lokasi.nama) : ''}</div></div>
+    <script>setTimeout(()=>window.print(),400)<\/script>
+    </body></html>`);
+  w.document.close();
+}
+
+function cetakSemuaLabel() {
+  const list = semuaRak();
+  if (!list.length) { toast('Belum ada rak'); return; }
+  const uk = $('#lbUkuran').value;
+  const px = uk === 'kecil' ? 110 : uk === 'besar' ? 200 : 150;
+  const cm = uk === 'kecil' ? '5cm' : uk === 'besar' ? '10cm' : '7cm';
+
+  let kartu = '';
+  list.forEach(r => {
+    const div = document.createElement('div');
+    QR.gambar(div, r.label, px);
+    kartu += `<div class="kartu">${div.innerHTML}
+      <div class="kode">${esc(r.label)}</div>
+      <div class="nm">${esc(r.rak.nama)}${r.lokasi ? '<br>' + esc(r.lokasi.nama) : ''}</div></div>`;
+  });
+
+  const w = window.open('', '_blank');
+  if (!w) { toast('Izinkan popup untuk mencetak'); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Label Semua Rak</title>
+    <style>
+      body{font-family:-apple-system,sans-serif;margin:0;padding:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
+      .kartu{width:${cm};text-align:center;border:1.5px dashed #999;border-radius:8px;padding:8px;page-break-inside:avoid;box-sizing:border-box}
+      .kode{font-weight:800;font-size:${uk === 'kecil' ? 12 : 15}px;font-family:ui-monospace,monospace;margin-top:5px}
+      .nm{font-size:10px;color:#555;margin-top:2px}
+      @media print{.kartu{border:0}}
+    </style></head><body>${kartu}
+    <script>setTimeout(()=>window.print(),600)<\/script>
+    </body></html>`);
+  w.document.close();
+
+  $('#lbPreviewSemua').innerHTML = `<div class="hint">${list.length} label disiapkan untuk dicetak.</div>`;
+}
+
+/* ---------- AKSI SCAN RAK ---------- */
+function isiRakDariScan(inputId, selectId, infoId) {
+  const inp = $(inputId);
+  inp.focus();
+  const kata = inp.value.trim();
+  if (!kata) { toast('Scan QR rak dulu'); return; }
+  const r = rakDariScan(kata);
+  if (!r) { toast(`QR "${kata}" tidak dikenali sebagai rak`); return; }
+  $(selectId).value = r.id;
+  $(selectId).dispatchEvent(new Event('change', { bubbles: true }));
+  inp.value = '';
+  toast('📍 ' + r.label);
+  if (infoId && $(infoId)) $(infoId).innerHTML = `<b>📍 ${esc(r.label)}</b> — ${esc(r.nama)}`;
+}
+
+function pasangScanRak() {
+  const peta = [
+    ['#pdScanRak', '#pdRakAsal', null],
+    ['#pdScanTujuan', '#pdRakTujuan', null],
+    ['#lvScanRak', '#lvRak', null],
+    ['#opnameScanRak', '#opnameRak', null],
+    ['#masukScanRak', '#masukRak', '#masukProdukInfo'],
+    ['#keluarScanRak', '#keluarRak', '#keluarProdukInfo'],
+  ];
+  peta.forEach(([inp, sel, info]) => {
+    if (!$(inp)) return;
+    $(inp).addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); isiRakDariScan(inp, sel, info); }
+    });
+  });
+  if ($('#btnPdScanRak')) $('#btnPdScanRak').onclick = () => isiRakDariScan('#pdScanRak', '#pdRakAsal', null);
+  if ($('#btnPdScanTujuan')) $('#btnPdScanTujuan').onclick = () => isiRakDariScan('#pdScanTujuan', '#pdRakTujuan', null);
+  if ($('#btnLvScanRak')) $('#btnLvScanRak').onclick = () => isiRakDariScan('#lvScanRak', '#lvRak', null);
+  if ($('#btnOpnameScanRak')) $('#btnOpnameScanRak').onclick = () => isiRakDariScan('#opnameScanRak', '#opnameRak', null);
+  if ($('#btnMasukScanRak')) $('#btnMasukScanRak').onclick = () => isiRakDariScan('#masukScanRak', '#masukRak', '#masukProdukInfo');
+  if ($('#btnKeluarScanRak')) $('#btnKeluarScanRak').onclick = () => isiRakDariScan('#keluarScanRak', '#keluarRak', '#keluarProdukInfo');
+
+  if ($('#btnLbCetakSatu')) $('#btnLbCetakSatu').onclick = cetakSatuLabel;
+  if ($('#btnLbCetakSemua')) $('#btnLbCetakSemua').onclick = cetakSemuaLabel;
+
+  // peta rak
+  if ($('#btnPetaStandar')) $('#btnPetaStandar').onclick = buatRakStandarUI;
+  if ($('#petaLokasi')) $('#petaLokasi').addEventListener('change', renderPetaIsi);
+  if ($('#petaCari')) $('#petaCari').addEventListener('input', renderPetaIsi);
+  if ($('#btnPetaSembunyikan')) $('#btnPetaSembunyikan').onclick = () => {
+    petaHanyaKosong = !petaHanyaKosong;
+    $('#btnPetaSembunyikan').textContent = petaHanyaKosong ? 'Tampilkan semua rak' : 'Tampilkan hanya yang kosong';
+    renderPetaIsi();
+  };
+  if ($('#lbRak')) $('#lbRak').addEventListener('change', tampilkanPreviewLabel);
+}
+
+/* ============================================================
+   app.js — HAK AKSES (CRUD per lokasi)
+   ============================================================ */
+
+function renderHakAkses() {
+  // dropdown pengguna aktif
+  const sel = $('#haUserAktif');
+  const users = GK.userList();
+  const aktif = GK.userAktif();
+  sel.innerHTML = users.map(u =>
+    `<option value="${u.id}" ${aktif && u.id === aktif.id ? 'selected' : ''}>${esc(u.nama)} — ${esc(u.peran)}</option>`
+  ).join('');
+
+  // ringkasan hak
+  const r = GK.hakRingkas();
+  const iko = { 'Lihat': '👁', 'Tambah': '➕', 'Ubah': '✏️', 'Hapus': '🗑' };
+  $('#haRingkas').innerHTML = `
+    <b>${esc(r.nama)}</b> · ${esc(r.peran)}<br>
+    📍 ${esc(r.lokasi)}<br>
+    ${r.akses.map(a => (iko[a] || '•') + ' ' + a).join(' &nbsp; ')}`;
+
+  // daftar lokasi untuk pilihan
+  $('#haLokasi').innerHTML = GK.lokasiList().length
+    ? GK.lokasiList().map(l => `<label class="lok-izin">
+        <input type="checkbox" class="ha-lok" value="${l.id}">
+        <span>${esc(l.kode)} — ${esc(l.nama)}</span>
+      </label>`).join('')
+    : '<div class="empty">Belum ada lokasi. Buat di Master Rak dulu.</div>';
+
+  $('#haJumlah').textContent = users.length;
+  $('#haDaftar').innerHTML = users.map(u => {
+    const peranKls = u.peran === 'Admin' ? 'peran-admin' : u.peran === 'Kepala Gudang' ? 'peran-kepala' : 'peran-staf';
+    const lok = u.peran === 'Admin' || !u.lokasi.length
+      ? (u.peran === 'Admin' ? 'Semua lokasi' : '⚠️ belum ada lokasi')
+      : GK.lokasiList().filter(l => u.lokasi.includes(l.id)).map(l => l.kode).join(', ');
+    const aksesNama = { cek: 'Lihat', buat: 'Tambah', ubah: 'Ubah', hapus: 'Hapus' };
+    const akses = Object.keys(u.akses || {}).filter(k => u.akses[k]).map(k => aksesNama[k]).join(', ') || '—';
+    const sedang = GK.userAktif() && GK.userAktif().id === u.id;
+    return `<div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-judul">${esc(u.nama)} ${sedang ? '<span class="badge badge-hijau">Aktif</span>' : ''}</div>
+          <div class="item-sub">@${esc(u.username || '-')} · ${esc(lok)}</div>
+        </div>
+        <span class="badge-peran ${peranKls}">${esc(u.peran)}</span>
+      </div>
+      <div class="item-sub">Izin: ${esc(akses)}</div>
+      <button class="btn-mini" style="margin-top:8px" onclick="pakaiUser('${u.id}')">Pakai</button>
+      <button class="btn-mini" style="margin-top:8px" onclick="resetPin('${u.id}')">🔑 Reset PIN</button>
+      ${u.peran !== 'Admin' ? `<button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusUser('${u.id}')">Hapus</button>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function pakaiUser(id) {
+  GK.userSetAktif(id);
+  toast('Pengguna aktif: ' + (GK.userAktif() || {}).nama);
+  segarkanLokasiPill();
+  renderHakAkses();
+}
+
+function hapusUser(id) {
+  if (!confirm('Hapus pengguna ini?')) return;
+  const r = GK.userHapus(id);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  toast('Pengguna dihapus');
+  renderHakAkses();
+}
+
+function resetPin(id) {
+  const u = GK.userList().find(x => x.id === id);
+  if (!u) return;
+  const baru = prompt(`PIN baru untuk ${u.nama} (min. 4 angka):`, '');
+  if (baru === null) return;
+  if (!baru || baru.length < 4) { toast('PIN minimal 4 angka'); return; }
+  GK.userUbah(id, { pin: String(baru) });
+  toast('🔑 PIN ' + u.nama + ' direset');
+  renderHakAkses();
+}
+
+function tambahUser() {
+  const nama = $('#haNama').value.trim();
+  if (!nama) { toast('Isi nama'); return; }
+  const peran = $('#haPeran').value;
+  const username = $('#haUsername').value.trim() || nama.toLowerCase().replace(/\s+/g, '');
+  const lokasi = $$('.ha-lok').filter(c => c.checked).map(c => c.value);
+  const akses = {
+    cek: $('#haCek').checked,
+    buat: $('#haBuat').checked,
+    ubah: $('#haUbah').checked,
+    hapus: $('#haHapus').checked
+  };
+  if (peran !== 'Admin' && !lokasi.length) {
+    toast('Pilih minimal 1 lokasi (atau jadikan Admin)');
+    return;
+  }
+  const pin = $('#haPin').value.trim();
+  if (pin && pin.length < 4) { toast('PIN minimal 4 angka'); return; }
+  GK.userTambah(nama, username, peran, lokasi, akses, pin || '1234');
+  $('#haNama').value = ''; $('#haUsername').value = ''; $('#haPin').value = '';
+  toast('Pengguna ditambahkan');
+  renderHakAkses();
+}
+
+/* preset kotak izin mengikuti peran */
+function presetIzinPeran() {
+  const peran = $('#haPeran').value;
+  const p = GK.PRESET_AKSES[peran] || GK.PRESET_AKSES['Staf Gudang'];
+  $('#haCek').checked = p.cek;
+  $('#haBuat').checked = p.buat;
+  $('#haUbah').checked = p.ubah;
+  $('#haHapus').checked = p.hapus;
+}
+
+/* ============================================================
+   app.js — LOGIN & SESI
+   Aplikasi terkunci sampai pengguna masuk dengan nama + PIN.
+   ============================================================ */
+
+function tampilkanLogin(tampil) {
+  const el = $('#loginLayar');
+  if (!el) return;
+  el.classList.toggle('tersembunyi', !tampil);
+  if (tampil) {
+    setTimeout(() => { const u = $('#loginUser'); if (u) u.focus(); }, 200);
+  }
+}
+
+function cobaLogin() {
+  const user = $('#loginUser').value.trim();
+  const pin = $('#loginPin').value.trim();
+  const err = $('#loginError');
+  err.textContent = '';
+
+  if (!user) { err.textContent = 'Isi nama pengguna'; $('#loginUser').focus(); return; }
+  if (!pin) { err.textContent = 'Isi PIN'; $('#loginPin').focus(); return; }
+
+  const r = GK.login(user, pin);
+  if (!r.ok) {
+    err.textContent = '⚠️ ' + r.pesan;
+    $('#loginPin').value = '';
+    $('#loginPin').focus();
+    return;
+  }
+  // sukses
+  $('#loginPin').value = '';
+  tampilkanLogin(false);
+  mulaiSesi();
+  toast('Selamat datang, ' + r.user.nama);
+}
+
+function mulaiSesi() {
+  segarkanLokasiPill();
+  segarkanBadgeNotif();
+  renderBeranda();
+  jalankanPengingat();
+  pindahPage('home');
+}
+
+function cobaLogout() {
+  if (!confirm('Keluar dari GudangKu?')) return;
+  GK.logout();
+  tampilkanLogin(true);
+  $('#loginUser').value = '';
+  $('#loginPin').value = '';
+  $('#loginError').textContent = '';
+}
+
+function tampilkanDaftarUser() {
+  const el = $('#loginDaftarUser');
+  el.classList.toggle('tampil');
+  if (!el.classList.contains('tampil')) return;
+  const users = GK.userPublik();
+  el.innerHTML = users.map(u => `
+    <div class="login-user-item" onclick="pilihUserLogin('${esc(u.username)}')">
+      <div class="login-avatar">${esc((u.nama || '?')[0].toUpperCase())}</div>
+      <div>
+        <div class="login-user-nm">${esc(u.nama)}</div>
+        <div class="login-user-un">@${esc(u.username)}</div>
+      </div>
+    </div>`).join('');
+}
+
+function pilihUserLogin(username) {
+  $('#loginUser').value = username;
+  $('#loginDaftarUser').classList.remove('tampil');
+  $('#loginPin').focus();
+}
+
+function togglePin() {
+  const inp = $('#loginPin');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+/* ---------- PENGATURAN AKUN ---------- */
+function renderPengaturan() {
+  const u = GK.userAktif();
+  const info = $('#setAkunInfo');
+  if (info) {
+    if (u) {
+      const r = GK.hakRingkas();
+      info.innerHTML = `<b>${esc(u.nama)}</b> · ${esc(u.peran)}<br>@${esc(u.username)}<br>📍 ${esc(r.lokasi)}`;
+    } else {
+      info.innerHTML = 'Belum masuk.';
+    }
+  }
+}
+
+function gantiPinSaya() {
+  const u = GK.userAktif();
+  if (!u) { toast('Belum masuk'); return; }
+  const lama = $('#pinLama').value.trim();
+  const baru = $('#pinBaru').value.trim();
+  if (!lama || !baru) { toast('Isi PIN lama & baru'); return; }
+  const r = GK.gantiPin(u.id, lama, baru);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  $('#pinLama').value = ''; $('#pinBaru').value = '';
+  toast('✅ PIN berhasil diganti');
+}
+
+function pasangEventLogin() {
+  if ($('#btnLogin')) $('#btnLogin').onclick = cobaLogin;
+  if ($('#loginPin')) $('#loginPin').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); cobaLogin(); }
+  });
+  if ($('#loginUser')) $('#loginUser').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('#loginPin').focus(); }
+  });
+  if ($('#btnPinToggle')) $('#btnPinToggle').onclick = togglePin;
+  if ($('#btnPilihUser')) $('#btnPilihUser').onclick = tampilkanDaftarUser;
+  if ($('#btnLogout')) $('#btnLogout').onclick = cobaLogout;
+  if ($('#btnGantiPin')) $('#btnGantiPin').onclick = gantiPinSaya;
+}
+
+/* ---------- CEK KONSISTENSI ---------- */
+function renderKonsistensi() {
+  const masalah = GK.cekKonsistensi();
+  const angka = GK.ringkasAngka();
+  const el = $('#hasilKonsistensi');
+
+  const n = v => Number(v).toLocaleString('id-ID');
+  const saldo = angka.saldoAwal || 0;
+  const perkiraan = angka.dariMutasi + saldo + angka.selisihTransfer;
+  const adaSelisih = Math.abs(angka.totalPosisi - perkiraan) > 0.001;
+
+  // hitung mundur saldo awal (stok lama yang tidak punya catatan mutasi)
+  const saldoImplisit = angka.totalPosisi - angka.dariMutasi - angka.selisihTransfer;
+
+  let html = `<div class="item" style="background:${adaSelisih ? '#fef3c7' : '#dcfce7'};border-color:${adaSelisih ? '#fcd34d' : '#86efac'}">
+    <div class="item-top">
+      <div class="item-judul">${adaSelisih ? 'ℹ️ Ada selisih angka' : '✅ Angka cocok'}</div>
+      <span class="badge ${adaSelisih ? 'badge-kuning' : 'badge-hijau'}">${adaSelisih ? 'Perlu dicek' : 'Sehat'}</span>
+    </div>
+    <div class="item-sub">
+      Total stok di rak: <b>${n(angka.totalPosisi)}</b><br>
+      Dari mutasi: masuk ${n(angka.totalMasuk)} − keluar ${n(angka.totalKeluar)} = <b>${n(angka.dariMutasi)}</b><br>
+      ${angka.selisihTransfer ? `Selisih transfer: ${n(angka.selisihTransfer)}<br>` : ''}
+      ${angka.totalTransit ? `Transit belum diterima: ${angka.totalTransit}<br>` : ''}
+      ${adaSelisih ? `<span style="color:#b45309">Selisih terhadap catatan mutasi: <b>${n(saldoImplisit)}</b> — biasanya ini <b>saldo awal</b> (stok lama/impor yang tidak punya catatan mutasi).</span>` : ''}
+    </div>
+  </div>
+  <div class="hint" style="padding:8px 2px">
+    ℹ️ Selisih terhadap mutasi <b>wajar</b> kalau ada stok dari data lama atau impor.
+    Yang benar-benar berbahaya: <b>qty negatif</b> dan <b>posisi yatim</b> — keduanya diperiksa di atas.
+  </div>`;
+
+  if (!masalah.length) {
+    html += '<div class="item"><div class="item-judul">✅ Tidak ditemukan data cacat</div><div class="item-sub">Semua posisi menunjuk produk & rak yang benar, tidak ada qty negatif.</div></div>';
+  } else {
+    const jenis = {};
+    masalah.forEach(m => { jenis[m.jenis] = (jenis[m.jenis] || 0) + 1; });
+    html += `<div class="item"><div class="item-judul">Ditemukan ${masalah.length} masalah</div>
+      <div class="item-sub">${Object.keys(jenis).map(k => `${k}: ${jenis[k]}`).join(' · ')}</div></div>`;
+    masalah.slice(0, 25).forEach(m => {
+      html += `<div class="item"><div class="item-sub">⚠️ ${esc(m.pesan)}</div></div>`;
+    });
+    if (masalah.length > 25) html += `<div class="item"><div class="item-sub">… dan ${masalah.length - 25} lagi</div></div>`;
+  }
+  el.innerHTML = html;
+}
+
+function bersihkanCacatUI() {
+  const m = GK.cekKonsistensi();
+  if (!m.length) { toast('✅ Tidak ada data cacat'); return; }
+  if (!confirm(`Ditemukan ${m.length} data cacat.\n\nBersihkan sekarang? (qty nol/negatif & posisi yatim akan dihapus)`)) return;
+  const r = GK.bersihkanCacat();
+  toast(`🧹 ${r.dibuang} data cacat dibuang · sisa ${r.sisa} posisi`);
+  renderKonsistensi();
+}
+
+/* ---------- IMPOR MASSAL ---------- */
+function imporPratinjauUI() {
+  const teks = $('#imporTeks').value;
+  const el = $('#imporHasil');
+  if (!teks.trim()) { toast('Tempel data dulu'); return; }
+  const r = GK.imporPratinjau(teks);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+
+  const namaKolom = k => k === null ? '—' : (r.header[k] || '(tanpa nama)');
+  el.innerHTML = `
+    <div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
+      <div class="item-top">
+        <div class="item-judul">Pratinjau Impor</div>
+        <span class="badge badge-biru">${r.total} baris</span>
+      </div>
+      <div class="item-sub">
+        Kolom terdeteksi — SKU: <b>${esc(namaKolom(r.kolom.sku))}</b> ·
+        Produk: <b>${esc(namaKolom(r.kolom.nama))}</b> ·
+        Varian: <b>${esc(namaKolom(r.kolom.varian))}</b> ·
+        Kategori: <b>${esc(namaKolom(r.kolom.kategori))}</b>
+      </div>
+      <div class="item-sub" style="margin-top:8px">
+        <span class="badge badge-hijau">${r.baru} baru</span>
+        <span class="badge badge-kuning">${r.update} diperbarui</span>
+        ${r.dilewati ? `<span class="badge badge-abu">${r.dilewati} dilewati</span>` : ''}
+      </div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
+      <tr style="background:#f1f5f9">
+        <th style="text-align:left;padding:5px">SKU</th>
+        <th style="text-align:left;padding:5px">Produk</th>
+        <th style="text-align:left;padding:5px">Varian</th>
+        <th style="padding:5px">Status</th>
+      </tr>
+      ${r.contoh.map(c => `<tr>
+        <td style="padding:5px;border-bottom:1px solid #eee;font-family:monospace;font-size:11px">${esc(c.sku)}</td>
+        <td style="padding:5px;border-bottom:1px solid #eee">${esc(c.nama)}</td>
+        <td style="padding:5px;border-bottom:1px solid #eee;color:#64748b">${esc(c.varian || '—')}</td>
+        <td style="padding:5px;border-bottom:1px solid #eee;text-align:center">
+          <span class="badge badge-${c.status === 'baru' ? 'hijau' : 'kuning'}">${c.status}</span></td>
+      </tr>`).join('')}
+    </table>
+    <p class="hint">Menampilkan ${r.contoh.length} baris pertama dari ${r.total}.</p>`;
+}
+
+function imporJalankanUI() {
+  const teks = $('#imporTeks').value;
+  if (!teks.trim()) { toast('Tempel data dulu'); return; }
+  const pra = GK.imporPratinjau(teks);
+  if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
+  if (!confirm(`Impor sekarang?\n\n${pra.baru} produk baru\n${pra.update} produk diperbarui${pra.dilewati ? '\n' + pra.dilewati + ' dilewati' : ''}`)) return;
+
+  const r = GK.imporJalankan(teks);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  $('#imporHasil').innerHTML = `
+    <div class="item" style="background:#dcfce7;border-color:#86efac">
+      <div class="item-top">
+        <div class="item-judul">✅ Impor selesai</div>
+      </div>
+      <div class="item-sub">
+        <b>${r.baru}</b> produk baru · <b>${r.update}</b> diperbarui${r.dilewati ? ' · ' + r.dilewati + ' dilewati' : ''}<br>
+        Total produk sekarang: <b>${GK.produkList().length}</b>
+      </div>
+    </div>`;
+  toast(`✅ ${r.baru} baru, ${r.update} diperbarui`);
+  renderProduk();
+}
+
+/* ============================================================
+   BANDINGKAN DENGAN iNOX
+   Impor stok resmi iNOX → bandingkan dengan hasil hitung fisik
+   ============================================================ */
+
+function renderBanding() {
+  isiPilihanLokasi($('#bdLokasi'), GK.getLokasiAktif());
+  renderStokSistemInfo();
+  renderRingkasCabang();
+  renderRiwayatImpor();
+
+  // sembunyikan kartu stok kalau belum ada
+  const lokId = $('#bdLokasi').value;
+  const ada = lokId && GK.stokSistemList(lokId).length;
+  $('#bdStokAda').style.display = ada ? 'block' : 'none';
+}
+
+function renderStokSistemInfo() {
+  const lokId = $('#bdLokasi').value;
+  if (!lokId) return;
+  const list = GK.stokSistemList(lokId);
+  const ada = list.length;
+  $('#bdStokAda').style.display = ada ? 'block' : 'none';
+  if (!ada) return;
+  const total = list.reduce((s, x) => s + Number(x.stok), 0);
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  const meta = GK.stokSistemMeta().find(m => m.lokasi_id === lokId);
+  $('#bdInfoStok').innerHTML = `
+    <b>${esc(lok ? lok.kode + ' · ' + lok.nama : '?')}</b><br>
+    ${ada} produk · <b>${total.toLocaleString('id-ID')}</b> unit<br>
+    <span style="color:#64748b;font-size:12px">Diimpor ${meta ? new Date(meta.waktu).toLocaleString('id-ID', {day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '-'} oleh ${meta ? esc(meta.oleh) : '-'}</span>`;
+}
+
+function pratinjauStokSistem() {
+  const teks = $('#bdTeks').value;
+  const el = $('#bdHasilImpor');
+  if (!teks.trim()) { toast('Tempel data dulu'); return; }
+  const r = GK.imporTerpaduPratinjau(teks);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ ${esc(r.pesan)}</div></div>`; return; }
+
+  const nm = k => k === null ? '—' : (r.header[k] || '(tanpa nama)');
+  el.innerHTML = `
+    <div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
+      <div class="item-top">
+        <div class="item-judul">Pratinjau Impor</div>
+        <span class="badge badge-biru">${r.jumlah} produk</span>
+      </div>
+      <div class="item-sub">
+        Kolom — SKU: <b>${esc(nm(r.kolom.sku))}</b> ·
+        Produk: <b>${esc(nm(r.kolom.nama))}</b> ·
+        Stok: <b>${esc(nm(r.kolom.stok))}</b>
+      </div>
+      <div class="item-sub" style="margin-top:8px">
+        <span class="badge badge-hijau">+${r.produkBaru} produk baru</span>
+        <span class="badge badge-abu">${r.produkAda} sudah ada</span>
+        <span class="badge badge-kuning">${r.totalUnit.toLocaleString('id-ID')} unit</span>
+        ${r.dilewati ? `<span class="badge badge-abu">${r.dilewati} dilewati</span>` : ''}
+      </div>
+      <div class="item-sub" style="margin-top:6px;color:#64748b">
+        Total produk setelah impor: <b>${(r.totalProdukSekarang + r.produkBaru).toLocaleString('id-ID')}</b>
+      </div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
+      <tr style="background:#f1f5f9">
+        <th style="text-align:left;padding:5px">SKU</th>
+        <th style="text-align:left;padding:5px">Produk</th>
+        <th style="padding:5px">Stok</th>
+      </tr>
+      ${r.contoh.map(c => `<tr>
+        <td style="padding:5px;border-bottom:1px solid #eee;font-family:monospace;font-size:11px">${esc(c.sku)}</td>
+        <td style="padding:5px;border-bottom:1px solid #eee">${esc(c.nama)}${c.varian ? ' <span style="color:#64748b">— ' + esc(c.varian) + '</span>' : ''}</td>
+        <td style="padding:5px;border-bottom:1px solid #eee;text-align:center;font-weight:700">${c.stok}</td>
+      </tr>`).join('')}
+    </table>`;
+}
+
+function imporStokSistemUI() {
+  const teks = $('#bdTeks').value;
+  const lokId = $('#bdLokasi').value;
+  if (!teks.trim()) { toast('Tempel data dulu'); return; }
+  if (!lokId) { toast('Pilih lokasi dulu'); return; }
+
+  const pra = GK.stokSistemPratinjau(teks);
+  if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
+
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  if (!confirm(`Impor data iNOX untuk ${lok ? lok.kode : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk lokasi ini akan DIGANTI.`)) return;
+
+  const r = GK.imporTerpadu(teks, lokId, 'iNOX');
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  $('#bdHasilImpor').innerHTML = `
+    <div class="item" style="background:#dcfce7;border-color:#86efac">
+      <div class="item-top"><div class="item-judul">✅ Impor selesai</div></div>
+      <div class="item-sub">
+        <b>${r.masuk}</b> produk · <b>${r.jumlahUnit.toLocaleString('id-ID')}</b> unit<br>
+        ${r.produkBaru ? `<b>${r.produkBaru}</b> produk baru ditambahkan ke master<br>` : ''}
+        Batch: <code>${esc(r.batch)}</code>
+      </div>
+    </div>`;
+  toast(`✅ ${r.masuk} produk · ${r.produkBaru} baru`);
+  $('#bdTeks').value = '';
+  renderBanding();
+}
+
+function hapusStokSistemUI() {
+  const lokId = $('#bdLokasi').value;
+  if (!lokId) return;
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  if (!confirm(`Hapus stok sistem iNOX untuk ${lok ? lok.kode : '?'}?`)) return;
+  GK.stokSistemHapus(lokId);
+  toast('Stok sistem dihapus');
+  renderBanding();
+}
+
+function jalankanBandingkan() {
+  const lokId = $('#bdLokasi').value;
+  const el = $('#bdHasilBanding');
+  if (!lokId) { toast('Pilih lokasi dulu'); return; }
+  const r = GK.bandingkan(lokId);
+  if (!r.ok) { el.innerHTML = `<div class="empty">${esc(r.pesan)}</div>`; return; }
+
+  let html = `<div class="item" style="background:${r.beda ? '#fef3c7' : '#dcfce7'};border-color:${r.beda ? '#fcd34d' : '#86efac'}">
+    <div class="item-top">
+      <div class="item-judul">${r.beda ? '⚠️ Ada selisih' : '✅ Semua cocok'}</div>
+      <span class="badge ${r.beda ? 'badge-kuning' : 'badge-hijau'}">${r.totalDihitung} dihitung</span>
+    </div>
+    <div class="item-sub">
+      Cocok: <b>${r.cocok}</b> · Selisih: <b>${r.beda}</b><br>
+      Belum dihitung: ${r.belumDihitung} dari ${r.totalSistem} produk
+    </div>
+  </div>`;
+
+  if (r.catatan.length) {
+    html += `<div style="display:flex;justify-content:space-between;margin-top:10px">
+      <button class="btn-mini" onclick="eksporSelisihBanding()">⬇ Ekspor CSV</button></div>`;
+    html += r.catatan.slice(0, 60).map(c => {
+      const warna = c.selisih === 0 ? 'hijau' : (c.selisih < 0 ? 'merah' : 'kuning');
+      return `<div class="item">
+        <div class="item-top">
+          <div>
+            <div class="item-judul">${esc(c.nama)}${c.varian ? ' — ' + esc(c.varian) : ''}</div>
+            <div class="item-sub"><span class="item-sku">${esc(c.sku)}</span>
+              iNOX: <b>${c.stokSistem}</b> · fisik: <b>${c.stokFisik}</b>
+              ${c.tidakDiSistem ? '<span class="selisih-tag" style="color:#b45309">(tidak ada di iNOX)</span>' : ''}
+            </div>
+          </div>
+          <span class="badge badge-${warna}">${c.selisih > 0 ? '+' : ''}${c.selisih}</span>
+        </div>
+      </div>`;
+    }).join('');
+    if (r.catatan.length > 60) html += `<div class="item"><div class="item-sub">… dan ${r.catatan.length - 60} lagi</div></div>`;
+  } else {
+    html += '<div class="empty">Belum ada barang yang dihitung.<br>Lakukan opname dulu di menu 📋 Opname.</div>';
+  }
+  el.innerHTML = html;
+}
+
+function eksporSelisihBanding() {
+  const lokId = $('#bdLokasi').value;
+  const r = GK.bandingkan(lokId);
+  if (!r.ok) { toast('Belum ada data'); return; }
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  unduhCSV('selisih-opname-' + (lok ? lok.kode : 'lokasi') + '.csv', [
+    ['SKU', 'Produk', 'Varian', 'Stok iNOX', 'Stok Fisik', 'Selisih', 'Catatan'],
+    ...r.catatan.map(c => [c.sku, c.nama, c.varian, c.stokSistem, c.stokFisik, c.selisih, c.tidakDiSistem ? 'Tidak ada di iNOX' : ''])
+  ]);
+}
+
+/* ringkasan data per cabang */
+function renderRingkasCabang() {
+  const el = $('#bdRingkasCabang');
+  if (!el) return;
+  const loks = GK.lokasiList();
+  if (!loks.length) { el.innerHTML = '<div class="empty">Belum ada cabang.</div>'; return; }
+  const aktif = $('#bdLokasi') ? $('#bdLokasi').value : '';
+  el.innerHTML = loks.map(l => {
+    const list = GK.stokSistemList(l.id);
+    const unit = list.reduce((s, x) => s + Number(x.stok), 0);
+    const meta = GK.stokSistemMeta().find(m => m.lokasi_id === l.id);
+    return `<div class="cabang-row ${l.id === aktif ? 'aktif' : ''}">
+      <div class="cabang-info">
+        <div class="cabang-kode">${esc(l.kode)} <span style="font-weight:400;color:#64748b;font-size:12px">${esc(l.nama)}</span></div>
+        <div class="item-sub">${list.length ? `${list.length} produk · <b>${unit.toLocaleString('id-ID')}</b> unit` : '<span style="color:#b45309">⚠️ belum ada data</span>'}</div>
+        ${meta ? `<div class="item-sub" style="font-size:11px">Diimpor ${new Date(meta.waktu).toLocaleDateString('id-ID', {day:'2-digit',month:'short',year:'numeric'})}</div>` : ''}
+      </div>
+      ${list.length ? `<span class="badge badge-hijau">✓</span>` : `<span class="badge badge-abu">—</span>`}
+    </div>`;
+  }).join('');
+}
+
+function renderRiwayatImpor() {
+  const meta = GK.stokSistemMeta();
+  $('#bdRiwayat').innerHTML = meta.length ? meta.slice(0, 10).map(m => {
+    const lok = GK.lokasiList().find(l => l.id === m.lokasi_id);
+    return `<div class="item">
+      <div class="item-top">
+        <div class="item-judul">${esc(lok ? lok.kode : '?')} · ${m.jumlah} produk</div>
+        <span class="badge badge-biru">${(m.totalUnit || 0).toLocaleString('id-ID')} unit</span>
+      </div>
+      <div class="item-sub">${new Date(m.waktu).toLocaleString('id-ID', {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})} oleh ${esc(m.oleh)} · batch ${esc(m.batch)}</div>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada impor.</div>';
+}
+
+/* ============================================================
+   PETA RAK — lihat sebaran barang, buat rak massal
+   ============================================================ */
+
+let petaHanyaKosong = false;
+
+function renderPeta() {
+  isiPilihanLokasi($('#petaLokasi'), GK.getLokasiAktif());
+  renderPetaIsi();
+}
+
+function renderPetaIsi() {
+  const lokId = $('#petaLokasi').value;
+  if (!lokId) {
+    $('#petaDaftar').innerHTML = '<div class="empty">Pilih lokasi dulu.</div>';
+    $('#petaStat').innerHTML = '';
+    return;
+  }
+
+  const peta = GK.petaRak(lokId);
+  const terisi = peta.filter(x => !x.kosong);
+  const kosong = peta.filter(x => x.kosong);
+  const totalUnit = peta.reduce((s, x) => s + x.total, 0);
+  const totalJenis = peta.reduce((s, x) => s + x.jenis, 0);
+
+  $('#petaJumlah').textContent = `${terisi.length} terisi · ${kosong.length} kosong`;
+  $('#petaStat').innerHTML = `
+    <div class="stat"><div class="stat-num">${peta.length}</div><div class="stat-label">Total Rak</div></div>
+    <div class="stat"><div class="stat-num">${terisi.length}</div><div class="stat-label">Rak Terisi</div></div>
+    <div class="stat"><div class="stat-num">${totalUnit.toLocaleString('id-ID')}</div><div class="stat-label">Unit Ditempatkan</div></div>
+    <div class="stat"><div class="stat-num">${totalJenis}</div><div class="stat-label">Penempatan</div></div>
+  `;
+
+  const kata = ($('#petaCari').value || '').toLowerCase().trim();
+  let list = peta;
+  if (petaHanyaKosong) list = list.filter(x => x.kosong);
+  if (kata) {
+    list = list.filter(x =>
+      x.label.toLowerCase().includes(kata) ||
+      x.isi.some(i => (i.produk.sku || '').toLowerCase().includes(kata) ||
+                      (i.produk.nama || '').toLowerCase().includes(kata))
+    );
+  }
+  if (!peta.length) {
+    $('#petaDaftar').innerHTML = '<div class="empty">Belum ada rak.<br>Klik <b>⚡ Buat Struktur Standar</b> di atas.</div>';
+    return;
+  }
+  if (!list.length) {
+    $('#petaDaftar').innerHTML = '<div class="empty">Tidak ada rak yang cocok.</div>';
+    return;
+  }
+
+  $('#petaDaftar').innerHTML = list.map(x => {
+    const kls = x.kosong ? 'kosong' : 'penuh';
+    const isi = x.isi.length
+      ? x.isi.slice(0, 8).map(i => `<div class="baris">
+          <span>${esc(i.produk.nama)}${i.produk.varian ? ' — ' + esc(i.produk.varian) : ''}
+            <span style="color:#94a3b8;font-size:11px">L${i.level}${i.slot ? '/K' + esc(i.slot) : ''}</span></span>
+          <span style="font-weight:700;color:var(--biru);white-space:nowrap">${i.qty} pcs</span>
+        </div>`).join('')
+      : '<div style="color:#94a3b8;font-style:italic;padding:4px 0">— rak kosong —</div>';
+    const sisa = x.isi.length > 8 ? `<div class="baris" style="color:#64748b">… dan ${x.isi.length - 8} lagi</div>` : '';
+    return `<div class="rak-blok">
+      <div class="rak-head ${kls}">
+        <span class="rak-kode">${esc(x.label)}</span>
+        <span class="badge ${x.kosong ? 'badge-abu' : 'badge-hijau'}">${x.kosong ? 'kosong' : x.total + ' pcs'}</span>
+      </div>
+      <div class="rak-isi">${isi}${sisa}</div>
+    </div>`;
+  }).join('');
+}
+
+function buatRakStandarUI() {
+  const lokId = $('#petaLokasi').value;
+  if (!lokId) { toast('Pilih lokasi dulu'); return; }
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  const peta = GK.petaRak(lokId);
+  if (peta.length && !confirm(`Lokasi ${lok ? lok.kode : '?'} sudah punya ${peta.length} rak.\n\nTetap buat struktur standar? (rak yang sudah ada akan dilewati)`)) return;
+  const r = GK.rakStandarBuat(lokId);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  $('#petaHasilBuat').innerHTML = `<div class="item" style="background:#dcfce7;border-color:#86efac">
+    <div class="item-sub">✅ <b>${r.zonaBaru}</b> zona baru · <b>${r.rakBaru}</b> rak dibuat<br>
+    <span style="font-size:11px;color:#64748b">Struktur: LCD(A) · Battery(B) · Sparepart(C) · Aksesoris(D)</span></div>
+  </div>`;
+  toast(`✅ ${r.rakBaru} rak dibuat`);
+  renderPetaIsi();
+}
+
+
+/* ============================================================
+   PETAKAN SAMBIL OPNAME
+   Kalau barang belum punya rak, tawarkan taruh ke rak.
+   ============================================================ */
+function tawarkanPetakan(prod) {
+  // hapus catatan opname lama untuk barang ini (akan diganti setelah dipetakan)
+  if (opnameTerpilih) {
+    const lama = GK.opnameItem(opnameTerpilih).filter(x => x.produk_id === prod.id).map(x => x.id);
+    if (lama.length) GK.opnameItemHapus(lama);
+    const baris = document.getElementById('baris-' + prod.id);
+    if (baris) baris.remove();
+  }
+  const lokId = GK.getLokasiAktif();
+  const raks = GK.rakListLokasi ? GK.rakListLokasi(lokId) : semuaRak();
+  if (!raks.length) {
+    toast('⚠️ Belum ada rak. Buat dulu di menu 🗺️ Peta Rak');
+    return;
+  }
+  const opsi = raks.map(r => `<option value="${r.id}">${esc(GK.rakLengkap(r.id).label)}</option>`).join('');
+  const rakSekarang = $('#opnameRak').value;
+
+  modal(`📍 Taruh ${prod.nama}`,
+    `<p style="margin-top:0">Barang ini <b>belum punya rak</b>.</p>
+     <div class="item" style="margin-bottom:12px">
+       <div class="item-judul">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+       <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span></div>
+     </div>
+     <label>Scan QR Rak</label>
+     <div class="scan-box" style="margin-bottom:8px">
+       <input type="text" id="pkScanRak" class="scan-input" placeholder="Scan QR di rak…" autocomplete="off">
+     </div>
+     <label>Rak</label>
+     <select id="pkRak">${opsi}</select>
+     <label>Jumlah Fisik</label>
+     <input type="number" id="pkQty" value="1" min="1" inputmode="numeric">
+     <button class="btn-primary" onclick="simpanPetakan('${prod.id}')">✓ Petakan & Hitung</button>
+     <button class="btn-outline" onclick="tutupModal()">Lewati</button>`);
+
+  if (rakSekarang) $('#pkRak').value = rakSekarang;
+  setTimeout(() => {
+    const el = $('#pkScanRak');
+    if (el) {
+      el.focus();
+      el.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const kata = el.value.trim();
+          const r = rakDariScan(kata);
+          if (r) { $('#pkRak').value = r.id; el.value = ''; toast('📍 ' + r.label); $('#pkQty').focus(); }
+          else toast('QR tidak dikenali');
+        }
+      });
+    }
+  }, 300);
+}
+
+function simpanPetakan(prodId) {
+  const rak_id = $('#pkRak').value;
+  const qty = Number($('#pkQty').value) || 0;
+  if (!rak_id) { toast('Pilih rak dulu'); return; }
+  if (qty <= 0) { toast('Jumlah tidak valid'); return; }
+
+  const prod = GK.produkList().find(x => x.id === prodId);
+  GK.petakanCepat(prodId, rak_id, qty, 'set');
+
+  // kalau sedang opname, sekalian catat hitungannya
+  if (opnameTerpilih) {
+    GK.opnameItemSet(opnameTerpilih, prodId, rak_id, qty, qty, '');
+  }
+  tutupModal();
+  toast(`✅ ${prod ? prod.nama : 'Barang'} → ${GK.rakLengkap(rak_id).label} (${qty} pcs)`);
+
+  // kalau rak yang dipetakan = rak yang sedang dihitung, segarkan
+  if ($('#opnameRak').value === rak_id) renderHitung();
+  tampilkanRingkasOpname();
+  const inp = $('#opnameScanBarang');
+  if (inp) inp.focus();
+}

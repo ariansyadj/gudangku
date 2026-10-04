@@ -1,0 +1,15 @@
+# Backup & data pribadi — jangan di-commit
+*.bak
+backup-*.json
+gudangku-backup-*.json
+
+# File sistem
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Data ekspor sementara
+tmp/
+temp/
+*.tmp

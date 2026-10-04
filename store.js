@@ -1,0 +1,1610 @@
+/* ============================================================
+   GudangKu by iNOX — store.js
+   Lapisan data terpisah. Semua akses data lewat sini.
+   Saat ini: localStorage (lokal, single-device).
+   Nanti online: ganti isi fungsi2 ini dengan fetch() ke API.
+   ============================================================ */
+
+const GK = (() => {
+  const KEY = 'gudangku_v1';
+
+  const seed = {
+    lokasi: [],      // {id, nama, kode}
+    zona: [],        // {id, lokasi_id, nama, kode}
+    rak: [],         // {id, zona_id, kode, nama, level_count, catatan}
+    produk: [],      // {id, sku, nama, varian, kategori, satuan}
+    posisi: [],      // {id, produk_id, rak_id, level, slot, qty}  slot="" kalau tanpa kotak
+    mutasi: [],      // {id, produk_id, rak_id, tipe, qty, ref, oleh, alasan, waktu}
+    opname: [],      // {id, kode, lokasi_id, status, mulai, selesai, oleh}
+    opname_item: [], // {id, opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan}
+    transfer: [],    // {id, kode, dari_lokasi, ke_lokasi, status, catatan, tgl_kirim, tgl_terima, oleh_kirim, oleh_terima}
+    transfer_item: [], // {id, transfer_id, produk_id, rak_asal, rak_tujuan, qty_kirim, qty_terima, selisih}
+    jadwal_opname: [], // {id, lokasi_id, nama, frekuensi, cakupan, target_berikut, aktif}
+    notif: [],       // {id, jenis, judul, pesan, dibaca, waktu, ref}
+    /* ===== HAK AKSES (CRUD per lokasi) =====
+       Setiap user punya:
+         peran     : 'Admin' | 'Kepala Gudang' | 'Staf Gudang'
+         lokasi[]  : daftar id lokasi yang boleh diakses (kosong = semua)
+         akses     : { cek, buat, ubah, hapus } → true/false per lokasi
+       Prinsip: Admin bebas semua; lainnya dibatasi lokasinya.
+       ======================================== */
+    /* ===== STOK SISTEM (dari iNOX) =====
+       Menyimpan angka stok resmi hasil ekspor iNOX.
+       Dipakai sebagai pembanding saat opname.
+       Terpisah total dari `posisi` (posisi rak fisik).
+       {id, lokasi_id, sku, nama, varian, stok, diimpor, batch}
+       ==================================== */
+    stok_sistem: [],
+    stok_sistem_meta: [], // {batch, lokasi_id, jumlah, waktu, oleh, sumber}
+
+    users: [
+      { id: 'u1', nama: 'Admin Gudang', username: 'admin', pin: '1234', peran: 'Admin',
+        lokasi: [], akses: { cek: true, buat: true, ubah: true, hapus: true }, aktif: true }
+    ],
+    user_aktif: null,          // null = belum login
+    sesi: null,                // { user_id, masuk, keluar }  → sesi login aktif
+    meta: { version: 3, created: new Date().toISOString(), lokasi_aktif: '', user: 'admin' },
+    log: []
+  };
+
+  let db = load();
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return JSON.parse(JSON.stringify(seed));
+      const d = JSON.parse(raw);
+      // pastikan semua kunci ada
+      for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+      // migrasi: pastikan meta & user_aktif ada
+      if (!d.meta) d.meta = seed.meta;
+      if (!d.users || !d.users.length) d.users = seed.users;
+      // setiap user wajib punya PIN (default 1234 kalau belum ada)
+      d.users.forEach(u => {
+        if (u.pin === undefined) u.pin = '1234';
+        if (!u.akses) u.akses = { cek: true, buat: true, ubah: true, hapus: false };
+        if (!u.lokasi) u.lokasi = [];
+        if (!u.peran) u.peran = 'Staf Gudang';
+      });
+      if (d.sesi === undefined) d.sesi = null;
+      return d;
+    } catch (e) {
+      console.error('load gagal', e);
+      return JSON.parse(JSON.stringify(seed));
+    }
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(db)); }
+    catch (e) { console.error('save gagal', e); }
+  }
+
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function now() { return new Date().toISOString(); }
+
+  function logAksi(aksi, detail) {
+    db.log.unshift({ id: uid(), aksi, detail, waktu: now(), oleh: db.meta.user || 'admin' });
+    if (db.log.length > 500) db.log.length = 500;
+  }
+
+  /* ---------- TRANSFER ANTAR LOKASI (2 langkah) ---------- */
+  const TRF = { TRANSIT: 'Dalam Transit', SELESAI: 'Selesai', SELISIH: 'Ada Selisih', DIBATALKAN: 'Dibatalkan' };
+
+  function transferBuat(dari_lokasi, ke_lokasi, catatan) {
+    // cek hak akses
+    if (!izin('buat', dari_lokasi)) return { ok: false, pesan: 'Tidak berhak mengirim dari lokasi ini' };
+    const n = db.transfer.length + 1;
+    const t = {
+      id: uid(),
+      kode: `TRF-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
+      dari_lokasi, ke_lokasi, status: TRF.TRANSIT,
+      catatan: catatan || '', tgl_kirim: now(), tgl_terima: null,
+      oleh_kirim: db.meta.user || 'admin', oleh_terima: null
+    };
+    db.transfer.unshift(t);
+    notifTambah('transfer', 'Transfer dikirim', `${t.kode} dikirim, menunggu penerimaan`, t.id);
+    logAksi('transfer.buat', t.kode); save();
+    return { ok: true, transfer: t };
+  }
+
+  function transferItemTambah(transfer_id, produk_id, rak_asal, rak_tujuan, qty_kirim) {
+    const q = Number(qty_kirim);
+    // kurangi stok rak asal (langkah 1: kirim)
+    const pos = db.posisi.find(p => p.produk_id === produk_id && p.rak_id === rak_asal);
+    if (pos) pos.qty = Math.max(0, Number(pos.qty) - q);
+    const it = { id: uid(), transfer_id, produk_id, rak_asal, rak_tujuan, qty_kirim: q, qty_terima: null, selisih: null };
+    db.transfer_item.push(it);
+    db.mutasi.unshift({ id: uid(), produk_id, rak_id: rak_asal, tipe: 'Transfer Keluar', qty: q, ref: transfer_id, oleh: db.meta.user || 'admin', waktu: now(), alasan: 'Transfer antar lokasi' });
+    save(); return it;
+  }
+
+  function transferItem(transfer_id) { return db.transfer_item.filter(x => x.transfer_id === transfer_id); }
+  function transferList() { return db.transfer; }
+  function transferAmbil(id) { return db.transfer.find(t => t.id === id); }
+
+  /* langkah 2: terima — qty fisik dihitung */
+  function transferTerima(transfer_id, terimaMap) {
+    const t = transferAmbil(transfer_id);
+    if (!t) return null;
+    // cek hak akses: harus berhak "ubah" di lokasi tujuan
+    if (!izin('ubah', t.ke_lokasi)) return { ok: false, pesan: 'Tidak berhak menerima barang di lokasi ini' };
+    const its = transferItem(transfer_id);
+    let adaSelisih = false;
+    its.forEach(it => {
+      const qTerima = terimaMap[it.id] !== undefined ? Number(terimaMap[it.id]) : it.qty_kirim;
+      it.qty_terima = qTerima;
+      it.selisih = qTerima - it.qty_kirim;
+      if (it.selisih !== 0) adaSelisih = true;
+      // tambahkan ke rak tujuan sejumlah yang diterima
+      if (qTerima > 0) {
+        const pos = db.posisi.find(p => p.produk_id === it.produk_id && p.rak_id === it.rak_tujuan);
+        if (pos) pos.qty = Number(pos.qty) + qTerima;
+        else db.posisi.push({ id: uid(), produk_id: it.produk_id, rak_id: it.rak_tujuan, level: 1, qty: qTerima });
+        db.mutasi.unshift({ id: uid(), produk_id: it.produk_id, rak_id: it.rak_tujuan, tipe: 'Transfer Masuk', qty: qTerima, ref: transfer_id, oleh: db.meta.user || 'admin', waktu: now(), alasan: 'Transfer antar lokasi' });
+      }
+    });
+    t.status = adaSelisih ? TRF.SELISIH : TRF.SELESAI;
+    t.tgl_terima = now();
+    t.oleh_terima = db.meta.user || 'admin';
+    if (adaSelisih) notifTambah('selisih', 'Selisih transfer', `${t.kode} ada selisih saat penerimaan`, t.id);
+    logAksi('transfer.terima', t.kode + ' → ' + t.status); save();
+    return { ok: true, transfer: t };
+  }
+
+  function transferBatal(id) {
+    const t = transferAmbil(id);
+    if (!t || t.status !== TRF.TRANSIT) return false;
+    // kembalikan stok ke rak asal
+    transferItem(id).forEach(it => {
+      const pos = db.posisi.find(p => p.produk_id === it.produk_id && p.rak_id === it.rak_asal);
+      if (pos) pos.qty = Number(pos.qty) + it.qty_kirim;
+      else db.posisi.push({ id: uid(), produk_id: it.produk_id, rak_id: it.rak_asal, level: 1, qty: it.qty_kirim });
+    });
+    t.status = TRF.DIBATALKAN;
+    logAksi('transfer.batal', t.kode); save();
+    return true;
+  }
+
+  /* ---------- NOTIFIKASI ---------- */
+  function notifTambah(jenis, judul, pesan, ref) {
+    db.notif.unshift({ id: uid(), jenis, judul, pesan, dibaca: false, waktu: now(), ref: ref || null });
+    if (db.notif.length > 200) db.notif.length = 200;
+  }
+  function notifList(belumDibaca) {
+    return belumDibaca ? db.notif.filter(n => !n.dibaca) : db.notif;
+  }
+  function notifBaca(id) {
+    const n = db.notif.find(x => x.id === id);
+    if (n) n.dibaca = true;
+    save();
+  }
+  function notifBacaSemua() { db.notif.forEach(n => n.dibaca = true); save(); }
+  function notifJumlah() { return db.notif.filter(n => !n.dibaca).length; }
+
+  /* ---------- JADWAL OPNAME ---------- */
+  const FREK = { HARIAN: 'Harian', MINGGUAN: 'Mingguan', BULANAN: 'Bulanan', KUARTALAN: 'Kuartalan' };
+
+  function jadwalTambah(lokasi_id, nama, frekuensi, cakupan) {
+    const j = {
+      id: uid(), lokasi_id, nama, frekuensi: frekuensi || FREK.BULANAN,
+      cakupan: cakupan || 'Semua', target_berikut: tambahHari(now(), hariFrekuensi(frekuensi)),
+      terakhir: null, aktif: true
+    };
+    db.jadwal_opname.push(j);
+    logAksi('jadwal.tambah', j.nama); save(); return j;
+  }
+  function hariFrekuensi(f) {
+    return f === FREK.HARIAN ? 1 : f === FREK.MINGGUAN ? 7 : f === FREK.BULANAN ? 30 : 90;
+  }
+  function tambahHari(iso, hari) {
+    const d = new Date(iso);
+    d.setDate(d.getDate() + Number(hari));
+    return d.toISOString();
+  }
+  function jadwalList(lokasi_id) {
+    return lokasi_id ? db.jadwal_opname.filter(j => j.lokasi_id === lokasi_id) : db.jadwal_opname;
+  }
+  function jadwalHapus(id) { db.jadwal_opname = db.jadwal_opname.filter(j => j.id !== id); save(); }
+  function jadwalSelesai(id) {
+    const j = db.jadwal_opname.find(x => x.id === id);
+    if (!j) return;
+    j.terakhir = now();
+    j.target_berikut = tambahHari(now(), hariFrekuensi(j.frekuensi));
+    logAksi('jadwal.selesai', j.nama); save();
+  }
+
+  /* cek semua jadwal & transfer — hasilkan pengingat */
+  function cekPengingat() {
+    const keluaran = [];
+    const kini = new Date();
+    // jadwal opname lewat tempo
+    db.jadwal_opname.filter(j => j.aktif).forEach(j => {
+      if (new Date(j.target_berikut) <= kini) {
+        const lok = db.lokasi.find(l => l.id === j.lokasi_id);
+        keluaran.push({
+          jenis: 'opname',
+          judul: 'Opname jatuh tempo',
+          pesan: `${j.nama} — ${lok ? lok.kode : '?'} (${j.frekuensi})`,
+          ref: j.id
+        });
+      }
+    });
+    // transfer lama masih transit (> 3 hari)
+    db.transfer.filter(t => t.status === TRF.TRANSIT).forEach(t => {
+      const hari = Math.floor((kini - new Date(t.tgl_kirim)) / 86400000);
+      if (hari >= 3) {
+        keluaran.push({
+          jenis: 'transfer',
+          judul: 'Transfer belum diterima',
+          pesan: `${t.kode} sudah ${hari} hari dalam transit`,
+          ref: t.id
+        });
+      }
+    });
+    // stok rak di bawah minimum (level 1 & qty 0 di rak yang punya isi)
+    return keluaran;
+  }
+
+  /* ---------- RINGKASAN TRANSFER ---------- */
+  function transferRingkas() {
+    const t = db.transfer;
+    return {
+      transit: t.filter(x => x.status === TRF.TRANSIT).length,
+      selesai: t.filter(x => x.status === TRF.SELESAI).length,
+      selisih: t.filter(x => x.status === TRF.SELISIH).length,
+      total: t.length
+    };
+  }
+
+  /* ============================================================
+     LOGIN & SESI
+     ============================================================ */
+
+  /* masuk(username, pin) → { ok, user?, pesan? } */
+  function login(username, pin) {
+    const u = db.users.find(x =>
+      (x.username || '').toLowerCase() === String(username).toLowerCase().trim());
+    if (!u) return { ok: false, pesan: 'Nama pengguna tidak ditemukan' };
+    if (String(u.pin) !== String(pin)) return { ok: false, pesan: 'PIN salah' };
+    if (u.aktif === false) return { ok: false, pesan: 'Akun dinonaktifkan' };
+    db.sesi = { user_id: u.id, masuk: now(), keluar: null };
+    db.user_aktif = u.id;
+    // lokasi aktif: pakai hak user kalau ada, kalau tidak pakai lokasi pertama
+    if (u.lokasi && u.lokasi.length) {
+      db.meta.lokasi_aktif = u.lokasi[0];
+    } else if (db.lokasi.length) {
+      // pastikan lokasi aktif valid
+      const ada = db.lokasi.some(l => l.id === db.meta.lokasi_aktif);
+      if (!ada) db.meta.lokasi_aktif = db.lokasi[0].id;
+    }
+    logAksi('login', u.nama);
+    save();
+    return { ok: true, user: u };
+  }
+
+  function logout() {
+    if (db.sesi) db.sesi.keluar = now();
+    const u = userAktif();
+    logAksi('logout', u ? u.nama : '-');
+    db.sesi = null;
+    db.user_aktif = null;
+    save();
+  }
+
+  function sudahLogin() {
+    return !!(db.sesi && db.sesi.user_id && db.user_aktif);
+  }
+
+  function userAktif() {
+    if (!db.user_aktif) return null;
+    return db.users.find(u => u.id === db.user_aktif) || null;
+  }
+
+  function gantiPin(user_id, pinLama, pinBaru) {
+    const u = db.users.find(x => x.id === user_id);
+    if (!u) return { ok: false, pesan: 'Pengguna tidak ditemukan' };
+    if (String(u.pin) !== String(pinLama)) return { ok: false, pesan: 'PIN lama salah' };
+    if (!pinBaru || String(pinBaru).length < 4) return { ok: false, pesan: 'PIN baru minimal 4 angka' };
+    u.pin = String(pinBaru);
+    logAksi('user.gantiPin', u.nama); save();
+    return { ok: true };
+  }
+
+  /* daftar pengguna untuk layar login (tanpa PIN) */
+  function userPublik() {
+    return db.users.filter(u => u.aktif !== false).map(u => ({
+      id: u.id, nama: u.nama, username: u.username
+    }));
+  }
+
+  /* ============================================================
+     HAK AKSES — CRUD per lokasi
+     ============================================================ */
+
+  const PERAN = {
+    ADMIN: 'Admin',
+    KEPALA: 'Kepala Gudang',
+    STAF: 'Staf Gudang',
+  };
+
+  /* preset akses per peran */
+  const PRESET_AKSES = {
+    // Admin: semua wewenang
+    'Admin':          { cek: true,  buat: true,  ubah: true,  hapus: true  },
+    // Kepala Gudang: bisa ubah/pindah, tidak bisa hapus data
+    'Kepala Gudang':  { cek: true,  buat: true,  ubah: true,  hapus: false },
+    // Staf Gudang: input + pindah barang (pekerjaan harian), tidak bisa hapus
+    'Staf Gudang':    { cek: true,  buat: true,  ubah: true,  hapus: false },
+  };
+
+  function userList() { return db.users; }
+  function userSetAktif(id) {
+    if (db.users.some(u => u.id === id)) {
+      db.user_aktif = id;
+      const u = userAktif();
+      if (u && u.lokasi.length) {
+        db.meta.lokasi_aktif = u.lokasi[0];
+      } else if (db.lokasi.length) {
+        const ada = db.lokasi.some(l => l.id === db.meta.lokasi_aktif);
+        if (!ada) db.meta.lokasi_aktif = db.lokasi[0].id;
+      }
+      save();
+    }
+  }
+  function userTambah(nama, username, peran, lokasiIds, akses, pin) {
+    const u = {
+      id: uid(), nama, username: username || nama.toLowerCase().replace(/\s+/g, ''),
+      pin: String(pin || '1234'),
+      peran: peran || PERAN.STAF,
+      lokasi: lokasiIds || [],
+      akses: akses || JSON.parse(JSON.stringify(PRESET_AKSES[peran] || PRESET_AKSES['Staf Gudang'])),
+      aktif: true
+    };
+    db.users.push(u);
+    logAksi('user.tambah', `${u.nama} (${u.peran})`); save();
+    return u;
+  }
+  function userUbah(id, patch) {
+    const u = db.users.find(x => x.id === id);
+    if (!u) return null;
+    Object.assign(u, patch);
+    logAksi('user.ubah', u.nama); save();
+    return u;
+  }
+  function userHapus(id) {
+    if (id === db.user_aktif) return { ok: false, pesan: 'Tidak bisa hapus pengguna yang sedang aktif' };
+    db.users = db.users.filter(u => u.id !== id);
+    logAksi('user.hapus', id); save();
+    return { ok: true };
+  }
+
+  /* ---------- CEK IZIN ---------- */
+  /* izin(user, aksi, lokasi_id) → true/false */
+  function izin(aksi, lokasi_id) {
+    const u = userAktif();
+    if (!u) return true;                         // belum ada user → bebas
+    if (u.peran === PERAN.ADMIN) return true;    // admin bebas
+    // batasi lokasi
+    if (lokasi_id && u.lokasi.length && !u.lokasi.includes(lokasi_id)) return false;
+    return !!(u.akses && u.akses[aksi]);
+  }
+
+  /* daftar lokasi yang boleh diakses user aktif */
+  function lokasiBoleh() {
+    const u = userAktif();
+    if (!u || u.peran === PERAN.ADMIN || !u.lokasi.length) return db.lokasi;
+    return db.lokasi.filter(l => u.lokasi.includes(l.id));
+  }
+
+  /* daftar rak yang boleh diakses user aktif */
+  function rakBoleh() {
+    const u = userAktif();
+    if (!u || u.peran === PERAN.ADMIN || !u.lokasi.length) return db.rak;
+    const zonaBoleh = db.zona.filter(z => u.lokasi.includes(z.lokasi_id)).map(z => z.id);
+    return db.rak.filter(r => zonaBoleh.includes(r.zona_id));
+  }
+
+  /* lokasi dari sebuah rak */
+  function lokasiDariRak(rak_id) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return null;
+    const z = db.zona.find(x => x.id === r.zona_id);
+    return z ? z.lokasi_id : null;
+  }
+
+  /* ringkasan hak akses untuk ditampilkan */
+  function hakRingkas() {
+    const u = userAktif();
+    if (!u) return { nama: '—', peran: '—', lokasi: '—', akses: [] };
+    const akses = Object.keys(u.akses || {}).filter(k => u.akses[k]);
+    const lok = u.peran === PERAN.ADMIN || !u.lokasi.length
+      ? 'Semua lokasi'
+      : db.lokasi.filter(l => u.lokasi.includes(l.id)).map(l => l.kode).join(', ');
+    return { nama: u.nama, peran: u.peran, lokasi: lok, akses };
+  }
+
+  /* ============================================================ */
+
+  /* ============================================================
+     IMPOR MASSAL PRODUK
+     ============================================================ */
+
+  /* Tebak nama kolom dari baris header */
+  function tebakKolom(header) {
+    const peta = { sku: null, nama: null, varian: null, kategori: null, barcode: null };
+    header.forEach((h, i) => {
+      const t = String(h || '').toLowerCase().trim();
+      if (!peta.sku && /^sku$|kode|code/.test(t)) peta.sku = i;
+      else if (!peta.barcode && /barcode|barkod/.test(t)) peta.barcode = i;
+      else if (!peta.varian && /varian|variasi|variant|tipe|type/.test(t)) peta.varian = i;
+      else if (!peta.kategori && /kategori|category|grup|group/.test(t)) peta.kategori = i;
+      else if (!peta.nama && /produk|nama|name|barang|item/.test(t)) peta.nama = i;
+    });
+    // kalau SKU belum ketemu, pakai kolom pertama
+    if (peta.sku === null) peta.sku = 0;
+    // kalau nama belum ketemu, cari kolom teks terpanjang
+    if (peta.nama === null) {
+      let terbaik = 1, terpanjang = 0;
+      header.forEach((h, i) => {
+        const l = String(h || '').length;
+        if (i !== peta.sku && l > terpanjang) { terpanjang = l; terbaik = i; }
+      });
+      peta.nama = terbaik;
+    }
+    return peta;
+  }
+
+  /* Pecah teks tempelan jadi baris-baris.
+     Mendukung pemisah: tab, titik-koma, koma */
+  function pecahTeks(teks) {
+    const baris = String(teks).trim().split(/\r?\n/).filter(l => l.trim());
+    if (!baris.length) return { header: [], data: [] };
+    // deteksi pemisah dari baris pertama
+    const p0 = baris[0];
+    let pemisah = '\t';
+    if (p0.split('\t').length > 1) pemisah = '\t';
+    else if (p0.split(';').length > 1) pemisah = ';';
+    else if (p0.split(',').length > 1) pemisah = ',';
+    const pisah = l => l.split(pemisah).map(x => x.trim().replace(/^"|"$/g, ''));
+    return { header: pisah(baris[0]), data: baris.slice(1).map(pisah), pemisah };
+  }
+
+  /* Pratinjau impor — belum menyimpan apa pun */
+  function imporPratinjau(teks) {
+    const { header, data, pemisah } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+    const kolom = tebakKolom(header);
+    const baris = [];
+    let baru = 0, update = 0, dilewati = 0;
+    const seen = new Set();
+    data.forEach((r, i) => {
+      const sku = String(r[kolom.sku] || '').trim();
+      const nama = String(r[kolom.nama] || '').trim();
+      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      if (!sku || !nama) { dilewati++; return; }
+      if (seen.has(sku)) { dilewati++; return; }
+      seen.add(sku);
+      const ada = produkBySku(sku);
+      if (ada) update++; else baru++;
+      if (baris.length < 8) baris.push({ sku, nama, varian, kategori, status: ada ? 'update' : 'baru' });
+    });
+    return { ok: true, kolom, header, pemisah, total: data.length, baru, update, dilewati, contoh: baris };
+  }
+
+  /* Jalankan impor */
+  function imporJalankan(teks) {
+    const { header, data } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+    const kolom = tebakKolom(header);
+    const hasil = { baru: 0, update: 0, dilewati: 0, daftarBaru: [], daftarUpdate: [] };
+    const seen = new Set();
+    data.forEach(r => {
+      const sku = String(r[kolom.sku] || '').trim();
+      const nama = String(r[kolom.nama] || '').trim();
+      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      const barcode = kolom.barcode !== null ? String(r[kolom.barcode] || '').trim() : '';
+      if (!sku || !nama || seen.has(sku)) { hasil.dilewati++; return; }
+      seen.add(sku);
+      const ada = produkBySku(sku);
+      if (ada) {
+        ada.nama = nama || ada.nama;
+        if (varian) ada.varian = varian;
+        if (kategori) ada.kategori = kategori;
+        if (barcode) ada.barcode = barcode;
+        hasil.update++;
+      } else {
+        const p = produkTambah(sku, nama, varian, kategori);
+        if (barcode) p.barcode = barcode;
+        hasil.baru++;
+        if (hasil.daftarBaru.length < 50) hasil.daftarBaru.push(sku);
+      }
+    });
+    logAksi('produk.impor', `${hasil.baru} baru, ${hasil.update} update`);
+    save();
+    return { ok: true, ...hasil };
+  }
+
+  /* ============================================================
+     STOK SISTEM (dari iNOX) — pembanding opname
+     ============================================================ */
+
+  /* Tebak kolom dari ekspor stok iNOX */
+  function tebakKolomStok(header) {
+    const peta = { sku: null, nama: null, varian: null, stok: null, kategori: null, rak: null };
+    header.forEach((h, i) => {
+      const t = String(h || '').toLowerCase().trim();
+      if (peta.rak === null && /^rak$|rak\/|lokasi rak|kode rak|bin|slot/.test(t)) peta.rak = i;
+      else if (peta.stok === null && /stok\s*\(|stok saat ini|current stock|qty|kuantitas|jumlah/.test(t)) peta.stok = i;
+      else if (peta.sku === null && /^sku$|kode|code/.test(t)) peta.sku = i;
+      else if (peta.varian === null && /varian|variasi|variant/.test(t)) peta.varian = i;
+      else if (peta.kategori === null && /kategori|category/.test(t)) peta.kategori = i;
+      else if (peta.nama === null && /produk|nama|name|barang/.test(t)) peta.nama = i;
+    });
+    if (peta.sku === null) peta.sku = 0;
+    return peta;
+  }
+
+  /* ============================================================
+     IMPOR TERPADU — satu kali tempel, semua terisi
+     1. Impor master produk (kalau belum ada)
+     2. Simpan stok sistem untuk lokasi itu
+     3. Siap dipakai di Opname & Bandingkan
+     ============================================================ */
+  function imporTerpadu(teks, lokasi_id, sumber) {
+    if (!lokasi_id) return { ok: false, pesan: 'Pilih lokasi dulu' };
+    const { header, data } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+
+    const kolom = tebakKolomStok(header);
+    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+
+    // --- 1) produk: impor yang belum ada ---
+    let produkBaru = 0, produkAda = 0;
+    const skuProduk = new Set(db.produk.map(p => p.sku.toLowerCase()));
+
+    // --- 2) stok sistem: ganti data lokasi ini ---
+    db.stok_sistem = db.stok_sistem.filter(x => x.lokasi_id !== lokasi_id);
+    const batch = 'S' + Date.now().toString(36).toUpperCase();
+
+    let masuk = 0, jumlahUnit = 0, produkTerpakai = 0;
+    let dipetakan = 0, rakTidakDitemukan = 0;
+    const sudah = new Set();
+
+    data.forEach(r => {
+      const sku = String(r[kolom.sku] || '').trim();
+      if (!sku || sudah.has(sku)) return;
+      sudah.add(sku);
+
+      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
+      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
+      stok = Number(stok) || 0;
+
+      // tambahkan ke master produk kalau belum ada
+      if (nama && !skuProduk.has(sku.toLowerCase())) {
+        // varian "DUMMY" bukan varian nyata
+        const varBersih = /^dummy$/i.test(varian) ? '' : varian;
+        db.produk.push({
+          id: uid(), sku, nama, varian: varBersih,
+          kategori: kategori || 'SPAREPART', satuan: 'Pcs'
+        });
+        skuProduk.add(sku.toLowerCase());
+        produkBaru++;
+      } else if (nama) {
+        produkAda++;
+      }
+
+      // simpan stok sistem
+      db.stok_sistem.push({
+        id: uid(), lokasi_id, batch, sku, nama, varian,
+        kategori, stok, diimpor: now()
+      });
+      masuk++;
+      jumlahUnit += stok;
+      produkTerpakai++;
+
+      // kalau ada kolom RAK → sekalian petakan posisi
+      if (kolom.rak !== null) {
+        const kodeRak = String(r[kolom.rak] || '').trim();
+        if (kodeRak) {
+          const rak = rakDariKode(kodeRak, lokasi_id);
+          if (rak) {
+            const prod = db.produk.find(x => x.sku.toLowerCase() === sku.toLowerCase());
+            if (prod && stok > 0) {
+              // hapus posisi lama produk ini di rak itu, lalu set
+              const ada = db.posisi.find(p => p.produk_id === prod.id && p.rak_id === rak.id && Number(p.level) === 1 && !p.slot);
+              if (ada) ada.qty = stok;
+              else db.posisi.push({ id: uid(), produk_id: prod.id, rak_id: rak.id, level: 1, slot: '', qty: stok });
+              dipetakan++;
+            }
+          } else {
+            rakTidakDitemukan++;
+          }
+        }
+      }
+    });
+
+    db.stok_sistem_meta.unshift({
+      batch, lokasi_id, jumlah: masuk, totalUnit: jumlahUnit,
+      waktu: now(), oleh: (userAktif() || {}).nama || 'admin',
+      sumber: sumber || 'iNOX', produkBaru, produkAda
+    });
+    if (db.stok_sistem_meta.length > 50) db.stok_sistem_meta.length = 50;
+
+    logAksi('impor.terpadu', `${produkBaru} produk baru, ${masuk} stok sistem, ${dipetakan} dipetakan`);
+    save();
+    return { ok: true, batch, masuk, jumlahUnit, produkBaru, produkAda, dipetakan, rakTidakDitemukan };
+  }
+
+  /* Pratinjau impor terpadu */
+  function imporTerpaduPratinjau(teks) {
+    const { header, data } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+    const kolom = tebakKolomStok(header);
+    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)".' };
+
+    const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
+    const sudah = new Set();
+    let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0;
+    const contoh = [];
+
+    data.forEach(r => {
+      const sku = String(r[kolom.sku] || '').trim();
+      if (!sku || sudah.has(sku)) { dilewati++; return; }
+      sudah.add(sku);
+      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
+      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
+      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
+      stok = Number(stok) || 0;
+      totalUnit += stok;
+      if (nama && !skuAda.has(sku.toLowerCase())) produkBaru++; else produkAda++;
+      if (contoh.length < 6) contoh.push({ sku, nama, varian, stok });
+    });
+
+    return {
+      ok: true, kolom, header, jumlah: sudah.size, totalUnit,
+      produkBaru, produkAda, dilewati, contoh,
+      totalProdukSekarang: db.produk.length
+    };
+  }
+
+  function stokSistemPratinjau(teks) {
+    const { header, data, pemisah } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+    const kolom = tebakKolomStok(header);
+    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)" atau serupa.' };
+
+    const contoh = [];
+    let total = 0, kosong = 0;
+    data.forEach(r => {
+      const sku = String(r[kolom.sku] || '').trim();
+      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
+      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
+      stok = Number(stok) || 0;
+      if (!sku) { kosong++; return; }
+      total += stok;
+      if (contoh.length < 8) contoh.push({ sku, nama, varian: kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '', stok });
+    });
+    return { ok: true, kolom, header, pemisah, jumlah: data.length - kosong, totalUnit: total, dilewati: kosong, contoh };
+  }
+
+  /* Jalankan impor stok sistem untuk satu lokasi */
+  function stokSistemImpor(teks, lokasi_id, sumber) {
+    const { header, data } = pecahTeks(teks);
+    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
+    const kolom = tebakKolomStok(header);
+    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+    if (!lokasi_id) return { ok: false, pesan: 'Pilih lokasi dulu' };
+
+    // hapus data lama untuk lokasi ini
+    db.stok_sistem = db.stok_sistem.filter(x => x.lokasi_id !== lokasi_id);
+
+    const batch = 'S' + Date.now().toString(36).toUpperCase();
+    let masuk = 0, jumlahUnit = 0;
+    data.forEach(r => {
+      const sku = String(r[kolom.sku] || '').trim();
+      if (!sku) return;
+      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
+      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
+      stok = Number(stok) || 0;
+      db.stok_sistem.push({
+        id: uid(), lokasi_id, batch, sku, nama, varian, kategori,
+        stok, diimpor: now()
+      });
+      masuk++;
+      jumlahUnit += stok;
+    });
+
+    db.stok_sistem_meta.unshift({
+      batch, lokasi_id, jumlah: masuk, totalUnit: jumlahUnit,
+      waktu: now(), oleh: (userAktif() || {}).nama || 'admin',
+      sumber: sumber || 'iNOX'
+    });
+    if (db.stok_sistem_meta.length > 50) db.stok_sistem_meta.length = 50;
+
+    logAksi('stokSistem.impor', `${masuk} produk, ${jumlahUnit} unit`);
+    save();
+    return { ok: true, batch, masuk, jumlahUnit };
+  }
+
+  function stokSistemList(lokasi_id) {
+    return lokasi_id ? db.stok_sistem.filter(x => x.lokasi_id === lokasi_id) : db.stok_sistem;
+  }
+  function stokSistemMeta() { return db.stok_sistem_meta; }
+  function stokSistemBySku(sku, lokasi_id) {
+    return db.stok_sistem.find(x =>
+      x.lokasi_id === lokasi_id && x.sku.toLowerCase() === String(sku).toLowerCase().trim());
+  }
+  function stokSistemHapus(lokasi_id) {
+    db.stok_sistem = db.stok_sistem.filter(x => x.lokasi_id !== lokasi_id);
+    save();
+  }
+
+  /* ============================================================
+     BANDINGKAN: stok sistem (iNOX) vs hasil hitung fisik
+     ============================================================ */
+  function bandingkan(lokasi_id) {
+    const sistem = stokSistemList(lokasi_id);
+    if (!sistem.length) return { ok: false, pesan: 'Belum ada stok sistem untuk lokasi ini' };
+
+    // ambil hitungan fisik terbaru dari opname yang selesai/berjalan
+    const opnames = db.opname.filter(o => o.lokasi_id === lokasi_id);
+    const opnameIds = opnames.map(o => o.id);
+    const fisikMap = {};   // sku → total fisik
+    db.opname_item.filter(x => opnameIds.includes(x.opname_id)).forEach(x => {
+      const p = db.produk.find(y => y.id === x.produk_id);
+      if (!p) return;
+      fisikMap[p.sku] = (fisikMap[p.sku] || 0) + Number(x.qty_fisik);
+    });
+
+    const catatan = [];
+    const skuSistem = new Set();
+    sistem.forEach(s => {
+      skuSistem.add(s.sku.toLowerCase());
+      const fisik = fisikMap[s.sku] !== undefined ? fisikMap[s.sku] : null;
+      if (fisik === null) return;   // belum dihitung
+      const selisih = fisik - Number(s.stok);
+      catatan.push({
+        sku: s.sku, nama: s.nama, varian: s.varian,
+        stokSistem: Number(s.stok), stokFisik: fisik, selisih,
+        ada: catatan.length
+      });
+    });
+
+    // barang dihitung tapi tidak ada di sistem
+    Object.keys(fisikMap).forEach(sku => {
+      if (!skuSistem.has(sku.toLowerCase())) {
+        const p = db.produk.find(x => x.sku.toLowerCase() === sku.toLowerCase());
+        catatan.push({
+          sku, nama: p ? p.nama : '?', varian: p ? p.varian : '',
+          stokSistem: 0, stokFisik: fisikMap[sku], selisih: fisikMap[sku], tidakDiSistem: true
+        });
+      }
+    });
+
+    const cocok = catatan.filter(x => x.selisih === 0).length;
+    const beda = catatan.filter(x => x.selisih !== 0).length;
+
+    return {
+      ok: true,
+      totalSistem: sistem.length,
+      totalDihitung: catatan.length,
+      cocok, beda,
+      catatan: catatan.sort((a, b) => Math.abs(b.selisih) - Math.abs(a.selisih)),
+      belumDihitung: sistem.length - catatan.filter(x => !x.tidakDiSistem).length
+    };
+  }
+
+  /* ============================================================ */
+
+  /* ---------- LOKASI ---------- */
+  function lokasiTambah(nama, kode) {
+    const r = { id: uid(), nama, kode: kode || nama.slice(0, 4).toUpperCase() };
+    db.lokasi.push(r); logAksi('lokasi.tambah', r.nama); save(); return r;
+  }
+  function lokasiList() { return db.lokasi; }
+  function lokasiHapus(id) {
+    db.lokasi = db.lokasi.filter(x => x.id !== id);
+    const zids = db.zona.filter(z => z.lokasi_id === id).map(z => z.id);
+    db.zona = db.zona.filter(z => z.lokasi_id !== id);
+    const rids = db.rak.filter(r => zids.includes(r.zona_id)).map(r => r.id);
+    db.rak = db.rak.filter(r => !zids.includes(r.zona_id));
+    db.posisi = db.posisi.filter(p => !rids.includes(p.rak_id));
+    logAksi('lokasi.hapus', id); save();
+  }
+
+  /* ---------- ZONA ---------- */
+  function zonaTambah(lokasi_id, nama, kode) {
+    const r = { id: uid(), lokasi_id, nama, kode: kode || nama.slice(0, 3).toUpperCase() };
+    db.zona.push(r); logAksi('zona.tambah', r.nama); save(); return r;
+  }
+  function zonaList(lokasi_id) {
+    return lokasi_id ? db.zona.filter(z => z.lokasi_id === lokasi_id) : db.zona;
+  }
+  function zonaHapus(id) {
+    db.zona = db.zona.filter(z => z.id !== id);
+    const rids = db.rak.filter(r => r.zona_id === id).map(r => r.id);
+    db.rak = db.rak.filter(r => r.zona_id !== id);
+    db.posisi = db.posisi.filter(p => !rids.includes(p.rak_id));
+    logAksi('zona.hapus', id); save();
+  }
+
+  /* ---------- RAK ---------- */
+  function rakTambah(zona_id, kode, nama, level_count) {
+    const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1 };
+    db.rak.push(r); logAksi('rak.tambah', r.kode); save(); return r;
+  }
+
+  /* Buat banyak rak sekaligus.
+     Contoh: rakTambahMassal(zona_id, 'B', 1, 12) → B1..B12
+     Awalan + nomor awal + nomor akhir */
+  function rakTambahMassal(zona_id, awalan, dari, sampai, level_count) {
+    if (!zona_id) return { ok: false, pesan: 'Pilih zona dulu' };
+    const a = Number(dari) || 1, b = Number(sampai) || 1;
+    if (b < a) return { ok: false, pesan: 'Nomor akhir harus lebih besar' };
+    let dibuat = 0, dilewati = 0;
+    const adaKode = new Set(db.rak.filter(r => r.zona_id === zona_id).map(r => r.kode.toUpperCase()));
+    for (let i = a; i <= b; i++) {
+      const kode = String(awalan || '') + i;
+      if (adaKode.has(kode.toUpperCase())) { dilewati++; continue; }
+      db.rak.push({
+        id: uid(), zona_id, kode,
+        nama: 'Rak ' + kode, level_count: Number(level_count) || 1
+      });
+      adaKode.add(kode.toUpperCase());
+      dibuat++;
+    }
+    logAksi('rak.massal', `${dibuat} rak (${awalan}${a}-${awalan}${b})`);
+    save();
+    return { ok: true, dibuat, dilewati };
+  }
+
+  /* Buat zona + rak standar sekaligus untuk satu lokasi.
+     Struktur bawaan: LCD(A), Battery(B), Sparepart(C), Aksesoris(D) */
+  function rakStandarBuat(lokasi_id, pola) {
+    if (!lokasi_id) return { ok: false, pesan: 'Pilih lokasi dulu' };
+    const standar = pola || [
+      { nama: 'LCD / Touchscreen', kode: 'A', rak: 'A', dari: 1, sampai: 10, level: 5 },
+      { nama: 'Battery',           kode: 'B', rak: 'B', dari: 1, sampai: 10, level: 4 },
+      { nama: 'Sparepart & Flex',  kode: 'C', rak: 'C', dari: 1, sampai: 20, level: 6 },
+      { nama: 'Aksesoris',         kode: 'D', rak: 'D', dari: 1, sampai: 8,  level: 3 }
+    ];
+    let zonaBaru = 0, rakBaru = 0;
+    standar.forEach(s => {
+      let z = db.zona.find(x => x.lokasi_id === lokasi_id && x.kode === s.kode);
+      if (!z) {
+        z = { id: uid(), lokasi_id, nama: s.nama, kode: s.kode };
+        db.zona.push(z); zonaBaru++;
+      }
+      const r = rakTambahMassal(z.id, s.rak, s.dari, s.sampai, s.level);
+      if (r.ok) rakBaru += r.dibuat;
+    });
+    logAksi('rak.standar', `${zonaBaru} zona, ${rakBaru} rak`);
+    save();
+    return { ok: true, zonaBaru, rakBaru };
+  }
+
+  function rakList(zona_id) {
+    return zona_id ? db.rak.filter(r => r.zona_id === zona_id) : db.rak;
+  }
+  function rakListLokasi(lokasi_id) {
+    const zonaIds = db.zona.filter(z => z.lokasi_id === lokasi_id).map(z => z.id);
+    return db.rak.filter(r => zonaIds.includes(r.zona_id));
+  }
+  /* cari rak dari kode (untuk impor & scan) */
+  /* Petakan posisi cepat — dipakai saat opname.
+     Kalau barang sudah ada di rak itu → tambah qty.
+     Kalau belum → buat posisi baru. */
+  function petakanCepat(produk_id, rak_id, qty, mode) {
+    const q = Number(qty) || 0;
+    if (!produk_id || !rak_id) return { ok: false, pesan: 'Data tidak lengkap' };
+    const ada = db.posisi.find(p => p.produk_id === produk_id && p.rak_id === rak_id && Number(p.level) === 1 && !p.slot);
+    const m = mode || 'set';
+    if (ada) {
+      ada.qty = m === 'tambah' ? Number(ada.qty) + q : q;
+      if (Number(ada.qty) <= 0) db.posisi = db.posisi.filter(p => p.id !== ada.id);
+    } else if (q > 0) {
+      db.posisi.push({ id: uid(), produk_id, rak_id, level: 1, slot: '', qty: q });
+    }
+    logAksi('petakan', `${produk_id} → ${rak_id} (${q})`);
+    save();
+    return { ok: true };
+  }
+
+  /* Apakah produk sudah punya posisi rak di lokasi ini? */
+  function sudahDipetakan(produk_id, lokasi_id) {
+    const rakIds = lokasi_id ? rakListLokasi(lokasi_id).map(r => r.id) : db.rak.map(r => r.id);
+    return db.posisi.some(p => p.produk_id === produk_id && rakIds.includes(p.rak_id) && Number(p.qty) > 0);
+  }
+
+  function rakDariKode(kode, lokasi_id) {
+    const k = String(kode || '').trim().toUpperCase();
+    if (!k) return null;
+    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
+    // cocokkan label lengkap dulu
+    let r = daftar.find(x => rakLabel(x).toUpperCase() === k);
+    if (r) return r;
+    // lalu kode rak saja
+    r = daftar.find(x => (x.kode || '').toUpperCase() === k);
+    if (r) return r;
+    // terakhir: mengandung
+    return daftar.find(x => rakLabel(x).toUpperCase().includes(k)) || null;
+  }
+  /* peta rak: isi per rak + mana yang kosong */
+  function petaRak(lokasi_id) {
+    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
+    return daftar.map(r => {
+      const isi = db.posisi.filter(p => p.rak_id === r.id && Number(p.qty) > 0)
+        .map(p => {
+          const prod = db.produk.find(x => x.id === p.produk_id);
+          return { produk: prod, qty: Number(p.qty), level: p.level, slot: p.slot || '' };
+        }).filter(x => x.produk);
+      const total = isi.reduce((s, x) => s + x.qty, 0);
+      return {
+        rak: r, label: rakLabel(r), isi, total,
+        jenis: isi.length, kosong: isi.length === 0
+      };
+    }).sort((a, b) => a.label.localeCompare(b.label));
+  }
+  function rakHapus(id) {
+    db.rak = db.rak.filter(r => r.id !== id);
+    db.posisi = db.posisi.filter(p => p.rak_id !== id);
+    logAksi('rak.hapus', id); save();
+  }
+  /* kode rak lengkap: KWSN-B2 */
+  function rakLabel(rak) {
+    if (!rak) return '-';
+    const z = db.zona.find(x => x.id === rak.zona_id);
+    const l = z ? db.lokasi.find(x => x.id === z.lokasi_id) : null;
+    return [l ? l.kode : '?', z ? z.kode : '?', rak.kode].join('-');
+  }
+  function rakLengkap(rak_id) {
+    const rak = db.rak.find(r => r.id === rak_id);
+    if (!rak) return { rak: null, zona: null, lokasi: null, label: '-' };
+    const zona = db.zona.find(z => z.id === rak.zona_id) || null;
+    const lokasi = zona ? db.lokasi.find(l => l.id === zona.lokasi_id) || null : null;
+    return { rak, zona, lokasi, label: rakLabel(rak) };
+  }
+
+  /* ---------- PRODUK ---------- */
+  function produkTambah(sku, nama, varian, kategori, satuan) {
+    const r = { id: uid(), sku: String(sku).trim(), nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs' };
+    db.produk.push(r); save(); return r;
+  }
+  function produkList() { return db.produk; }
+  function produkCari(kata) {
+    const k = String(kata).toLowerCase().trim();
+    if (!k) return [];
+    return db.produk.filter(p =>
+      p.sku.toLowerCase().includes(k) ||
+      p.nama.toLowerCase().includes(k) ||
+      (p.varian || '').toLowerCase().includes(k)
+    );
+  }
+  function produkBySku(sku) {
+    return db.produk.find(p => p.sku.toLowerCase() === String(sku).toLowerCase().trim());
+  }
+  function produkByBarcode(code) {
+    const c = String(code).trim();
+    return db.produk.find(p => (p.barcode && p.barcode === c) || p.sku === c);
+  }
+  /* impor massal */
+  function produkImpor(rows) {
+    let baru = 0, update = 0;
+    rows.forEach(r => {
+      const ada = produkBySku(r.sku);
+      if (ada) {
+        ada.nama = r.nama || ada.nama;
+        ada.varian = r.varian || ada.varian;
+        ada.kategori = r.kategori || ada.kategori;
+        if (r.barcode) ada.barcode = r.barcode;
+        update++;
+      } else {
+        const p = produkTambah(r.sku, r.nama, r.varian, r.kategori, r.satuan);
+        if (r.barcode) p.barcode = r.barcode;
+        baru++;
+      }
+    });
+    logAksi('produk.impor', `${baru} baru, ${update} update`); save();
+    return { baru, update };
+  }
+  function produkHapus(id) {
+    db.produk = db.produk.filter(p => p.id !== id);
+    db.posisi = db.posisi.filter(p => p.produk_id !== id);
+    logAksi('produk.hapus', id); save();
+  }
+
+  /* ---------- POSISI (produk di rak) ---------- */
+  function posisiDiRak(rak_id) {
+    return db.posisi.filter(p => p.rak_id === rak_id);
+  }
+  function posisiProduk(produk_id) {
+    return db.posisi.filter(p => p.produk_id === produk_id);
+  }
+  function posisiTambah(produk_id, rak_id, level, qty, slot) {
+    const sl = slot || '';
+    const ada = db.posisi.find(p =>
+      p.produk_id === produk_id && p.rak_id === rak_id &&
+      Number(p.level) === Number(level) && (p.slot || '') === sl);
+    if (ada) { ada.qty = Number(ada.qty) + Number(qty); }
+    else db.posisi.push({ id: uid(), produk_id, rak_id, level: level || 1, slot: sl, qty: Number(qty) });
+    logAksi('posisi.tambah', `${produk_id} → ${rak_id} (${qty})`); save();
+  }
+  function posisiSet(produk_id, rak_id, level, qty, slot) {
+    const sl = slot || '';
+    const ada = db.posisi.find(p =>
+      p.produk_id === produk_id && p.rak_id === rak_id &&
+      Number(p.level) === Number(level) && (p.slot || '') === sl);
+    if (ada) { ada.qty = Number(qty); if (ada.qty <= 0) db.posisi = db.posisi.filter(p => p.id !== ada.id); }
+    else if (Number(qty) > 0) db.posisi.push({ id: uid(), produk_id, rak_id, level: level || 1, slot: sl, qty: Number(qty) });
+    save();
+  }
+  /* ============================================================
+     INTI STOK — penambahan & pengurangan lintas level/kotak
+     Semua operasi stok WAJIB lewat sini agar konsisten.
+     ============================================================ */
+
+  /* Tambah stok ke rak + level + kotak tertentu */
+  function tambahStok(produk_id, rak_id, level, qty, slot) {
+    const q = Number(qty);
+    if (!q || q <= 0) return false;  // tidak simpan qty 0
+    const lv = Number(level) || 1;
+    const sl = slot || '';
+    const ada = db.posisi.find(p =>
+      p.produk_id === produk_id && p.rak_id === rak_id &&
+      Number(p.level) === lv && (p.slot || '') === sl);
+    if (ada) ada.qty = Number(ada.qty) + q;
+    else db.posisi.push({ id: uid(), produk_id, rak_id, level: lv, slot: sl, qty: q });
+    return true;
+  }
+
+  /* Kurangi stok dari sebuah rak — menelusuri SEMUA level & kotak.
+     Urutan: level terkecil dulu, lalu kotak.
+     Mengembalikan { ok, pesan, rincian[] } */
+  function kurangStok(produk_id, rak_id, qty, levelPilihan, slotPilihan) {
+    const q = Number(qty);
+    if (!q || q <= 0) return { ok: false, pesan: 'Jumlah tidak valid' };
+
+    // kumpulkan posisi produk di rak ini
+    let daftar = db.posisi.filter(p =>
+      p.produk_id === produk_id && p.rak_id === rak_id && Number(p.qty) > 0);
+
+    // kalau level & kotak ditentukan, batasi ke situ saja
+    if (levelPilihan !== undefined && levelPilihan !== null && levelPilihan !== '') {
+      daftar = daftar.filter(p => Number(p.level) === Number(levelPilihan));
+      if (slotPilihan !== undefined && slotPilihan !== null) {
+        daftar = daftar.filter(p => (p.slot || '') === (slotPilihan || ''));
+      }
+    }
+    if (!daftar.length) return { ok: false, pesan: 'Stok tidak ada di rak ini' };
+
+    const totalAda = daftar.reduce((s, p) => s + Number(p.qty), 0);
+    if (q > totalAda) return { ok: false, pesan: `Stok di rak ini hanya ${totalAda} pcs` };
+
+    // urutkan: level kecil dulu, lalu kotak
+    daftar.sort((a, b) => Number(a.level) - Number(b.level) || String(a.slot || '').localeCompare(String(b.slot || '')));
+
+    let sisa = q;
+    const rincian = [];
+    for (const p of daftar) {
+      if (sisa <= 0) break;
+      const ambil = Math.min(Number(p.qty), sisa);
+      p.qty = Number(p.qty) - ambil;
+      sisa -= ambil;
+      rincian.push({ posisi_id: p.id, level: p.level, slot: p.slot || '', diambil: ambil });
+    }
+    // hapus posisi yang habis
+    db.posisi = db.posisi.filter(p => Number(p.qty) > 0);
+    return { ok: true, rincian };
+  }
+
+  /* Simpan mutasi + catat riwayat (dipakai mutasiTambah & mutasiTambahMasuk) */
+  function catatMutasi(produk_id, rak_id, tipe, qty, ref, alasan, level, slot, tag) {
+    const m = {
+      id: uid(), produk_id, rak_id, tipe, qty: Number(qty),
+      ref: ref || '', alasan: alasan || '',
+      level: level !== undefined ? level : null,
+      slot: slot || '',
+      dari_label: tag || rakLengkap(rak_id).label,
+      oleh: (userAktif() || {}).nama || db.meta.user || 'admin',
+      waktu: now()
+    };
+    db.mutasi.unshift(m);
+    return m;
+  }
+
+  /* ---------- PINDAH LEVEL (dalam rak yang sama) ----------
+     Sama seperti pindah rak: ATOMIK, tanpa transit.
+     Contoh: Battery 13 dari B1-L1 ke B1-L3
+     ------------------------------------------------------ */
+  function pindahLevel(produk_id, rak_id, level_asal, level_tujuan, qty, catatan, slot_asal, slot_tujuan) {
+    const q = Number(qty);
+    const la = Number(level_asal), lt = Number(level_tujuan);
+    const sa = slot_asal || '', st = slot_tujuan || '';
+    if (!produk_id || !rak_id) return { ok: false, pesan: 'Data tidak lengkap' };
+    if (la === lt && sa === st) return { ok: false, pesan: 'Level & kotak asal sama dengan tujuan' };
+    if (!q || q <= 0) return { ok: false, pesan: 'Jumlah tidak valid' };
+
+    // cek hak akses
+    if (!izin('ubah', lokasiDariRak(rak_id)))
+      return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
+
+    // kurangi dari level asal (level & kotak sudah pasti)
+    const kurang = kurangStok(produk_id, rak_id, q, la, sa);
+    if (!kurang.ok) return { ok: false, pesan: kurang.pesan };
+
+    // tambah ke level tujuan
+    tambahStok(produk_id, rak_id, lt, q, st);
+
+    // 3) catat riwayat
+    const lab = rakLengkap(rak_id).label;
+    const tagAsal = `${lab}-L${la}${sa ? '/K' + sa : ''}`;
+    const tagTujuan = `${lab}-L${lt}${st ? '/K' + st : ''}`;
+    db.mutasi.unshift({
+      id: uid(), produk_id, rak_id, rak_tujuan: rak_id,
+      tipe: 'Pindah Level', qty: q, ref: '', alasan: catatan || '',
+      dari_label: tagAsal, ke_label: tagTujuan,
+      oleh: db.meta.user || 'admin', waktu: now()
+    });
+    logAksi('pindah.level', `${tagAsal} → ${tagTujuan} (${q} pcs)`);
+    save();
+    return { ok: true, dari: tagAsal, ke: tagTujuan, qty: q };
+  }
+
+  /* isi satu rak, dikelompokkan per level → lalu per kotak/slot */
+  function isiRakPerLevel(rak_id) {
+    const rak = db.rak.find(r => r.id === rak_id);
+    if (!rak) return [];
+    const n = Number(rak.level_count) || 1;
+    const hasil = [];
+    for (let lv = 1; lv <= n; lv++) {
+      const semua = db.posisi
+        .filter(p => p.rak_id === rak_id && Number(p.level) === lv && Number(p.qty) > 0)
+        .map(p => {
+          const prod = db.produk.find(x => x.id === p.produk_id);
+          return { posisi_id: p.id, produk_id: p.produk_id, produk: prod, qty: Number(p.qty), slot: p.slot || '' };
+        })
+        .filter(x => x.produk);
+
+      // kelompokkan per slot
+      const slotMap = {};
+      semua.forEach(x => {
+        const k = x.slot || '';
+        if (!slotMap[k]) slotMap[k] = [];
+        slotMap[k].push(x);
+      });
+      const kotak = Object.keys(slotMap).sort().map(k => ({
+        slot: k, isi: slotMap[k], total: slotMap[k].reduce((s, x) => s + x.qty, 0)
+      }));
+
+      hasil.push({
+        level: lv,
+        isi: semua,
+        kotak,
+        total: semua.reduce((s, x) => s + x.qty, 0),
+        pakaiKotak: Object.keys(slotMap).some(k => k !== '')
+      });
+    }
+    return hasil;
+  }
+
+  function riwayatPindahLevel(limit) {
+    const r = db.mutasi.filter(m => m.tipe === 'Pindah Level');
+    return limit ? r.slice(0, limit) : r;
+  }
+
+  function posisiHapus(id) { db.posisi = db.posisi.filter(p => p.id !== id); save(); }
+
+  /* total stok satu produk = jumlah semua rak */
+  function stokProduk(produk_id) {
+    return db.posisi.filter(p => p.produk_id === produk_id)
+      .reduce((s, p) => s + Number(p.qty), 0);
+  }
+  /* Cari: di rak mana barang ini? */
+  function cariPosisi(kata) {
+    const prods = produkCari(kata);
+    return prods.map(p => ({
+      produk: p,
+      total: stokProduk(p.id),
+      rak: posisiProduk(p.id).map(po => ({
+        ...po,
+        info: rakLengkap(po.rak_id)
+      }))
+    }));
+  }
+
+  /* ---------- MUTASI (barang masuk/keluar) ---------- */
+  const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis' };
+
+  function mutasiTambah(produk_id, rak_id, tipe, qty, ref, alasan, level) {
+    const q = Number(qty);
+
+    if (tipe === TIPE.MASUK) {
+      tambahStok(produk_id, rak_id, level || 1, q);
+    } else if (tipe === TIPE.KELUAR || tipe === TIPE.RUSAK || tipe === TIPE.SERVIS) {
+      // PERBAIKAN: telusuri semua level, bukan hanya level 1
+      const r = kurangStok(produk_id, rak_id, q, level);
+      if (!r.ok) return { ok: false, pesan: r.pesan };
+    } else if (tipe === TIPE.PINDAH) {
+      return { ok: false, pesan: 'Pindah rak harus lewat menu Pindah Rak' };
+    }
+
+    const m = catatMutasi(produk_id, rak_id, tipe, q, ref, alasan, level);
+    logAksi('mutasi', `${tipe} ${q} pcs`); save();
+    return { ok: true, mutasi: m };
+  }
+  function mutasiList(limit) {
+    return limit ? db.mutasi.slice(0, limit) : db.mutasi;
+  }
+
+  /* barang masuk dengan pilihan level + kotak */
+  function mutasiTambahMasuk(produk_id, rak_id, level, qty, ref, slot) {
+    const q = Number(qty), lv = Number(level) || 1, sl = slot || '';
+    tambahStok(produk_id, rak_id, lv, q, sl);
+    const lab = rakLengkap(rak_id).label;
+    const tag = `${lab}-L${lv}${sl ? '/K' + sl : ''}`;
+    const m = {
+      id: uid(), produk_id, rak_id, level: lv, slot: sl, tipe: TIPE.MASUK,
+      qty: q, ref: ref || '', alasan: '', dari_label: tag,
+      oleh: db.meta.user || 'admin', waktu: now()
+    };
+    db.mutasi.unshift(m);
+    logAksi('masuk', `${tag} +${q}`); save();
+    return m;
+  }
+
+  /* ---------- PINDAH RAK (dalam lokasi yang sama) ----------
+     Operasi ATOMIK: kurangi rak asal + tambah rak tujuan sekaligus.
+     Tidak ada status transit, tidak mungkin ada selisih —
+     karena orang yang sama memindahkan.
+     -------------------------------------------------------- */
+  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan) {
+    const q = Number(qty);
+    if (!produk_id || !rak_asal || !rak_tujuan) return { ok: false, pesan: 'Data tidak lengkap' };
+    if (rak_asal === rak_tujuan) return { ok: false, pesan: 'Rak asal dan tujuan sama' };
+    if (!q || q <= 0) return { ok: false, pesan: 'Jumlah tidak valid' };
+
+    // cek hak akses
+    const lokAsal = lokasiDariRak(rak_asal);
+    const lokTujuan = lokasiDariRak(rak_tujuan);
+    if (!izin('ubah', lokAsal) || !izin('ubah', lokTujuan))
+      return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
+
+    // kurangi dari rak asal (menelusuri semua level)
+    const kurang = kurangStok(produk_id, rak_asal, q);
+    if (!kurang.ok) return { ok: false, pesan: kurang.pesan };
+
+    // tambah ke rak tujuan, PERTAHANKAN level & kotak asal
+    kurang.rincian.forEach(r => {
+      tambahStok(produk_id, rak_tujuan, r.level, r.diambil, r.slot);
+    });
+
+    // 3) catat riwayat
+    const labAsal = rakLengkap(rak_asal).label;
+    const labTujuan = rakLengkap(rak_tujuan).label;
+    db.mutasi.unshift({
+      id: uid(), produk_id, rak_id: rak_asal, rak_tujuan,
+      tipe: 'Pindah Rak', qty: q, ref: '', alasan: catatan || '',
+      dari_label: labAsal, ke_label: labTujuan,
+      oleh: db.meta.user || 'admin', waktu: now()
+    });
+    logAksi('pindah.rak', `${labAsal} → ${labTujuan} (${q} pcs)`);
+    save();
+    return { ok: true, dari: labAsal, ke: labTujuan, qty: q };
+  }
+
+  /* pindah banyak barang sekaligus dari satu rak */
+  function pindahRakMassal(daftar, rak_tujuan, catatan) {
+    // daftar: [{produk_id, rak_asal, qty}]
+    const hasil = { sukses: 0, gagal: 0, pesan: [] };
+    daftar.forEach(d => {
+      const r = pindahRak(d.produk_id, d.rak_asal, rak_tujuan, d.qty, catatan);
+      if (r.ok) hasil.sukses++;
+      else { hasil.gagal++; hasil.pesan.push(r.pesan); }
+    });
+    return hasil;
+  }
+
+  /* riwayat pindah rak saja */
+  function riwayatPindah(limit) {
+    const r = db.mutasi.filter(m => m.tipe === 'Pindah Rak');
+    return limit ? r.slice(0, limit) : r;
+  }
+  function opnameMulai(lokasi_id, cakupan, keterangan) {
+    const n = db.opname.filter(o => o.lokasi_id === lokasi_id).length + 1;
+    const o = {
+      id: uid(), kode: `OPN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
+      lokasi_id, cakupan: cakupan || 'Semua', keterangan: keterangan || '',
+      status: 'Berjalan', mulai: now(), selesai: null, oleh: db.meta.user || 'admin'
+    };
+    db.opname.unshift(o); logAksi('opname.mulai', o.kode); save(); return o;
+  }
+  function opnameList() { return db.opname; }
+  function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
+    const it = {
+      id: uid(), opname_id, produk_id, rak_id,
+      qty_sistem: Number(qty_sistem), qty_fisik: Number(qty_fisik),
+      selisih: Number(qty_fisik) - Number(qty_sistem),
+      alasan: alasan || '', waktu: now()
+    };
+    db.opname_item.push(it); save(); return it;
+  }
+
+  /* Set/update hitungan satu barang dalam SATU operasi + satu simpan.
+     Dipakai mode scan bertambah — supaya cepat kalau di-scan puluhan kali.
+     Mengembalikan { item, baru } */
+  function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
+    let it = db.opname_item.find(x =>
+      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+    const baru = !it;
+    if (!it) {
+      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      db.opname_item.push(it);
+    }
+    it.qty_sistem = Number(qty_sistem);
+    it.qty_fisik = Number(qty_fisik);
+    it.selisih = it.qty_fisik - it.qty_sistem;
+    if (alasan !== undefined) it.alasan = alasan || '';
+    it.waktu = now();
+    save();
+    return { item: it, baru };
+  }
+
+  /* tambah +1 dalam satu operasi (khusus mode scan) */
+  function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan) {
+    let it = db.opname_item.find(x =>
+      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+    const baru = !it;
+    if (!it) {
+      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      db.opname_item.push(it);
+    }
+    it.qty_fisik = Number(it.qty_fisik) + 1;
+    it.qty_sistem = Number(qty_sistem);
+    it.selisih = it.qty_fisik - it.qty_sistem;
+    if (alasan !== undefined) it.alasan = alasan || '';
+    it.waktu = now();
+    save();
+    return { item: it, baru };
+  }
+  function opnameItem(opname_id) { return db.opname_item.filter(x => x.opname_id === opname_id); }
+  function opnameItemHapus(id) {
+    const ids = Array.isArray(id) ? id : [id];
+    db.opname_item = db.opname_item.filter(x => !ids.includes(x.id));
+    save();
+  }
+  function opnameTutup(id) {
+    const o = db.opname.find(x => x.id === id);
+    if (o) { o.status = 'Selesai'; o.selesai = now(); }
+    logAksi('opname.tutup', id); save();
+  }
+
+  /* ============================================================
+     CEK KONSISTENSI — deteksi selisih dini
+     Membandingkan total stok posisi vs hitungan mutasi,
+     dan mendeteksi data cacat (qty negatif, produk/rak hilang).
+     ============================================================ */
+  function cekKonsistensi() {
+    const masalah = [];
+
+    // 1) qty negatif atau bukan angka
+    db.posisi.forEach(p => {
+      const q = Number(p.qty);
+      if (!Number.isFinite(q)) masalah.push({ jenis: 'qty_rusak', pesan: `Qty bukan angka (posisi ${p.id})`, data: p });
+      else if (q < 0) masalah.push({ jenis: 'qty_negatif', pesan: `Qty negatif: ${q}`, data: p });
+      else if (q === 0) masalah.push({ jenis: 'qty_nol', pesan: 'Posisi qty 0 masih tersimpan (harusnya dihapus)', data: p });
+    });
+
+    // 2) posisi menunjuk produk/rak yang tidak ada
+    db.posisi.forEach(p => {
+      if (!db.produk.some(x => x.id === p.produk_id))
+        masalah.push({ jenis: 'produk_hilang', pesan: `Posisi menunjuk produk yang tidak ada (${p.produk_id})`, data: p });
+      if (!db.rak.some(x => x.id === p.rak_id))
+        masalah.push({ jenis: 'rak_hilang', pesan: `Posisi menunjuk rak yang tidak ada (${p.rak_id})`, data: p });
+    });
+
+    // 3) level melebihi jumlah level rak
+    db.posisi.forEach(p => {
+      const rak = db.rak.find(x => x.id === p.rak_id);
+      if (rak && Number(p.level) > Number(rak.level_count))
+        masalah.push({ jenis: 'level_lebih', pesan: `Level ${p.level} melebihi jumlah level rak (${rak.level_count})`, data: p });
+    });
+
+    // 4) transfer item menunjuk transfer yang tidak ada
+    db.transfer_item.forEach(ti => {
+      if (!db.transfer.some(t => t.id === ti.transfer_id))
+        masalah.push({ jenis: 'transfer_yatim', pesan: `Item transfer yatim (${ti.transfer_id})`, data: ti });
+    });
+
+    // 5) rak dalam zona yang tidak ada
+    db.rak.forEach(r => {
+      if (!db.zona.some(z => z.id === r.zona_id))
+        masalah.push({ jenis: 'rak_yatim', pesan: `Rak ${r.kode} menunjuk zona yang tidak ada`, data: r });
+    });
+
+    return masalah;
+  }
+
+  /* Bersihkan data cacat: hapus posisi qty 0/negatif, posisi yatim */
+  function bersihkanCacat() {
+    const sebelum = db.posisi.length;
+    const produkIds = new Set(db.produk.map(p => p.id));
+    const rakIds = new Set(db.rak.map(r => r.id));
+    db.posisi = db.posisi.filter(p => {
+      const q = Number(p.qty);
+      if (!Number.isFinite(q) || q <= 0) return false;          // qty nol/negatif/rusak
+      if (!produkIds.has(p.produk_id)) return false;            // produk hilang
+      if (!rakIds.has(p.rak_id)) return false;                  // rak hilang
+      return true;
+    });
+    const dibuang = sebelum - db.posisi.length;
+    if (dibuang) { logAksi('bersihkan', dibuang + ' posisi cacat'); save(); }
+    return { dibuang, sisa: db.posisi.length };
+  }
+
+  /* Ringkasan angka dari berbagai sumber — untuk dibandingkan */
+  function ringkasAngka() {
+    const totalPosisi = db.posisi.reduce((s, p) => s + Number(p.qty || 0), 0);
+
+    let masuk = 0, keluar = 0;
+    db.mutasi.forEach(m => {
+      const q = Number(m.qty) || 0;
+      if (m.tipe === TIPE.MASUK || m.tipe === 'Transfer Masuk') masuk += q;
+      else if (m.tipe === TIPE.KELUAR || m.tipe === TIPE.RUSAK || m.tipe === TIPE.SERVIS || m.tipe === 'Transfer Keluar') keluar += q;
+      // Pindah Rak & Pindah Level tidak mengubah total — diabaikan
+    });
+
+    // stok awal = posisi yang belum pernah tercatat di mutasi
+    // (mis. dari data contoh / impor) → dihitung sebagai "saldo awal"
+    const totalMutasiItem = db.mutasi.length;
+    const saldoAwal = totalMutasiItem === 0 ? totalPosisi : null;
+
+    // selisih transfer: barang keluar saat kirim, masuk sebesar yang diterima
+    let selisihTransfer = 0;
+    db.transfer.forEach(t => {
+      transferItem(t.id).forEach(i => {
+        if (i.selisih !== null && i.selisih !== undefined) selisihTransfer += Number(i.selisih);
+      });
+    });
+
+    const dariMutasi = masuk - keluar;
+
+    return {
+      totalPosisi,
+      dariMutasi,
+      totalMasuk: masuk,
+      totalKeluar: keluar,
+      saldoAwal,
+      selisihTransfer,
+      totalTransit: db.transfer.filter(t => t.status === TRF.TRANSIT).length,
+      // cocok kalau: posisi = saldo awal + masuk − keluar (− selisih transfer)
+      cocok: saldoAwal !== null
+        ? Math.abs(totalPosisi - (saldoAwal + dariMutasi)) < 0.001
+        : Math.abs(totalPosisi - (dariMutasi + selisihTransfer)) < 0.001
+    };
+  }
+
+  /* ---------- LAPORAN ---------- */
+  function ringkasan() {
+    const totalUnit = db.posisi.reduce((s, p) => s + Number(p.qty), 0);
+    const totalSKU = db.produk.length;
+    const skuAdaStok = new Set(db.posisi.filter(p => p.qty > 0).map(p => p.produk_id)).size;
+    const rakTerpakai = new Set(db.posisi.filter(p => p.qty > 0).map(p => p.rak_id)).size;
+    return { totalUnit, totalSKU, skuAdaStok, rakTerpakai, totalRak: db.rak.length, totalLokasi: db.lokasi.length };
+  }
+  function laporanSelisih() {
+    return db.opname_item.filter(x => x.selisih !== 0).map(x => ({
+      ...x,
+      produk: db.produk.find(p => p.id === x.produk_id),
+      rak: rakLengkap(x.rak_id)
+    })).sort((a, b) => Math.abs(b.selisih) - Math.abs(a.selisih));
+  }
+
+  /* ---------- EKSPOR / IMPOR ---------- */
+  function eksporSemua() { return JSON.stringify(db, null, 2); }
+  function imporSemua(json) {
+    const d = JSON.parse(json);
+    for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+    db = d; save(); logAksi('impor.semua', 'restore'); return true;
+  }
+  function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); }
+
+  function setLokasiAktif(id) { db.meta.lokasi_aktif = id; save(); }
+  function getLokasiAktif() {
+    // pastikan selalu mengembalikan id yang valid
+    if (db.meta.lokasi_aktif && db.lokasi.some(l => l.id === db.meta.lokasi_aktif)) {
+      return db.meta.lokasi_aktif;
+    }
+    if (db.lokasi.length) {
+      db.meta.lokasi_aktif = db.lokasi[0].id;
+      return db.meta.lokasi_aktif;
+    }
+    return '';
+  }
+  function setUser(nama) { db.meta.user = nama; save(); }
+
+  /* ---------- DATA CONTOH (demo KWSN) ---------- */
+  function isiContoh() {
+    const l = lokasiTambah('Mega Mas', 'KWSN');
+    setLokasiAktif(l.id);
+    const zB = zonaTambah(l.id, 'Battery', 'B');
+    const zA = zonaTambah(l.id, 'LCD / Touchscreen', 'A');
+    const zD = zonaTambah(l.id, 'Aksesoris', 'D');
+
+    const rB1 = rakTambah(zB.id, 'B1', 'Rak Battery 1', 4);
+    const rB2 = rakTambah(zB.id, 'B2', 'Rak Battery 2', 4);
+    const rA1 = rakTambah(zA.id, 'A1', 'Rak LCD 1', 5);
+    const rD1 = rakTambah(zD.id, 'D1', 'Rak Aksesoris 1', 3);
+
+    const items = [
+      ['INX1033-6', 'Battery iPhone 13', 'LF PP', 'SPAREPART', rB1.id, 75],
+      ['INX1033-4', 'Battery iPhone 13', 'BR PP', 'SPAREPART', rB1.id, 0],
+      ['INX1035-3', 'Battery iPhone 13 Pro', 'BR P', 'SPAREPART', rB2.id, 22],
+      ['INX1035-4', 'Battery iPhone 13 Pro', 'BR PP', 'SPAREPART', rB2.id, 6],
+      ['INX1036-3', 'Battery iPhone 13 Pro Max', 'BR P', 'SPAREPART', rB2.id, 8],
+      ['INX0985-1', 'Lcd iPhone 11', 'BPE Black', 'SPAREPART', rA1.id, 9],
+      ['INX0973-1', 'Lcd iPhone 6G', 'BPE White', 'SPAREPART', rA1.id, 1],
+      ['INX1555', 'U1me DCG01-CC Flex-CC 60W Cable', 'White', 'ACCESORIS', rD1.id, 50],
+      ['INX1556', 'U1me DCG01-CL Flex-CL 27W Cable', 'White', 'ACCESORIS', rD1.id, 45]
+    ];
+    items.forEach(([sku, nama, varian, kat, rak_id, qty]) => {
+      const p = produkTambah(sku, nama, varian, kat);
+      if (Number(qty) > 0) posisiTambah(p.id, rak_id, 1, qty);
+    });
+    save();
+    return true;
+  }
+
+  return {
+    // lokasi
+    lokasiTambah, lokasiList, lokasiHapus,
+    // zona
+    zonaTambah, zonaList, zonaHapus,
+    // rak
+    rakTambah, rakTambahMassal, rakStandarBuat, rakList, rakListLokasi, rakDariKode,
+    rakHapus, rakLabel, rakLengkap, petaRak, petakanCepat, sudahDipetakan,
+    // produk
+    produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,
+    imporPratinjau, imporJalankan, tebakKolom,
+    // posisi
+    posisiDiRak, posisiProduk, posisiTambah, posisiSet, posisiHapus, stokProduk, cariPosisi,
+    // mutasi
+    TIPE, mutasiTambah, mutasiList, mutasiTambahMasuk,
+    // inti stok (dipakai internal & uji)
+    tambahStok, kurangStok,
+    // pindah rak
+    pindahRak, pindahRakMassal, riwayatPindah,
+    // pindah level (dalam rak)
+    pindahLevel, isiRakPerLevel, riwayatPindahLevel,
+    // opname
+    opnameMulai, opnameList, opnameItemTambah, opnameItem, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
+    // transfer
+    TRF, transferBuat, transferItemTambah, transferItem, transferList, transferAmbil,
+    transferTerima, transferBatal, transferRingkas,
+    // login & sesi
+    login, logout, sudahLogin, gantiPin, userPublik,
+    // hak akses
+    PERAN, PRESET_AKSES, userList, userAktif, userSetAktif, userTambah, userUbah, userHapus,
+    izin, lokasiBoleh, rakBoleh, lokasiDariRak, hakRingkas,
+    // notifikasi
+    notifTambah, notifList, notifBaca, notifBacaSemua, notifJumlah,
+    // jadwal
+    FREK, jadwalTambah, jadwalList, jadwalHapus, jadwalSelesai, cekPengingat, hariFrekuensi,
+    // laporan
+    ringkasan, laporanSelisih,
+    // cek konsistensi
+    cekKonsistensi, ringkasAngka, bersihkanCacat,
+    // stok sistem (iNOX) & bandingkan
+    tebakKolomStok, stokSistemPratinjau, stokSistemImpor, stokSistemList, stokSistemMeta,
+    stokSistemBySku, stokSistemHapus, bandingkan,
+    imporTerpadu, imporTerpaduPratinjau,
+    // util
+    eksporSemua, imporSemua, resetSemua, isiContoh,
+    setLokasiAktif, getLokasiAktif, setUser, save
+  };
+})();

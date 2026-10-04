@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>GudangKu by iNOX</title>
+<link rel="stylesheet" href="style.css?v=29">
+</head>
+<body>
+
+<!-- ============ LAYAR LOGIN ============ -->
+<div class="login-layar" id="loginLayar">
+  <div class="login-kotak">
+    <div class="login-logo">G</div>
+    <h1 class="login-judul">GudangKu</h1>
+    <p class="login-sub">by iNOX — Sistem Gudang</p>
+
+    <div class="login-form">
+      <label>Nama Pengguna</label>
+      <input type="text" id="loginUser" placeholder="masukkan nama pengguna"
+             autocomplete="off" autocapitalize="off" autocorrect="off">
+
+      <label>PIN</label>
+      <div class="pin-wrap">
+        <input type="password" id="loginPin" placeholder="••••" inputmode="numeric"
+               autocomplete="off" maxlength="8">
+        <button type="button" class="pin-toggle" id="btnPinToggle" aria-label="Lihat PIN">👁</button>
+      </div>
+
+      <div id="loginError" class="login-error"></div>
+      <button class="btn-primary" id="btnLogin">Masuk</button>
+
+      <button type="button" class="login-pilih" id="btnPilihUser">👤 Pilih dari daftar pengguna</button>
+      <div id="loginDaftarUser" class="login-daftar"></div>
+    </div>
+
+    <p class="login-info">
+      Pertama kali pakai: <b>admin</b> / PIN <b>1234</b><br>
+      <span class="hint">Segera ganti PIN setelah masuk.</span>
+    </p>
+  </div>
+</div>
+
+<header class="topbar">
+  <button id="btnMenu" class="icon-btn" aria-label="Menu">☰</button>
+  <div class="brand">
+    <span class="logo">G</span>
+    <div>
+      <div class="brand-name">GudangKu</div>
+      <div class="brand-sub">by iNOX</div>
+    </div>
+  </div>
+  <div class="lokasi-pill" id="lokasiPill">— lokasi —</div>
+</header>
+
+<nav class="drawer" id="drawer">
+  <div class="drawer-head">
+    <strong>Menu</strong>
+    <button id="btnTutupDrawer" class="icon-btn">✕</button>
+  </div>
+  <a data-page="home" class="nav-item active">🏠 Beranda</a>
+  <a data-page="scan" class="nav-item">🔍 Cari / Scan</a>
+  <a data-page="masuk" class="nav-item">📥 Barang Masuk</a>
+  <a data-page="keluar" class="nav-item">📤 Barang Keluar</a>
+  <a data-page="pindah" class="nav-item">↔️ Pindah Rak</a>
+  <a data-page="transfer" class="nav-item">🔁 Transfer Antar Lokasi</a>
+  <a data-page="opname" class="nav-item">📋 Opname</a>
+  <a data-page="rak" class="nav-item">🗄️ Master Rak</a>
+  <a data-page="label" class="nav-item">🏷️ Cetak Label Rak</a>
+  <a data-page="peta" class="nav-item">🗺️ Peta Rak</a>
+  <a data-page="produk" class="nav-item">📦 Produk</a>
+  <a data-page="laporan" class="nav-item">📊 Laporan</a>
+  <a data-page="banding" class="nav-item">🔍 Bandingkan iNOX</a>
+  <a data-page="notif" class="nav-item">🔔 Notifikasi <span id="badgeNotif" class="nav-badge"></span></a>
+  <div class="drawer-sep"></div>
+  <a data-page="hakakses" class="nav-item">🔐 Hak Akses</a>
+  <a data-page="pengaturan" class="nav-item">⚙️ Pengaturan</a>
+</nav>
+<div class="overlay" id="overlay"></div>
+
+<main id="app">
+
+  <!-- ============ BERANDA ============ -->
+  <section class="page active" id="page-home">
+    <h1 class="page-title">Beranda</h1>
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>🔍 Cari Cepat Barang</h2>
+      </div>
+      <div class="scan-box">
+        <input type="text" id="scanCepat" class="scan-input"
+               placeholder="Scan barcode / ketik SKU…" autocomplete="off">
+        <button class="btn-scan" id="btnScanCepat">Scan</button>
+      </div>
+      <p class="hint">Scanner Bluetooth: arahkan & scan — langsung terisi & tekan Enter.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>📊 Aktivitas Terakhir</h2></div>
+      <div id="aktivitas" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ SCAN / CARI ============ -->
+  <section class="page" id="page-scan">
+    <h1 class="page-title">Cari / Scan Barang</h1>
+    <div class="scan-box big">
+      <input type="text" id="scanUtama" class="scan-input"
+             placeholder="Scan barcode / ketik SKU atau nama…" autocomplete="off">
+      <button class="btn-scan" id="btnScanUtama">Scan</button>
+    </div>
+    <p class="hint" id="hintScan"></p>
+    <div id="hasilCari" class="list"></div>
+  </section>
+
+  <!-- ============ BARANG MASUK ============ -->
+  <section class="page" id="page-masuk">
+    <h1 class="page-title">📥 Barang Masuk</h1>
+    <div class="card">
+      <label>Produk (scan / cari)</label>
+      <div class="scan-box">
+        <input type="text" id="masukProduk" class="scan-input" placeholder="Scan SKU…" autocomplete="off">
+        <button class="btn-scan" id="btnMasukProduk">Cari</button>
+      </div>
+      <div id="masukProdukInfo" class="info-box"></div>
+
+      <label>Scan QR Rak <span class="opsional">disarankan</span></label>
+      <div class="scan-box">
+        <input type="text" id="masukScanRak" class="scan-input" placeholder="Scan QR di rak…" autocomplete="off">
+        <button class="btn-scan" id="btnMasukScanRak">Scan</button>
+      </div>
+      <label>Rak Tujuan</label>
+      <select id="masukRak"></select>
+
+      <label>Level</label>
+      <select id="masukLevel"></select>
+
+      <label>Kotak / Bin <span class="opsional">opsional</span></label>
+      <input type="text" id="masukSlot" placeholder="mis. A, B, 1 — kosongkan bila tanpa kotak">
+
+      <label>Jumlah</label>
+      <input type="number" id="masukQty" value="1" min="1" inputmode="numeric">
+
+      <label>Nomor Referensi (opsional)</label>
+      <input type="text" id="masukRef" placeholder="No. nota / surat jalan">
+
+      <button class="btn-primary" id="btnSimpanMasuk">Simpan Barang Masuk</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Riwayat Masuk</h2></div>
+      <div id="riwayatMasuk" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ BARANG KELUAR ============ -->
+  <section class="page" id="page-keluar">
+    <h1 class="page-title">📤 Barang Keluar</h1>
+    <div class="card">
+      <label>Produk (scan / cari)</label>
+      <div class="scan-box">
+        <input type="text" id="keluarProduk" class="scan-input" placeholder="Scan SKU…" autocomplete="off">
+        <button class="btn-scan" id="btnKeluarProduk">Cari</button>
+      </div>
+      <div id="keluarProdukInfo" class="info-box"></div>
+
+      <label>Scan QR Rak <span class="opsional">disarankan</span></label>
+      <div class="scan-box">
+        <input type="text" id="keluarScanRak" class="scan-input" placeholder="Scan QR di rak…" autocomplete="off">
+        <button class="btn-scan" id="btnKeluarScanRak">Scan</button>
+      </div>
+      <label>Dari Rak</label>
+      <select id="keluarRak"></select>
+
+      <label>Jenis Keluar</label>
+      <select id="keluarJenis">
+        <option value="Keluar">Penjualan</option>
+        <option value="Servis">Servis / Teknisi</option>
+        <option value="Rusak">Rusak</option>
+        <option value="Pindah Rak">Pindah Rak</option>
+      </select>
+
+      <label>Jumlah</label>
+      <input type="number" id="keluarQty" value="1" min="1" inputmode="numeric">
+
+      <label>Alasan / Pengambil <span class="wajib">wajib</span></label>
+      <input type="text" id="keluarAlasan" placeholder="mis. diambil teknisi Raffa / job sheet INX-2026/0142">
+
+      <button class="btn-primary" id="btnSimpanKeluar">Simpan Barang Keluar</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Riwayat Keluar</h2></div>
+      <div id="riwayatKeluar" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ PETA RAK ============ -->
+  <section class="page" id="page-peta">
+    <h1 class="page-title">🗺️ Peta Rak</h1>
+    <p class="hint" style="margin:0 0 12px">
+      Lihat rak mana berisi apa, dan mana yang masih kosong.
+    </p>
+
+    <div class="card">
+      <div class="card-head"><h2>📍 Lokasi</h2></div>
+      <label>Lokasi</label>
+      <select id="petaLokasi"></select>
+      <div class="stat-grid" id="petaStat" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>🗄️ Buat Rak Banyak Sekaligus</h2></div>
+      <p class="hint" style="margin-top:0">
+        Bikin struktur rak standar untuk cabang ini — zona LCD, Battery, Sparepart, Aksesoris.
+      </p>
+      <button class="btn-primary" id="btnPetaStandar">⚡ Buat Struktur Standar</button>
+      <div id="petaHasilBuat" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Isi Rak</h2>
+        <span class="badge badge-biru" id="petaJumlah">—</span>
+      </div>
+      <input type="text" id="petaCari" placeholder="Cari rak / SKU…" style="margin-bottom:10px">
+      <button class="btn-mini" id="btnPetaSembunyikan" style="margin-bottom:10px">Tampilkan hanya yang kosong</button>
+      <div id="petaDaftar" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ CETAK LABEL RAK ============ -->
+  <section class="page" id="page-label">
+    <h1 class="page-title">🏷️ Cetak Label Rak</h1>
+    <p class="hint" style="margin:0 0 12px">
+      Cetak QR untuk ditempel di rak fisik. Staf tinggal <b>scan QR</b> saat
+      input — rak terisi otomatis, tidak perlu pilih manual.
+    </p>
+
+    <div class="card">
+      <div class="card-head"><h2>Pilih Rak</h2></div>
+      <label>Rak</label>
+      <select id="lbRak"></select>
+      <label>Ukuran Label</label>
+      <select id="lbUkuran">
+        <option value="kecil">Kecil (5 cm)</option>
+        <option value="sedang" selected>Sedang (7 cm)</option>
+        <option value="besar">Besar (10 cm)</option>
+      </select>
+      <button class="btn-primary" id="btnLbCetakSatu">🖨 Cetak Label Ini</button>
+      <div id="lbPreview" style="margin-top:14px;text-align:center"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Cetak Semua Rak</h2></div>
+      <p class="hint" style="margin-top:0">Satu lembar berisi label semua rak. Cocok untuk cetak massal.</p>
+      <button class="btn-outline" id="btnLbCetakSemua">🖨 Cetak Semua (<span id="lbJumlahRak">0</span> rak)</button>
+      <div id="lbPreviewSemua" style="margin-top:14px"></div>
+    </div>
+  </section>
+
+  <!-- ============ PINDAH RAK ============ -->
+  <section class="page" id="page-pindah">
+    <h1 class="page-title">↔️ Pindah Rak</h1>
+    <p class="hint" style="margin:0 0 12px">
+      Memindahkan barang <b>dalam lokasi yang sama</b>. Satu langkah, langsung —
+      stok berkurang di rak asal dan bertambah di rak tujuan sekaligus.
+    </p>
+
+    <div class="card">
+      <div class="card-head"><h2>1. Pilih Rak Asal</h2></div>
+      <label>Scan QR Rak <span class="opsional">disarankan</span></label>
+      <div class="scan-box">
+        <input type="text" id="pdScanRak" class="scan-input" placeholder="Scan QR di rak…" autocomplete="off">
+        <button class="btn-scan" id="btnPdScanRak">Scan</button>
+      </div>
+      <label>Rak Asal</label>
+      <select id="pdRakAsal"></select>
+      <div id="pdIsiRak" class="list" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>2. Barang Dipindah</h2></div>
+      <div id="pdKeranjang" class="list">
+        <div class="empty">Centang barang di atas untuk dipindah.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>🎯 Pindah Antar Level (dalam rak sama)</h2></div>
+      <p class="hint" style="margin-top:0">
+        Menggeser barang dari satu <b>level</b> ke level lain di rak yang sama.
+        Contoh: battery dari Level 1 ke Level 3.
+      </p>
+      <div class="scan-box" style="margin-bottom:8px">
+        <input type="text" id="lvScanRak" class="scan-input" placeholder="Scan QR rak…" autocomplete="off">
+        <button class="btn-scan" id="btnLvScanRak">Scan</button>
+      </div>
+      <label>Rak</label>
+      <select id="lvRak"></select>
+      <div id="lvIsi" class="list" style="margin-top:12px"></div>
+      <label>Level Tujuan</label>
+      <select id="lvTujuan"></select>
+      <label>Kotak Tujuan <span class="opsional">opsional</span></label>
+      <input type="text" id="lvSlotTujuan" placeholder="kosongkan bila tidak pakai kotak">
+      <label>Catatan (opsional)</label>
+      <input type="text" id="lvCatatan" placeholder="mis. penataan level bawah">
+      <button class="btn-primary" id="btnLvProses">🎯 Pindahkan ke Level Tujuan</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>3. Rak Tujuan</h2></div>
+      <label>Scan QR Rak <span class="opsional">disarankan</span></label>
+      <div class="scan-box">
+        <input type="text" id="pdScanTujuan" class="scan-input" placeholder="Scan QR rak tujuan…" autocomplete="off">
+        <button class="btn-scan" id="btnPdScanTujuan">Scan</button>
+      </div>
+      <label>Rak Tujuan</label>
+      <select id="pdRakTujuan"></select>
+      <label>Catatan (opsional)</label>
+      <input type="text" id="pdCatatan" placeholder="mis. penataan ulang zona battery">
+      <button class="btn-primary" id="btnPdProses">↔️ Pindahkan Sekarang</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Riwayat Pindah Rak</h2></div>
+      <div id="pdRiwayat" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ TRANSFER ANTAR LOKASI ============ -->
+  <section class="page" id="page-transfer">
+    <h1 class="page-title">🔁 Transfer Antar Lokasi</h1>
+
+    <div class="card">
+      <div class="card-head"><h2>Kirim Barang</h2></div>
+      <label>Dari Lokasi</label>
+      <select id="trfDari"></select>
+      <label>Ke Lokasi</label>
+      <select id="trfKe"></select>
+      <label>Catatan (opsional)</label>
+      <input type="text" id="trfCatatan" placeholder="mis. permintaan cabang">
+      <button class="btn-primary" id="btnTrfBuat">+ Buat Transfer Baru</button>
+    </div>
+
+    <div class="card" id="trfKerja" style="display:none">
+      <div class="card-head"><h2 id="trfKerjaJudul">Tambah Item</h2></div>
+      <label>Produk (scan / cari)</label>
+      <div class="scan-box">
+        <input type="text" id="trfProduk" class="scan-input" placeholder="Scan SKU…" autocomplete="off">
+        <button class="btn-scan" id="btnTrfProduk">Cari</button>
+      </div>
+      <div id="trfProdukInfo" class="info-box"></div>
+      <label>Rak Asal</label>
+      <select id="trfRakAsal"></select>
+      <label>Rak Tujuan</label>
+      <select id="trfRakTujuan"></select>
+      <label>Jumlah Kirim</label>
+      <input type="number" id="trfQty" value="1" min="1" inputmode="numeric">
+      <button class="btn-primary" id="btnTrfTambahItem">+ Tambah Item</button>
+      <div id="trfItemList" class="list" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Daftar Transfer</h2>
+        <span class="badge badge-biru" id="trfRingkas">—</span>
+      </div>
+      <div id="trfDaftar" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ BANDINGKAN DENGAN iNOX ============ -->
+  <section class="page" id="page-banding">
+    <h1 class="page-title">🔍 Bandingkan dengan iNOX</h1>
+    <p class="hint" style="margin:0 0 12px">
+      Impor angka stok resmi dari iNOX, lalu bandingkan dengan hasil hitung fisik Anda.
+      <b>GudangKu tidak mengubah data iNOX.</b>
+    </p>
+
+    <div class="card">
+      <div class="card-head"><h2>1. Impor Data iNOX</h2></div>
+      <p class="hint" style="margin-top:0">
+        Tempel sekali — langsung terisi: <b>produk baru</b> + <b>stok sistem cabang ini</b>.
+        Tidak perlu impor terpisah.
+      </p>
+      <label>Lokasi / Cabang</label>
+      <select id="bdLokasi"></select>
+      <label>Tempel data dari iNOX (Produk → filter lokasi → Ekspor Excel)</label>
+      <textarea id="bdTeks" rows="6" placeholder="No;SKU;Produk;Varian;Kategori;Stok (Pc)&#10;1;INX1033-6;Battery iPhone 13;LF PP;SPAREPART;75"></textarea>
+      <button class="btn-outline" id="btnBdPratinjau">👁 Pratinjau</button>
+      <button class="btn-primary" id="btnBdImpor">📥 Impor Sekarang</button>
+      <div id="bdHasilImpor" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>📊 Data Tersimpan per Cabang</h2></div>
+      <div id="bdRingkasCabang" class="list"></div>
+    </div>
+
+    <div class="card" id="bdStokAda" style="display:none">
+      <div class="card-head">
+        <h2>2. Stok Sistem Tersimpan</h2>
+        <button class="btn-mini" id="btnBdHapus" style="background:#fee2e2;color:#b91c1c">Hapus</button>
+      </div>
+      <div id="bdInfoStok" class="info-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>3. Hasil Perbandingan</h2>
+        <button class="btn-mini" id="btnBdBandingkan">Bandingkan</button>
+      </div>
+      <div id="bdHasilBanding" class="list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Riwayat Impor</h2></div>
+      <div id="bdRiwayat" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ NOTIFIKASI ============ -->
+  <section class="page" id="page-notif">
+    <h1 class="page-title">🔔 Notifikasi</h1>
+    <div class="card">
+      <div class="card-head">
+        <h2>Pengingat</h2>
+        <button class="btn-mini" id="btnNotifBaca">✓ Tandai Semua Dibaca</button>
+      </div>
+      <div id="listNotif" class="list"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Jadwal Opname</h2></div>
+      <label>Nama Jadwal</label>
+      <input type="text" id="jdNama" placeholder="mis. Opname Bulanan Battery">
+      <label>Frekuensi</label>
+      <select id="jdFrekuensi">
+        <option value="Harian">Harian</option>
+        <option value="Mingguan">Mingguan</option>
+        <option value="Bulanan" selected>Bulanan</option>
+        <option value="Kuartalan">Kuartalan</option>
+      </select>
+      <label>Cakupan</label>
+      <input type="text" id="jdCakupan" placeholder="mis. Zona Battery">
+      <button class="btn-primary" id="btnJadwalTambah">+ Tambah Jadwal</button>
+      <div id="listJadwal" class="list" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <!-- ============ OPNAME ============ -->
+  <section class="page" id="page-opname">
+    <h1 class="page-title">📋 Opname Stok</h1>
+    <div class="card">
+      <div class="card-head"><h2>Sesi Aktif</h2></div>
+      <div id="opnameAktif" class="list"></div>
+      <button class="btn-primary" id="btnMulaiOpname">+ Mulai Sesi Opname Baru</button>
+    </div>
+    <div class="card" id="opnameKerja" style="display:none">
+      <div class="card-head">
+        <h2 id="opnameKerjaJudul">Hitung</h2>
+      </div>
+
+      <label>Scan QR Rak <span class="opsional">disarankan</span></label>
+      <div class="scan-box">
+        <input type="text" id="opnameScanRak" class="scan-input" placeholder="Scan QR di rak…" autocomplete="off">
+        <button class="btn-scan" id="btnOpnameScanRak">Scan</button>
+      </div>
+
+      <label>Rak</label>
+      <select id="opnameRak"></select>
+
+      <label>Scan Barcode / SKU Barang <span class="opsional">untuk hitung</span></label>
+      <div class="scan-box">
+        <input type="text" id="opnameScanBarang" class="scan-input" placeholder="Scan barcode produk…" autocomplete="off">
+        <button class="btn-scan" id="btnOpnameScanBarang">Cari</button>
+      </div>
+
+      <div class="mode-pilih">
+        <label class="mode-item"><input type="radio" name="modeOpname" value="tambah" checked>
+          <span>📷 <b>Scan bertambah</b><br><small>tiap scan +1 otomatis</small></span></label>
+        <label class="mode-item"><input type="radio" name="modeOpname" value="manual">
+          <span>⌨️ <b>Isi manual</b><br><small>ketik jumlahnya</small></span></label>
+      </div>
+      <p class="hint" style="margin-top:6px" id="hintModeOpname">
+        Tembak barcode barang satu per satu — jumlahnya bertambah sendiri. Tidak perlu ketik.
+      </p>
+
+      <div id="opnameDaftar" class="list" style="margin-top:12px"></div>
+      <div id="opnameRingkas" class="info-box"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Riwayat Sesi</h2></div>
+      <div id="opnameRiwayat" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ MASTER RAK ============ -->
+  <section class="page" id="page-rak">
+    <h1 class="page-title">🗄️ Master Rak</h1>
+
+    <div class="tab-row">
+      <button class="tab-btn active" data-tab="lokasi">Lokasi</button>
+      <button class="tab-btn" data-tab="zona">Zona</button>
+      <button class="tab-btn" data-tab="rak">Rak</button>
+    </div>
+
+    <div class="card tab-pane active" id="pane-lokasi">
+      <label>Nama Lokasi</label>
+      <input type="text" id="lokasiNama" placeholder="mis. Mega Mas">
+      <label>Kode</label>
+      <input type="text" id="lokasiKode" placeholder="mis. KWSN">
+      <button class="btn-primary" id="btnLokasiTambah">Tambah Lokasi</button>
+      <div id="listLokasi" class="list"></div>
+    </div>
+
+    <div class="card tab-pane" id="pane-zona">
+      <label>Lokasi</label>
+      <select id="zonaLokasi"></select>
+      <label>Nama Zona</label>
+      <input type="text" id="zonaNama" placeholder="mis. Battery">
+      <label>Kode</label>
+      <input type="text" id="zonaKode" placeholder="mis. B">
+      <button class="btn-primary" id="btnZonaTambah">Tambah Zona</button>
+      <div id="listZona" class="list"></div>
+    </div>
+
+    <div class="card tab-pane" id="pane-rak">
+      <label>Zona</label>
+      <select id="rakZona"></select>
+      <label>Kode Rak</label>
+      <input type="text" id="rakKode" placeholder="mis. B2">
+      <label>Nama Rak</label>
+      <input type="text" id="rakNama" placeholder="mis. Rak Battery 2">
+      <label>Jumlah Level</label>
+      <input type="number" id="rakLevel" value="1" min="1" inputmode="numeric">
+      <button class="btn-primary" id="btnRakTambah">Tambah Rak</button>
+      <div id="listRak" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ PRODUK ============ -->
+  <section class="page" id="page-produk">
+    <h1 class="page-title">📦 Produk</h1>
+    <div class="card">
+      <div class="card-head"><h2>Tambah Produk</h2></div>
+      <label>SKU</label>
+      <input type="text" id="pSku" placeholder="INX1033-6">
+      <label>Nama Produk</label>
+      <input type="text" id="pNama" placeholder="Battery iPhone 13">
+      <label>Varian</label>
+      <input type="text" id="pVarian" placeholder="LF PP">
+      <label>Kategori</label>
+      <input type="text" id="pKategori" placeholder="SPAREPART">
+      <button class="btn-primary" id="btnProdukTambah">Tambah Produk</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>📥 Impor Massal</h2></div>
+      <p class="hint" style="margin-top:0">
+        Tempel data dari Excel (copy kolom lalu paste). Kolom dikenali otomatis.
+        SKU yang sudah ada akan <b>diperbarui</b>, bukan digandakan.
+      </p>
+      <a href="#" onclick="pindahPage('banding');return false" class="btn-outline"
+         style="display:block;text-align:center;text-decoration:none;margin-bottom:12px">
+        📊 Punya data dari iNOX? Impor sekaligus dengan stoknya →
+      </a>
+      <label>Tempel Data (CSV / Excel)</label>
+      <textarea id="imporTeks" rows="6" placeholder="SKU;Produk;Varian;Kategori&#10;INX1033-6;Battery iPhone 13;LF PP;SPAREPART"></textarea>
+      <button class="btn-outline" id="btnImporPratinjau">👁 Pratinjau</button>
+      <button class="btn-primary" id="btnImporJalankan">📥 Impor Sekarang</button>
+      <div id="imporHasil" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Daftar Produk (<span id="jmlProduk">0</span>)</h2></div>
+      <input type="text" id="cariProduk" placeholder="Cari produk…">
+      <div id="listProduk" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ LAPORAN ============ -->
+  <section class="page" id="page-laporan">
+    <h1 class="page-title">📊 Laporan</h1>
+    <div class="card">
+      <div class="card-head"><h2>Ringkasan</h2></div>
+      <div class="stat-grid" id="statLaporan"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Selisih Opname</h2>
+        <button class="btn-mini" id="btnEksporSelisih">⬇ Excel/CSV</button>
+      </div>
+      <div id="listSelisih" class="list"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>🩺 Cek Konsistensi Data</h2>
+        <span>
+          <button class="btn-mini" id="btnCekKonsistensi">Periksa</button>
+          <button class="btn-mini" id="btnBersihkan" style="background:#fee2e2;color:#b91c1c">Bersihkan</button>
+        </span>
+      </div>
+      <p class="hint" style="margin-top:0">
+        Mendeteksi data cacat: qty negatif, posisi yatim, level melebihi rak, dan
+        ketidakcocokan antara total stok dengan hitungan mutasi.
+      </p>
+      <div id="hasilKonsistensi" class="list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Isi Per Rak</h2>
+        <button class="btn-mini" id="btnEksporRak">⬇ Excel/CSV</button>
+      </div>
+      <div id="listIsiRak" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ HAK AKSES ============ -->
+  <section class="page" id="page-hakakses">
+    <h1 class="page-title">🔐 Hak Akses</h1>
+
+    <div class="card">
+      <div class="card-head"><h2>👤 Pengguna Aktif</h2></div>
+      <label>Ganti Pengguna</label>
+      <select id="haUserAktif"></select>
+      <div id="haRingkas" class="info-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>➕ Tambah Pengguna</h2></div>
+      <label>Nama</label>
+      <input type="text" id="haNama" placeholder="mis. Uzan">
+      <label>Nama Pengguna</label>
+      <input type="text" id="haUsername" placeholder="mis. uzan">
+      <label>PIN (min. 4 angka)</label>
+      <input type="password" id="haPin" inputmode="numeric" placeholder="mis. 1234" maxlength="8">
+      <label>Peran</label>
+      <select id="haPeran">
+        <option value="Staf Gudang">Staf Gudang — input saja</option>
+        <option value="Kepala Gudang">Kepala Gudang — bisa ubah</option>
+        <option value="Admin">Admin — semua wewenang</option>
+      </select>
+      <label>Lokasi yang Boleh Diakses</label>
+      <div id="haLokasi" class="list"></div>
+      <p class="hint">Kosongkan = tidak ada akses lokasi (kecuali Admin).</p>
+
+      <label>Akses (CRUD)</label>
+      <div class="izin-grid">
+        <label class="izin-item"><input type="checkbox" id="haCek" checked> <span>Lihat</span></label>
+        <label class="izin-item"><input type="checkbox" id="haBuat" checked> <span>Tambah</span></label>
+        <label class="izin-item"><input type="checkbox" id="haUbah"> <span>Ubah</span></label>
+        <label class="izin-item"><input type="checkbox" id="haHapus"> <span>Hapus</span></label>
+      </div>
+      <button class="btn-primary" id="btnHaTambah">Tambah Pengguna</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Daftar Pengguna (<span id="haJumlah">0</span>)</h2></div>
+      <div id="haDaftar" class="list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>ℹ️ Keterangan</h2></div>
+      <p class="hint">
+        <b>Admin</b> — akses semua lokasi & semua tindakan.<br>
+        <b>Kepala Gudang</b> — lihat, tambah, ubah di lokasinya (tidak bisa hapus).<br>
+        <b>Staf Gudang</b> — lihat & tambah saja di lokasinya.<br><br>
+        ⚠️ Pembatasan ini di perangkat lokal. Untuk keamanan sungguhan diperlukan versi online.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ PENGATURAN ============ -->
+  <section class="page" id="page-pengaturan">
+    <h1 class="page-title">⚙️ Pengaturan</h1>
+    <div class="card">
+      <div class="card-head"><h2>Akun Saya</h2></div>
+      <div id="setAkunInfo" class="info-box"></div>
+      <label>PIN Lama</label>
+      <input type="password" id="pinLama" inputmode="numeric" placeholder="PIN sekarang">
+      <label>PIN Baru (min. 4 angka)</label>
+      <input type="password" id="pinBaru" inputmode="numeric" placeholder="PIN baru">
+      <button class="btn-primary" id="btnGantiPin">Ganti PIN</button>
+      <button class="btn-danger" id="btnLogout">🚪 Keluar (Logout)</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Data</h2></div>
+      <button class="btn-outline" id="btnIsiContoh">🧪 Isi Data Contoh (KWSN)</button>
+      <button class="btn-outline" id="btnEksporData">⬇ Ekspor Semua Data (JSON)</button>
+      <label>Impor Data (JSON)</label>
+      <textarea id="imporData" rows="3" placeholder="Tempel isi JSON di sini…"></textarea>
+      <button class="btn-outline" id="btnImporData">⬆ Impor</button>
+      <button class="btn-danger" id="btnReset">🗑 Reset Semua Data</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>📘 Panduan</h2></div>
+      <a href="PANDUAN-PEMAKAIAN.html" class="btn-outline" style="display:block;text-align:center;text-decoration:none">📖 Panduan Pemakaian Lengkap</a>
+      <a href="KARTU-CEPAT.html" class="btn-outline" style="display:block;text-align:center;text-decoration:none">📄 Kartu Cepat (untuk dicetak)</a>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Info</h2></div>
+      <p class="hint">
+        <strong>GudangKu by iNOX v1.0</strong><br>
+        Data disimpan <strong>lokal di perangkat ini</strong> (localStorage).<br>
+        Backup rutin: gunakan Ekspor Semua Data.
+      </p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Bantuan Scanner Bluetooth</h2></div>
+      <p class="hint">
+        <strong>Scanner Bluetooth (mode keyboard):</strong><br>
+        1. Pair scanner di Pengaturan Bluetooth HP<br>
+        2. Buka menu <em>Cari / Scan</em><br>
+        3. Kolom sudah otomatis siap — langsung scan<br>
+        4. Scanner mengetik + tekan Enter sendiri → hasil muncul<br><br>
+        <strong>Kamera HP (cadangan):</strong> gunakan tombol <em>Scan</em>.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<!-- MODAL -->
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <strong id="modalJudul">Info</strong>
+      <button class="icon-btn" id="btnModalTutup">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="qr.js"></script>
+<script src="store.js?v=29"></script>
+<script src="app.js?v=29"></script>
+</body>
+</html>
