@@ -547,9 +547,16 @@
     return g;
   }
 
-  function build() {
+  function build(jagaKamera) {
     /* logo belum siap → tunggu lalu bangun ulang (penting untuk offline & file://) */
-    if (!logoTex && !logoGagal) { muatLogo(function () { build(); }); return; }
+    if (!logoTex && !logoGagal) { muatLogo(function () { build(jagaKamera); }); return; }
+    /* simpan kamera supaya refresh ringan (perubahan data) tidak membuat layar melompat */
+    var kx = 0, ky = 0, kz = 0, tx = 0, ty = 0, tz = 0, adaKamera = false;
+    if (jagaKamera && S.camera) {
+      kx = S.camera.position.x; ky = S.camera.position.y; kz = S.camera.position.z;
+      if (S.controls) { tx = S.controls.target.x; ty = S.controls.target.y; tz = S.controls.target.z; }
+      adaKamera = true;
+    }
     var D = S.D;
     if (!D) return;
     if (S.root) { S.scene.remove(S.root); S.root = null; }
@@ -717,8 +724,50 @@
       S.pick.push(p);
     });
 
-    fitCam();
+    if (adaKamera) {
+      S.camera.position.set(kx, ky, kz);
+      if (S.controls) S.controls.target.set(tx, ty, tz);
+    } else {
+      fitCam();
+    }
+    /* sidik jari rak: dipakai perbarui() untuk tahu apakah layout berubah */
+    S.sigRak = D.rak.map(function (r) { return r.id + ':' + r.level_count; }).join('|');
     window.__S3D_OK = true;
+  }
+
+  /* ============================================================
+     SEGarkan tanpa mengubah tampilan (dipakai sinkron menu → 3D)
+     · lokasi berubah        → bangun ulang penuh
+     · hanya data isi berubah → bangun ulang, kamera TETAP
+     · bukan halaman 3D      → tandai saja, bangun saat dibuka
+     ============================================================ */
+  function perbarui() {
+    var D;
+    try { D = bangunData(); } catch (e) { return false; }
+    if (!D) return false;
+    S.D = D;
+    var rakBaru = D.rak.map(function (r) { return r.id + ':' + r.level_count; }).join('|');
+    var gantiLokasi = rakBaru !== S.sigRak;
+    S.sigRak = rakBaru;
+    if (!S.ok || !S.root) { S.pending = true; return true; }   /* bangun nanti saat buka() */
+    build(true);
+    hud();
+    return true;
+  }
+
+  /* dengarkan setiap GK.save() — dari mana saja (menu, 3D, scanner) */
+  var jedaSync = null;
+  function sinkronSegera() {
+    if (jedaSync) clearTimeout(jedaSync);
+    jedaSync = setTimeout(function () {
+      jedaSync = null;
+      if (!S.aktif) { S.pending = true; return; }
+      if (!S.ok || !S.root) { if (!API.buka()) return; }
+      else perbarui();
+    }, 450);
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('gk:simpan', sinkronSegera);
   }
 
   /* ============================================================
@@ -843,6 +892,15 @@
     var html = '';
     /* ringkasan jumlah jenis */
     html += '<div class="s3d-ringkas"><b>' + semua.length + '</b> jenis · <b>' + jml + '</b> pcs</div>';
+    /* ===== BARIS AKSI: semua operasi menulis lewat GK.* (satu jalur) ===== */
+    html += '<div class="s3d-aksi">' +
+      '<button type="button" data-aksi="nav-pindah" data-rak="' + rakId + '">↔ Pindah</button>' +
+      '<button type="button" data-aksi="level" data-rak="' + rakId + '">⇅ Level</button>' +
+      '<button type="button" data-aksi="masuk" data-rak="' + rakId + '">＋ Masuk</button>' +
+      '<button type="button" data-aksi="keluar" data-rak="' + rakId + '">− Keluar</button>' +
+      '<button type="button" data-aksi="opname" data-rak="' + rakId + '">✓ Opname</button>' +
+      '<button type="button" data-aksi="peta" data-rak="' + rakId + '">🗺 Peta</button>' +
+      '</div>';
     if (!semua.length) {
       html += '<div class="hint">Rak ini masih kosong.</div>';
       b.innerHTML = html;
@@ -854,11 +912,17 @@
       var tot = arr.reduce(function (s, p) { return s + p.qty; }, 0);
       html += '<div class="lv"><em>L' + l + '</em> · ' + (tot ? tot + ' pcs' : '<i>kosong</i>') + '</div>';
       arr.forEach(function (p) {
+        var qtyTotal = 0;
+        for (var lv = 1; lv <= r.level_count; lv++) {
+          (per[lv] || []).forEach(function (q2) { if (q2.produk_id === p.produk_id) qtyTotal += q2.qty; });
+        }
         html += '<button type="button" class="brg" data-rak="' + rakId + '" data-pid="' + (p.produk_id || '') + '">' +
           '<span class="sku">' + esc(p.sku) + '</span>' +
           '<span class="nm">' + esc(p.nama) + (p.varian ? ' <i>[' + esc(p.varian) + ']</i>' : '') + '</span>' +
           (p.slot ? '<span class="slot">kotak ' + esc(p.slot) + '</span>' : '') +
-          '<span class="qt">' + p.qty + '</span></button>';
+          '<span class="qt">' + p.qty + '</span>' +
+          (qtyTotal > p.qty ? '<span class="tot">total ' + qtyTotal + '</span>' : '') +
+          '</button>';
       });
     }
     html += '<div class="hint" style="margin-top:6px">Ketuk nama barang → disorot di 3D. Ketuk 2× rak → dekati kamera.</div>';

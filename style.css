@@ -535,6 +535,8 @@ button { font-family: inherit; }
 .rak-head.kosong { background: #fef2f2; }
 .rak-kode { font-weight: 800; font-size: 13px; font-family: ui-monospace,monospace; color: var(--biru); }
 .rak-isi { padding: 8px 12px; font-size: 12px; }
+.rak-aksi { padding: 0 12px 10px; }
+.rak-aksi .btn-mini { margin-top: 0; }
 .rak-isi .baris {
   display: flex; justify-content: space-between; gap: 8px;
   padding: 5px 0; border-bottom: 1px dashed #eef2f7;

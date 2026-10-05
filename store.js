@@ -77,6 +77,10 @@ const GK = (() => {
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(db)); }
     catch (e) { console.error('save gagal', e); }
+    /* beri tahu listener (mis. tampilan 3D) bahwa data berubah.
+       Event hanya phosphorescent — penerima wajib debounce sendiri. */
+    try { if (typeof window !== 'undefined' && window.dispatchEvent) window.dispatchEvent(new CustomEvent('gk:simpan')); }
+    catch (e) { /* CustomEvent tidak tersedia → diamkan */ }
   }
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
