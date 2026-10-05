@@ -404,6 +404,13 @@ const GK = (() => {
     return db.rak.filter(r => zonaBoleh.includes(r.zona_id));
   }
 
+  /* daftar rak milik satu lokasi, dibatasi izin user aktif */
+  function rakBolehLokasi(lokasi_id) {
+    const zonaIds = db.zona.filter(z => z.lokasi_id === lokasi_id).map(z => z.id);
+    const bolehIds = rakBoleh().map(r => r.id);
+    return db.rak.filter(r => zonaIds.includes(r.zona_id) && bolehIds.includes(r.id));
+  }
+
   /* lokasi dari sebuah rak */
   function lokasiDariRak(rak_id) {
     const r = db.rak.find(x => x.id === rak_id);
@@ -455,18 +462,67 @@ const GK = (() => {
   }
 
   /* Pecah teks tempelan jadi baris-baris.
-     Mendukung pemisah: tab, titik-koma, koma */
+     Mendukung pemisah: tab, titik-koma, koma — dengan parser CSV
+     yang menghormati tanda kutip (agar koma di dalam nama produk
+     tidak memecah kolom).
+
+     PENTING: pemisah dideteksi dari KONSISTENSI seluruh baris,
+     bukan hanya baris pertama. Ini mencegah kolom bergeser saat
+     data dari Excel kehilangan tab-nya ketika di-paste. */
   function pecahTeks(teks) {
-    const baris = String(teks).trim().split(/\r?\n/).filter(l => l.trim());
-    if (!baris.length) return { header: [], data: [] };
-    // deteksi pemisah dari baris pertama
-    const p0 = baris[0];
-    let pemisah = '\t';
-    if (p0.split('\t').length > 1) pemisah = '\t';
-    else if (p0.split(';').length > 1) pemisah = ';';
-    else if (p0.split(',').length > 1) pemisah = ',';
-    const pisah = l => l.split(pemisah).map(x => x.trim().replace(/^"|"$/g, ''));
-    return { header: pisah(baris[0]), data: baris.slice(1).map(pisah), pemisah };
+    const semuaBaris = String(teks).replace(/\r\n?/g, '\n').split('\n');
+    const baris = semuaBaris.filter(l => l.trim());
+    if (!baris.length) return { header: [], data: [], pemisah: ',' };
+
+    // --- hitung jumlah bidang tiap kandidat pemisah secara konsisten ---
+    // pakai parser ber-quote supaya koma dalam tanda kutip tidak dihitung
+    const uji = (kandidat) => {
+      const n = Math.min(baris.length, 30); // sampel 30 baris pertama
+      const jumlah = [];
+      for (let i = 0; i < n; i++) jumlah.push(parseBarisCSV(baris[i], kandidat).length);
+      const modus = jumlah.slice().sort((a, b) =>
+        jumlah.filter(v => v === b).length - jumlah.filter(v => v === a).length)[0];
+      const konsisten = jumlah.filter(v => v === modus).length / jumlah.length;
+      return { bidang: modus, konsisten };
+    };
+
+    // prioritas: tab, titik-koma, koma — tapi hanya kalau hasilnya
+    // benar-benar multi-kolom DAN konsisten di mayoritas baris
+    const kandidat = ['\t', ';', ','];
+    let pemisah = ',', terbaik = { bidang: 1, konsisten: 0 };
+    for (const k of kandidat) {
+      const r = uji(k);
+      if (r.bidang > 1 && r.konsisten >= 0.8 && r.bidang > terbaik.bidang) {
+        pemisah = k; terbaik = r;
+      }
+    }
+
+    const header = parseBarisCSV(baris[0], pemisah);
+    const data = baris.slice(1).map(l => parseBarisCSV(l, pemisah));
+    return { header, data, pemisah, konsistensi: terbaik.konsisten };
+  }
+
+  /* Parser satu baris CSV — menghormati tanda kutip ganda.
+     "Lcd iPhone 12, 12 Pro" tetap 1 kolom, tidak terpecah. */
+  function parseBarisCSV(baris, pemisah) {
+    const out = [];
+    let cur = '', dalamKutip = false;
+    const s = String(baris);
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (dalamKutip) {
+        if (c === '"') {
+          if (s[i + 1] === '"') { cur += '"'; i++; }   // "" -> kutip literal
+          else dalamKutip = false;
+        } else cur += c;
+      } else {
+        if (c === '"') dalamKutip = true;
+        else if (c === pemisah) { out.push(cur.trim()); cur = ''; }
+        else cur += c;
+      }
+    }
+    out.push(cur.trim());
+    return out;
   }
 
   /* Pratinjau impor — belum menyimpan apa pun */
@@ -544,6 +600,77 @@ const GK = (() => {
     });
     if (peta.sku === null) peta.sku = 0;
     return peta;
+  }
+
+  /* Ambil stok dari sebuah baris.
+     Buang pemisah ribuan tapi JANGAN menelan SKU numerik panjang
+     (barcode EAN-13) yang bisa terbaca sebagai stok raksasa. */
+  function ambilStok(sel) {
+    let s = String(sel == null ? '' : sel).trim();
+    if (!s) return { nilai: 0, curiga: false };
+    // buang mata uang & satuan di depan/belakang, sisakan angkanya
+    s = s.replace(/[^\d.,\-]/g, '');
+    if (!s) return { nilai: 0, curiga: false };
+    // normalisasi: titik/koma ribuan -> hapus ; koma desimal -> titik
+    //   "1.500.000" -> 1500000 | "1.234" -> 1234 | "1,5" -> 1.5
+    if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    else if (/^-?\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, '');
+    else if (/^-?\d+,\d+$/.test(s)) s = s.replace(',', '.');
+    s = s.replace(/[^\d.\-]/g, '');
+    const n = Number(s) || 0;
+    // nilai tak wajar: SKU/barcode panjang atau stok tidak realistis
+    const curiga = Math.abs(n) > 10000;
+    return { nilai: n, curiga };
+  }
+
+  /* Validasi hasil pratinjau impor stok.
+     Mengembalikan daftar peringatan supaya UI bisa menolak data kacau. */
+  function validasiImporStok(hasil) {
+    const pesan = [];
+    let parah = false;
+    const { totalUnit, jumlah, contoh, kolom, header } = hasil;
+
+    // 1. kolom stok harus terdeteksi & bukan kolom SKU
+    if (kolom && kolom.stok === kolom.sku) {
+      pesan.push('Kolom stok sama dengan kolom SKU — pemisah kolom kemungkinan salah.');
+      parah = true;
+    }
+
+    // 2. rata-rata unit per produk tidak wajar
+    const rata = jumlah ? totalUnit / jumlah : 0;
+    if (rata > 500) {
+      pesan.push(`Rata-rata ${Math.round(rata)} unit/produk — tidak wajar. Kemungkinan kolom bergeser dan yang terbaca adalah harga.`);
+      parah = true;
+    }
+
+    // 3. ada baris yang nilainya sangat besar (barcode / harga)
+    const aneh = (contoh || []).filter(c => Math.abs(Number(c.stok) || 0) > 10000);
+    if (aneh.length) {
+      pesan.push(`${aneh.length} baris bernilai > 10.000 (mis. "${aneh[0].stok}") — kemungkinan barcode/harga, bukan stok.`);
+      parah = true;
+    }
+
+    // 4. jumlah kolom antar baris
+    if (kolom && header && header.length < 3) {
+      pesan.push('Terdeteksi kurang dari 3 kolom — periksa apakah pemisah kolom benar.');
+      parah = true;
+    }
+
+    // 5. jumlah kolom TIDAK KONSISTEN antar baris -> kolom bergeser
+    if (hasil.kolomTidakKonsisten && hasil.kolomTidakKonsisten > 0) {
+      pesan.push(`${hasil.kolomTidakKonsisten} baris punya jumlah kolom berbeda dari header ` +
+                 `(header ${header ? header.length : '?'} kolom) — kolom bergeser, ` +
+                 `kemungkinan ada koma/titik di dalam nama produk.`);
+      parah = true;
+    }
+
+    // 6. ada baris yang kolom stoknya kosong padahal baris lain terisi
+    if (hasil.stokKosong && hasil.jumlah && hasil.stokKosong / hasil.jumlah > 0.3) {
+      pesan.push(`${hasil.stokKosong} dari ${hasil.jumlah} baris tanpa nilai stok — kolom stok mungkin salah.`);
+      parah = true;
+    }
+
+    return { pesan, parah };
   }
 
   /* ============================================================
@@ -648,27 +775,36 @@ const GK = (() => {
 
     const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
     const sudah = new Set();
-    let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0;
+    let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0, stokCuriga = 0;
+    let kolomBeda = 0, stokKosong = 0;
     const contoh = [];
 
     data.forEach(r => {
       const sku = String(r[kolom.sku] || '').trim();
       if (!sku || sudah.has(sku)) { dilewati++; return; }
       sudah.add(sku);
+      if (r.length !== header.length) kolomBeda++;
       const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
       const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
-      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
-      stok = Number(stok) || 0;
-      totalUnit += stok;
+      const selStok = r[kolom.stok];
+      if (selStok === undefined || String(selStok).trim() === '') stokKosong++;
+      const st = ambilStok(selStok);
+      totalUnit += st.nilai;
+      if (st.curiga) { stokCuriga++; }
       if (nama && !skuAda.has(sku.toLowerCase())) produkBaru++; else produkAda++;
-      if (contoh.length < 6) contoh.push({ sku, nama, varian, stok });
+      if (contoh.length < 6) contoh.push({ sku, nama, varian, stok: st.nilai });
     });
 
-    return {
+    const hasil = {
       ok: true, kolom, header, jumlah: sudah.size, totalUnit,
-      produkBaru, produkAda, dilewati, contoh,
+      produkBaru, produkAda, dilewati, contoh, stokCuriga,
+      kolomTidakKonsisten: kolomBeda, stokKosong,
       totalProdukSekarang: db.produk.length
     };
+    const v = validasiImporStok(hasil);
+    hasil.peringatan = v.pesan;
+    hasil.bermasalah = v.parah;
+    return hasil;
   }
 
   function stokSistemPratinjau(teks) {
@@ -678,17 +814,24 @@ const GK = (() => {
     if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)" atau serupa.' };
 
     const contoh = [];
-    let total = 0, kosong = 0;
+    let total = 0, kosong = 0, curigaJml = 0, kolomBeda = 0, stokKosong = 0;
     data.forEach(r => {
       const sku = String(r[kolom.sku] || '').trim();
       const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
-      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
-      stok = Number(stok) || 0;
+      const selStok = r[kolom.stok];
+      if (selStok === undefined || String(selStok).trim() === '') stokKosong++;
+      const st = ambilStok(selStok);
+      if (st.curiga) curigaJml++;
+      if (r.length !== header.length) kolomBeda++;
       if (!sku) { kosong++; return; }
-      total += stok;
-      if (contoh.length < 8) contoh.push({ sku, nama, varian: kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '', stok });
+      total += st.nilai;
+      if (contoh.length < 8) contoh.push({ sku, nama, varian: kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '', stok: st.nilai });
     });
-    return { ok: true, kolom, header, pemisah, jumlah: data.length - kosong, totalUnit: total, dilewati: kosong, contoh };
+    const hasil = { ok: true, kolom, header, pemisah, jumlah: data.length - kosong, totalUnit: total, dilewati: kosong, contoh, stokCuriga: curigaJml, kolomTidakKonsisten: kolomBeda, stokKosong };
+    const v = validasiImporStok(hasil);
+    hasil.peringatan = v.pesan;
+    hasil.bermasalah = v.parah;
+    return hasil;
   }
 
   /* Jalankan impor stok sistem untuk satu lokasi */
@@ -1590,7 +1733,7 @@ const GK = (() => {
     login, logout, sudahLogin, gantiPin, userPublik,
     // hak akses
     PERAN, PRESET_AKSES, userList, userAktif, userSetAktif, userTambah, userUbah, userHapus,
-    izin, lokasiBoleh, rakBoleh, lokasiDariRak, hakRingkas,
+    izin, lokasiBoleh, rakBoleh, rakBolehLokasi, lokasiDariRak, hakRingkas,
     // notifikasi
     notifTambah, notifList, notifBaca, notifBacaSemua, notifJumlah,
     // jadwal
