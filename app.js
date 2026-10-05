@@ -77,6 +77,9 @@ function segarkanLokasiPill() {
   const l = GK.lokasiList().find(x => x.id === id);
   const el = $('#lokasiPillText');
   if (el) el.textContent = l ? l.kode : 'Pilih cabang';
+  // dropdown Master Rak harus ikut pindah cabang
+  const sel = $('#zonaLokasi');
+  if (sel && id && GK.lokasiBoleh().some(x => x.id === id)) sel.value = id;
 }
 function isiPilihanLokasi(sel, terpilih) {
   if (!sel) return;
@@ -89,29 +92,33 @@ function isiPilihanLokasi(sel, terpilih) {
     : '<option value="">— belum ada lokasi —</option>';
   if (jaga && list.some(l => l.id === jaga)) sel.value = jaga;
 }
-/* semua rak (dengan label lengkap) untuk dropdown */
-function semuaRak() {
-  return GK.rakBoleh().map(r => ({ ...r, label: GK.rakLabel(r) }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-}
-
-/* rak untuk satu lokasi tertentu */
-function rakLokasi(lokasi_id) {
-  const fn = GK.rakBolehLokasi || GK.rakListLokasi;
-  return fn.call(GK, lokasi_id)
+/* semua rak untuk LOKASI AKTIF saja (terkunci per cabang).
+   Untuk lokasi tertentu, pakai rakLokasi(lokasi_id). */
+function semuaRak(lokasi_id) {
+  const lokId = lokasi_id || GK.getLokasiAktif();
+  if (!lokId) return [];
+  const fn = GK.rakListLokasi || GK.rakList;
+  return fn.call(GK, lokId)
     .map(r => ({ ...r, label: GK.rakLabel(r) }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/* rak dari satu lokasi tertentu */
+function rakLokasi(lokasi_id) {
+  return semuaRak(lokasi_id);
+}
+
 /* isi dropdown rak — kalau diberi lokasi_id, hanya rak lokasi itu.
+   Default: LOKASI AKTIF (terkunci per cabang).
    Pilihan user DIPERTAHANKAN (tidak di-reset). */
 function isiPilihanRak(sel, terpilih, lokasi_id) {
   if (!sel) return;
-  const list = lokasi_id ? rakLokasi(lokasi_id) : semuaRak();
+  const lokId = lokasi_id || GK.getLokasiAktif();
+  const list = lokId ? rakLokasi(lokId) : [];
   const jaga = terpilih !== undefined && terpilih !== null ? terpilih : sel.value;
   sel.innerHTML = list.length
     ? list.map(r => `<option value="${r.id}">${esc(r.label)}${r.nama && r.nama !== r.kode ? ' — ' + esc(r.nama) : ''}</option>`).join('')
-    : '<option value="">— belum ada rak —</option>';
+    : '<option value="">— belum ada rak di cabang ini —</option>';
   // pertahankan pilihan kalau masih ada di daftar baru
   if (jaga && list.some(r => r.id === jaga)) sel.value = jaga;
   else if (terpilih && list.some(r => r.id === terpilih)) sel.value = terpilih;
@@ -804,12 +811,19 @@ function renderRak() {
   // --- KUNCI KE SATU LOKASI ---
   // Master Rak hanya menampilkan zona & rak dari lokasi yang dipilih.
   // Tidak boleh campur antar cabang, supaya data sistem tidak tertukar.
-  // Hormati pilihan user; kalau belum ada, pakai lokasi aktif.
+  // Dropdown di tab Zona = sumber kebenaran; default lokasi aktif.
   const selLok = $('#zonaLokasi');
-  const sudahPilih = selLok && selLok.value && GK.lokasiBoleh().some(l => l.id === selLok.value);
-  isiPilihanLokasi(selLok, sudahPilih ? selLok.value : GK.getLokasiAktif());
-  const lokId = (selLok && selLok.value) || GK.getLokasiAktif()
-                || (lok[0] && lok[0].id) || null;
+  const aktif = GK.getLokasiAktif();
+  const boleh = GK.lokasiBoleh();
+  // kalau dropdown belum ada isinya ATAU nilainya bukan lokasi yang sah,
+  // set ke lokasi aktif
+  const nilaiSah = selLok && selLok.value && boleh.some(l => l.id === selLok.value);
+  if (!nilaiSah) {
+    isiPilihanLokasi(selLok, aktif);
+  } else if (selLok.options.length !== boleh.length) {
+    isiPilihanLokasi(selLok, selLok.value);
+  }
+  const lokId = (selLok && selLok.value) || aktif || (lok[0] && lok[0].id) || null;
 
   // zona — HANYA lokasi terpilih
   const zona = lokId ? GK.zonaList(lokId) : [];
@@ -2211,18 +2225,21 @@ function renderRiwayatLevel() {
 /* QR berisi KODE rak saja (mis. "KWSN-B-B1") supaya pendek & mudah dibaca */
 function kodeQRRak(rak_id) { return GK.rakLengkap(rak_id).label; }
 
-/* cari rak dari hasil scan */
+/* cari rak dari hasil scan — HANYA lokasi aktif (terkunci per cabang) */
 function rakDariScan(teks) {
   const t = String(teks).trim().toUpperCase();
   if (!t) return null;
-  const semua = semuaRak();
+  const semua = semuaRak(GK.getLokasiAktif());
   // cocokkan label lengkap dulu
   let r = semua.find(x => x.label.toUpperCase() === t);
   if (r) return r;
   // lalu kode rak saja
   r = semua.find(x => (x.kode || '').toUpperCase() === t);
   if (r) return r;
-  // terakhir: mengandung
+  // label tanpa kode lokasi (mis. "B-B1")
+  r = semua.find(x => x.label.toUpperCase().endsWith('-' + t));
+  if (r) return r;
+  // terakhir: mengandung, tetap hanya di cabang ini
   return semua.find(x => x.label.toUpperCase().includes(t)) || null;
 }
 
@@ -3195,6 +3212,8 @@ function renderPetakanRak() {
   if (!sel) return;
   const lokId = $('#petaLokasi') ? $('#petaLokasi').value : GK.getLokasiAktif();
   const raks = GK.rakListLokasi(lokId);
+  // pastikan rak terpilih memang milik lokasi ini (anti bocor antar cabang)
+  if (pkRakTerpilih && !raks.some(r => r.id === pkRakTerpilih)) pkRakTerpilih = '';
   sel.innerHTML = raks.length
     ? raks.map(r => `<option value="${r.id}">${esc(GK.rakLengkap(r.id).label)}</option>`).join('')
     : '<option value="">— belum ada rak —</option>';
