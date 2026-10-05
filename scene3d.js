@@ -375,8 +375,10 @@
     g.add(atap);
 
     /* ================= PILLAR BETON ================= */
-    [[-W / 2 + 0.6, zBelakang + 0.6], [0, zBelakang + 0.6], [W / 2 - 0.6, zBelakang + 0.6],
-     [xKanan - 0.5, -D / 2 + 2], [xKanan - 0.5, D / 2 - 2]].forEach(function (p) {
+    /* pilar beton — JANGAN taruh di tengah dinding belakang,
+       nanti menutupi papan logo iNOX */
+    [[-W / 2 + 0.6, zBelakang + 0.6], [W / 2 - 0.6, zBelakang + 0.6],
+     [-W / 2 + 0.6, D / 2 + 2.4], [0, D / 2 + 2.4], [W / 2 - 0.6, D / 2 + 2.4]].forEach(function (p) {
       g.add(box(0.72, H, 0.72, '#cfd5db', p[0], H / 2, p[1]));
       g.add(box(0.86, 0.16, 0.86, '#f0b400', p[0], 0.9, p[1]));
       g.add(box(0.86, 0.1, 0.86, '#f0b400', p[0], 1.5, p[1]));
@@ -753,10 +755,33 @@
     var b = $('s3dBody');
     if (b && b.querySelectorAll) b.querySelectorAll('.brg.aktif').forEach(function (e) { e.classList.remove('aktif'); });
   }
-  /* garis kawat di sekeliling kubus produk */
+  /* garis kawat di sekeliling kubus produk.
+     PENTING: kubus produk berada DI DALAM group rak, jadi mesh.position itu LOKAL.
+     Garis kawat ditambahkan ke scene (world) → posisinya wajib dikonversi dulu,
+     kalau tidak garisnya "lari" ke tempat lain.
+     Fallback: kalau getWorldPosition tidak ada (stub test), hitung manual
+     dengan menjumlahkan position sepanjang rantai parent. */
+  function posisiDunia(mesh) {
+    var v = new THREE.Vector3();
+    if (typeof mesh.getWorldPosition === 'function') {
+      mesh.getWorldPosition(v);
+      return v;
+    }
+    /* fallback: jumlahkan komponen secara manual (stub V3 tidak punya add) */
+    var x = mesh.position.x, y = mesh.position.y, z = mesh.position.z;
+    var p = mesh.parent, d = 0;
+    while (p && d++ < 32) {
+      if (p.position) { x += p.position.x; y += p.position.y; z += p.position.z; }
+      p = p.parent;
+    }
+    v.set ? v.set(x, y, z) : null;
+    v.x = x; v.y = y; v.z = z;
+    return v;
+  }
   function sorot(mesh, warna) {
+    var wp = posisiDunia(mesh);
     var g = box(mesh.scale.x + 0.05, mesh.scale.y + 0.05, mesh.scale.z + 0.05, null,
-      mesh.position.x, mesh.position.y, mesh.position.z,
+      wp.x, wp.y, wp.z,
       basic(warna || '#00c2ff', { wireframe: true, transparent: true, opacity: 1 }));
     g.castShadow = false; g.receiveShadow = false;
     S.scene.add(g);
