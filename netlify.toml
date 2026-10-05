@@ -1,0 +1,16 @@
+# Konfigurasi Netlify — GudangKu by iNOX
+# File ini otomatis dibaca Netlify saat deploy.
+# Tidak ada build step — ini HTML/CSS/JS murni.
+
+[build]
+  publish = "."
+
+# Semua file statis — tidak ada proses build
+command = ""
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"

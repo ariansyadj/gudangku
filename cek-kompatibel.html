@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Cek Kompatibilitas — GudangKu</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f1f5f9; color: #1e293b; padding: 20px; line-height: 1.5;
+    max-width: 720px; margin: 0 auto;
+  }
+  h1 { font-size: 22px; margin-bottom: 4px; color: #1b4b8f; }
+  .sub { color: #64748b; font-size: 13px; margin-bottom: 20px; }
+  .kartu {
+    background: #fff; border-radius: 12px; padding: 16px;
+    margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  .kartu h2 { font-size: 15px; margin-bottom: 12px; color: #1b4b8f; }
+  .baris {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 9px 0; border-bottom: 1px solid #f1f5f9; font-size: 14px;
+  }
+  .baris:last-child { border-bottom: 0; }
+  .ikon { font-size: 16px; flex-shrink: 0; width: 20px; text-align: center; }
+  .nama { flex: 1; }
+  .nilai { font-weight: 600; font-size: 13px; text-align: right; }
+  .ya { color: #15803d; }
+  .tidak { color: #b91c1c; }
+  .warn { color: #b45309; }
+  .ringkas {
+    padding: 16px; border-radius: 12px; margin-bottom: 16px;
+    font-weight: 700; text-align: center; font-size: 15px;
+  }
+  .ringkas.ok { background: #dcfce7; color: #15803d; }
+  .ringkas.gagal { background: #fee2e2; color: #b91c1c; }
+  .ringkas.sebagian { background: #fef3c7; color: #b45309; }
+  .info { font-size: 12.5px; color: #64748b; margin-top: 12px; line-height: 1.6; }
+  code {
+    background: #f1f5f9; padding: 1px 5px; border-radius: 4px;
+    font-size: 12px; font-family: ui-monospace, monospace;
+  }
+  button {
+    width: 100%; padding: 13px; border: 0; border-radius: 10px;
+    background: #1b4b8f; color: #fff; font-weight: 700;
+    font-size: 15px; cursor: pointer; margin-top: 8px; font-family: inherit;
+  }
+  button:active { background: #163c72; }
+  .kecil { font-size: 12px; color: #94a3b8; text-align: center; margin-top: 18px; }
+</style>
+</head>
+<body>
+
+<h1>Cek Kompatibilitas</h1>
+<p class="sub">GudangKu by iNOX — cek apakah perangkat ini bisa menjalankan aplikasi.</p>
+
+<div id="ringkas" class="ringkas"></div>
+
+<div class="kartu">
+  <h2>📱 Perangkat & Browser</h2>
+  <div id="perangkat"></div>
+</div>
+
+<div class="kartu">
+  <h2>⚙️ Fitur Wajib</h2>
+  <div id="wajib"></div>
+</div>
+
+<div class="kartu">
+  <h2>🎁 Fitur Tambahan</h2>
+  <div id="tambahan"></div>
+</div>
+
+<button onclick="window.location.reload()">🔄 Cek Ulang</button>
+
+<div class="kartu" style="margin-top:14px">
+  <h2>📖 Cara Baca Hasil</h2>
+  <div class="info">
+    <b>Fitur Wajib</b> — kalau ada yang ❌, aplikasi tidak akan jalan.<br><br>
+    <b>Fitur Tambahan</b> — kalau ❌, aplikasi tetap jalan tapi fitur itu mati:
+    <ul style="margin:8px 0 0 18px">
+      <li><b>Getar</b> — iOS Safari tidak mendukung. Android ✅</li>
+      <li><b>Scan Kamera</b> — butuh HTTPS atau <code>localhost</code></li>
+      <li><b>Penyimpanan</b> — kalau ❌, data tidak bisa disimpan</li>
+    </ul>
+  </div>
+</div>
+
+<p class="kecil">GudangKu by iNOX · Halaman ini tidak mengirim data ke mana pun</p>
+
+<script>
+function tulis(id, daftar) {
+  document.getElementById(id).innerHTML = daftar.map(d =>
+    '<div class="baris">' +
+      '<span class="ikon">' + d.ikon + '</span>' +
+      '<span class="nama">' + d.nama + (d.ket ? '<br><span style="font-size:12px;color:#94a3b8">' + d.ket + '</span>' : '') + '</span>' +
+      '<span class="nilai ' + d.kelas + '">' + d.nilai + '</span>' +
+    '</div>'
+  ).join('');
+}
+
+/* ---------- deteksi ---------- */
+var ua = navigator.userAgent;
+var ios = /iPhone|iPad|iPod/.test(ua);
+var android = /Android/.test(ua);
+var mac = /Macintosh/.test(ua) && !ios;
+var win = /Windows/.test(ua);
+var hp = Math.min(window.innerWidth, window.innerHeight) < 600;
+
+/* fitur wajib */
+function bisaLocalStorage() {
+  try { localStorage.setItem('_cek', '1'); localStorage.removeItem('_cek'); return true; }
+  catch (e) { return false; }
+}
+var wajib = [
+  { nama: 'Penyimpanan (localStorage)', ikon: '💾', ok: bisaLocalStorage(), ket: 'Tempat data gudang disimpan' },
+  { nama: 'Penyimpanan berkas (Blob)', ikon: '📄', ok: typeof Blob !== 'undefined', ket: 'Untuk ekspor Excel & backup' },
+  { nama: 'Fungsi JavaScript modern', ikon: '⚡', ok: (() => { try { eval('(()=>[...[1,2]])()'); return true; } catch(e){ return false; } })(), ket: 'ES6 arrow, spread, template literal' },
+  { nama: 'Penyimpanan biner', ikon: '🔢', ok: typeof Uint8Array !== 'undefined', ket: 'Untuk membuat file Excel' },
+  { nama: 'Manipulasi halaman', ikon: '🖥️', ok: typeof document.querySelector === 'function', ket: 'querySelector, addEventListener' }
+];
+
+/* fitur tambahan */
+var g = typeof navigator.vibrate === 'function';
+var ac = typeof (window.AudioContext || window.webkitAudioContext) !== 'undefined';
+var kamera = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+var https = location.protocol === 'https:' || location.hostname === 'localhost' || location.protocol === 'file:';
+var tambahan = [
+  { nama: 'Bunyi konfirmasi', ikon: '🔊', ok: ac, ket: ic(ac, 'Web Audio API', 'iOS: bunyi aktif setelah sentuhan pertama') },
+  { nama: 'Getar', ikon: '📳', ok: g, ket: g ? '' : (ios ? 'iOS Safari tidak mendukung getar' : 'Perangkat ini tidak mendukung getar') },
+  { nama: 'Scan barcode kamera', ikon: '📷', ok: kamera, ket: !kamera ? 'Perangkat/browser tidak punya kamera' : (https ? '' : 'Butuh HTTPS atau localhost') },
+  { nama: 'Scanner Bluetooth', ikon: '🔫', ok: true, ket: 'Bekerja di semua platform (dikenali sebagai keyboard)' }
+];
+function ic(ok, ya, tidak) { return ok ? ya : tidak; }
+
+/* render */
+tulis('perangkat', [
+  { nama: 'Sistem', ikon: '📱', nilai: ios ? 'iOS' : android ? 'Android' : mac ? 'macOS' : win ? 'Windows' : 'Lain', kelas: 'ya' },
+  { nama: 'Jenis', ikon: '📐', nilai: hp ? 'Telepon' : 'Desktop/Tablet', kelas: 'ya' },
+  { nama: 'Lebar layar', ikon: '📏', nilai: window.innerWidth + '×' + window.innerHeight + ' px', kelas: 'ya' },
+  { nama: 'Protokol', ikon: '🔒', nilai: location.protocol.replace(':','') || 'lain', kelas: 'ya' },
+  { nama: 'Browser', ikon: '🌐', nilai: ua.length > 60 ? ua.slice(0, 60) + '…' : ua, kelas: '' }
+]);
+
+tulis('wajib', wajib.map(f => ({ nama: f.nama, ikon: f.ikon, ket: f.ket, nilai: f.ok ? '✅ Ada' : '❌ Tidak', kelas: f.ok ? 'ya' : 'tidak' })));
+tulis('tambahan', tambahan.map(f => ({ nama: f.nama, ikon: f.ikon, ket: f.ket, nilai: f.ok ? '✅ Ada' : '⚠️ Tidak', kelas: f.ok ? 'ya' : 'warn' })));
+
+/* ringkasan */
+var gagalWajib = wajib.filter(f => !f.ok).length;
+var kotak = document.getElementById('ringkas');
+if (gagalWajib === 0) {
+  kotak.className = 'ringkas ok';
+  kotak.textContent = '✅ Perangkat ini SIAP menjalankan GudangKu';
+} else if (gagalWajib === 1 && !bisaLocalStorage()) {
+  kotak.className = 'ringkas gagal';
+  kotak.textContent = '❌ Penyimpanan tidak tersedia — data tidak bisa disimpan (mode privat?)';
+} else {
+  kotak.className = 'ringkas gagal';
+  kotak.textContent = '❌ Ada ' + gagalWajib + ' fitur wajib yang tidak tersedia';
+}
+</script>
+
+</body>
+</html>
