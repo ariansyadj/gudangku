@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 
@@ -640,7 +640,10 @@
     <div class="card">
       <div class="card-head">
         <h2>Isi Per Rak</h2>
-        <button class="btn-mini" id="btnEksporRak">⬇ Excel/CSV</button>
+        <span>
+          <button class="btn-mini" id="btnEksporRak">⬇ CSV</button>
+          <button class="btn-mini" id="btnEksporRakXls" style="background:#dcfce7;color:#15803d">📊 Excel</button>
+        </span>
       </div>
       <div id="listIsiRak" class="list"></div>
     </div>
@@ -791,9 +794,10 @@
   </div>
 </div>
 
+<script src="xlsx.js"></script>
 <script src="suara.js"></script>
 <script src="qr.js"></script>
-<script src="store.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="store.js?v=36"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

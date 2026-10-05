@@ -1058,24 +1058,178 @@ function eksporSelisih() {
   ]);
 }
 
+/* ============================================================
+   EKSPOR ISI RAK — BERSARANG
+   Struktur: Lokasi > Zona > Rak > Item
+   Setiap tingkat punya baris ringkasan + subtotal.
+   ============================================================ */
 function eksporIsiRak() {
-  const baris = [['Lokasi', 'Zona', 'Rak', 'SKU', 'Produk', 'Varian', 'Level', 'Qty']];
-  semuaRak().forEach(r => {
-    const info = GK.rakLengkap(r.id);
-    GK.posisiDiRak(r.id).forEach(p => {
-      const prod = GK.produkList().find(x => x.id === p.produk_id);
-      if (!prod) return;
-      baris.push([
-        info.lokasi ? info.lokasi.nama : '', info.zona ? info.zona.nama : '', info.label,
-        prod.sku, prod.nama, prod.varian, p.level, p.qty
-      ]);
-    });
+  const lokId = GK.getLokasiAktif();
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  const peta = GK.petaRak(lokId).filter(x => !x.kosong);
+  if (!peta.length) { toast('Belum ada rak terisi'); return; }
+
+  const baris = [];
+  baris.push(['LAPORAN ISI RAK — BERSARANG']);
+  baris.push(['Cabang', (lok ? lok.kode + ' — ' + lok.nama : '-')]);
+  baris.push(['Dicetak', new Date().toLocaleString('id-ID')]);
+  baris.push([]);
+  baris.push(['Tingkat', 'Kode', 'SKU', 'Produk', 'Varian', 'Level', 'Kotak', 'Qty', 'Jumlah Jenis']);
+
+  // kelompokkan per zona
+  const perZona = {};
+  peta.forEach(x => {
+    const info = GK.rakLengkap(x.rak.id);
+    const zk = info.zona ? info.zona.kode + ' — ' + info.zona.nama : '(tanpa zona)';
+    if (!perZona[zk]) perZona[zk] = [];
+    perZona[zk].push(x);
   });
-  if (baris.length === 1) { toast('Belum ada data'); return; }
-  unduhCSV('isi-rak.csv', baris);
+
+  let grandUnit = 0, grandJenis = 0, grandRak = 0;
+
+  Object.keys(perZona).sort().forEach(zk => {
+    const daftarRak = perZona[zk];
+    const unitZona = daftarRak.reduce((s, r) => s + r.total, 0);
+    const jenisZona = daftarRak.reduce((s, r) => s + r.jenis, 0);
+
+    // ==== baris ZONA ====
+    baris.push(['ZONA', zk, '', '', '', '', '', unitZona, jenisZona]);
+
+    daftarRak.forEach(x => {
+      // ==== baris RAK ====
+      baris.push(['  RAK', x.label, '', x.rak.nama || '', '', '', '', x.total, x.jenis]);
+
+      // ==== baris ITEM ====
+      x.isi.forEach(i => {
+        baris.push([
+          '    ITEM', x.label, i.produk.sku,
+          i.produk.nama, i.produk.varian || '',
+          i.level, i.slot || '', i.qty, ''
+        ]);
+      });
+      grandRak++;
+    });
+
+    // subtotal zona
+    baris.push([]);
+    grandUnit += unitZona;
+    grandJenis += jenisZona;
+  });
+
+  // ==== TOTAL ====
+  baris.push([]);
+  baris.push(['TOTAL', grandRak + ' rak', '', '', '', '', '', grandUnit, grandJenis]);
+  baris.push(['Rata-rata per rak', Math.round(grandUnit / (grandRak || 1)) + ' pcs']);
+
+  unduhCSV('isi-rak-bersarang-' + (lok ? lok.kode : 'gudang') + '.csv', baris);
+}
+
+/* versi Excel asli — struktur bersarang sama */
+function eksporIsiRakExcel() {
+  const lokId = GK.getLokasiAktif();
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  const peta = GK.petaRak(lokId).filter(x => !x.kosong);
+  if (!peta.length) { toast('Belum ada rak terisi'); return; }
+
+  const baris = [];
+  baris.push(['LAPORAN ISI RAK — BERSARANG']);
+  baris.push(['Cabang', (lok ? lok.kode + ' — ' + lok.nama : '-')]);
+  baris.push(['Dicetak', new Date().toLocaleString('id-ID')]);
+  baris.push([]);
+  baris.push(['Tingkat', 'Kode', 'SKU', 'Produk', 'Varian', 'Level', 'Kotak', 'Qty', 'Jumlah Jenis']);
+
+  const perZona = {};
+  peta.forEach(x => {
+    const info = GK.rakLengkap(x.rak.id);
+    const zk = info.zona ? info.zona.kode + ' — ' + info.zona.nama : '(tanpa zona)';
+    if (!perZona[zk]) perZona[zk] = [];
+    perZona[zk].push(x);
+  });
+
+  let grandUnit = 0, grandJenis = 0, grandRak = 0;
+  Object.keys(perZona).sort().forEach(zk => {
+    const daftarRak = perZona[zk];
+    const unitZona = daftarRak.reduce((s, r) => s + r.total, 0);
+    const jenisZona = daftarRak.reduce((s, r) => s + r.jenis, 0);
+    baris.push(['ZONA', zk, '', '', '', '', '', unitZona, jenisZona]);
+    daftarRak.forEach(x => {
+      baris.push(['  RAK', x.label, '', x.rak.nama || '', '', '', '', x.total, x.jenis]);
+      x.isi.forEach(i => {
+        baris.push(['    ITEM', x.label, i.produk.sku, i.produk.nama,
+                    i.produk.varian || '', i.level, i.slot || '', i.qty, '']);
+      });
+      grandRak++;
+    });
+    baris.push([]);
+    grandUnit += unitZona; grandJenis += jenisZona;
+  });
+
+  baris.push([]);
+  baris.push(['TOTAL', grandRak + ' rak', '', '', '', '', '', grandUnit, grandJenis]);
+  baris.push(['Rata-rata per rak', Math.round(grandUnit / (grandRak || 1)) + ' pcs']);
+
+  // pakai pembuat XLSX asli kalau tersedia
+  if (typeof XLSX !== 'undefined') {
+    const ukuran = XLSX.unduh('isi-rak-' + (lok ? lok.kode : 'gudang') + '.xlsx', 'Isi Rak', baris);
+    toast('📊 Excel diunduh (' + Math.round(ukuran / 1024) + ' KB)');
+  } else {
+    unduhExcel('isi-rak-' + (lok ? lok.kode : 'gudang') + '.xls', 'Isi Rak', baris);
+  }
 }
 
 
+
+/* ============================================================
+   EKSPOR EXCEL ASLI (.xls, format SpreadsheetML)
+   Dibuka langsung di Excel/Numbers, ada kolom terpisah.
+   ============================================================ */
+function unduhExcel(nama, judul, baris) {
+  const esc = v => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<?mso-application progid="Excel.Sheet"?>\n';
+  xml += '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"\n';
+  xml += ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n';
+  xml += '<Styles>\n';
+  xml += '<Style ss:ID="judul"><Font ss:Bold="1" ss:Size="14"/></Style>\n';
+  xml += '<Style ss:ID="kepala"><Font ss:Bold="1" ss:Color="#FFFFFF"/>';
+  xml += '<Interior ss:Color="#1B4B8F" ss:Pattern="Solid"/></Style>\n';
+  xml += '<Style ss:ID="zona"><Font ss:Bold="1" ss:Color="#1B4B8F"/>';
+  xml += '<Interior ss:Color="#E8F0FC" ss:Pattern="Solid"/></Style>\n';
+  xml += '<Style ss:ID="rak"><Font ss:Bold="1"/>';
+  xml += '<Interior ss:Color="#F4F7FB" ss:Pattern="Solid"/></Style>\n';
+  xml += '<Style ss:ID="total"><Font ss:Bold="1"/>';
+  xml += '<Interior ss:Color="#DCFCE7" ss:Pattern="Solid"/></Style>\n';
+  xml += '</Styles>\n';
+  xml += '<Worksheet ss:Name="' + esc(judul.slice(0, 31)) + '"><Table>\n';
+
+  baris.forEach(r => {
+    if (!r || !r.length) { xml += '<Row></Row>\n'; return; }
+    const tingkat = String(r[0] || '');
+    let gaya = '';
+    if (tingkat === 'ZONA') gaya = ' ss:StyleID="zona"';
+    else if (tingkat === '  RAK' || tingkat === 'RAK') gaya = ' ss:StyleID="rak"';
+    else if (tingkat === 'TOTAL' || tingkat === 'LAPORAN ISI RAK — BERSARANG') gaya = ' ss:StyleID="total"';
+    else if (tingkat === 'Tingkat') gaya = ' ss:StyleID="kepala"';
+    xml += '<Row' + gaya + '>';
+    r.forEach(v => {
+      const angka = typeof v === 'number';
+      xml += '<Cell><Data ss:Type="' + (angka ? 'Number' : 'String') + '">' + esc(v) + '</Data></Cell>';
+    });
+    xml += '</Row>\n';
+  });
+
+  xml += '</Table></Worksheet></Workbook>';
+
+  const blob = new Blob(['\ufeff' + xml], { type: 'application/vnd.ms-excel' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nama;
+  a.click();
+  toast('📊 File Excel diunduh: ' + nama);
+}
 
 /* ---------- EVENT ---------- */
 function pasangEvent() {
@@ -1198,6 +1352,7 @@ function pasangEvent() {
   });
   if ($('#btnBersihkan')) $('#btnBersihkan').onclick = bersihkanCacatUI;
   $('#btnEksporRak').onclick = eksporIsiRak;
+  if ($('#btnEksporRakXls')) $('#btnEksporRakXls').onclick = eksporIsiRakExcel;
 
   // pengaturan
   $('#btnIsiContoh').onclick = () => {
