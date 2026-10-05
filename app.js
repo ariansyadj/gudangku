@@ -21,6 +21,16 @@ function toast(msg) {
   t.classList.add('tampil');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('tampil'), 2200);
+
+  // bunyi & getar otomatis sesuai jenis pesan
+  const m = String(msg || '');
+  let jenis = 'info';
+  if (/^✅|berhasil|cocok|selesai|tersimpan|berhasil/i.test(m)) jenis = 'sukses';
+  else if (/^⚠️|tidak|gagal|salah|harus|wajib|tidak valid|tidak ditemukan/i.test(m)) jenis = 'peringatan';
+  else if (/^🔴|selisih|kurang|berlebih/i.test(m)) jenis = 'selisih';
+  else if (/^🗑|dihapus|menghapus|batal/i.test(m)) jenis = 'hapus';
+  else if (/^📍|scan/i.test(m)) jenis = 'scan';
+  if (typeof Suara !== 'undefined' && Suara.mainkan) Suara.mainkan(jenis);
 }
 
 function modal(judul, html) {
@@ -58,7 +68,7 @@ function pindahPage(nama) {
   if (nama === 'laporan') renderLaporan();
   if (nama === 'banding') renderBanding();
   if (nama === 'hakakses') renderHakAkses();
-  if (nama === 'pengaturan') renderPengaturan();
+  if (nama === 'pengaturan') { renderPengaturan(); renderSuara(); }
 }
 
 /* ---------- LOKASI AKTIF ---------- */
@@ -249,6 +259,7 @@ function simpanMasuk() {
   if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
   GK.mutasiTambahMasuk(masukProdukTerpilih.id, rak_id, level, qty, $('#masukRef').value.trim(), slot);
   toast(`✅ ${qty} pcs masuk ke ${GK.rakLengkap(rak_id).label} · Level ${level}${slot ? ' · Kotak ' + slot : ''}`);
+  if (typeof Suara !== 'undefined') Suara.mainkan('simpan');
   $('#masukQty').value = 1;
   $('#masukRef').value = '';
   $('#masukSlot').value = '';
@@ -1213,6 +1224,15 @@ function pasangEvent() {
 
 /* ---------- START ---------- */
 document.addEventListener('DOMContentLoaded', () => {
+  // buka izin audio pada sentuhan pertama (aturan iOS)
+  const bukaSekali = () => {
+    if (typeof Suara !== 'undefined' && Suara.bukaKunci) Suara.bukaKunci();
+    document.removeEventListener('touchstart', bukaSekali);
+    document.removeEventListener('click', bukaSekali);
+  };
+  document.addEventListener('touchstart', bukaSekali, { passive: true });
+  document.addEventListener('click', bukaSekali);
+
   pasangEvent();
   pasangScanRak();
   pasangEventLogin();
@@ -2298,6 +2318,7 @@ function pasangEventLogin() {
   if ($('#btnPilihUser')) $('#btnPilihUser').onclick = tampilkanDaftarUser;
   if ($('#btnLogout')) $('#btnLogout').onclick = cobaLogout;
   if ($('#btnGantiPin')) $('#btnGantiPin').onclick = gantiPinSaya;
+  pasangSuara();
 }
 
 /* ---------- CEK KONSISTENSI ---------- */
@@ -2943,4 +2964,36 @@ function pkSimpan() {
   renderPkDaftarProduk();
   renderPkKeranjang();
   renderPetaIsi();
+}
+
+/* ---------- PENGATURAN SUARA & GETAR ---------- */
+function renderSuara() {
+  if (typeof Suara === 'undefined') return;
+  const s = $('#setSuara'), g = $('#setGetar'), v = $('#setVolume');
+  if (s) s.checked = Suara.aktif;
+  if (g) g.checked = Suara.getarAktif;
+  if (v) v.value = Math.round(Suara.volume * 100);
+  const info = $('#infoSuara');
+  if (info) {
+    info.innerHTML = Suara.bisaGetar
+      ? '✅ Getar didukung di perangkat ini.'
+      : '⚠️ Perangkat/browser ini mungkin tidak mendukung getar. Bunyi tetap jalan.';
+  }
+}
+
+function pasangSuara() {
+  if (typeof Suara === 'undefined') return;
+  if ($('#setSuara')) $('#setSuara').addEventListener('change', e => {
+    Suara.setAktif(e.target.checked);
+    toast(e.target.checked ? '🔊 Bunyi dinyalakan' : '🔇 Bunyi dimatikan');
+  });
+  if ($('#setGetar')) $('#setGetar').addEventListener('change', e => {
+    Suara.setGetar(e.target.checked);
+    toast(e.target.checked ? '📳 Getar dinyalakan' : 'Getar dimatikan');
+    if (e.target.checked) Suara.mainkan('info');
+  });
+  if ($('#setVolume')) $('#setVolume').addEventListener('input', e => {
+    Suara.setVolume(Number(e.target.value) / 100);
+  });
+  if ($('#btnUjiSuara')) $('#btnUjiSuara').onclick = () => Suara.uji();
 }

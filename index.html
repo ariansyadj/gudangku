@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=32">
 </head>
 <body>
 
@@ -720,6 +720,21 @@
       <button class="btn-danger" id="btnReset">🗑 Reset Semua Data</button>
     </div>
     <div class="card">
+      <div class="card-head"><h2>🔔 Bunyi & Getar</h2></div>
+      <p class="hint" style="margin-top:0">
+        Bunyi & getar saat ada konfirmasi — berhasil simpan, gagal, ada selisih.
+      </p>
+      <div class="izin-grid">
+        <label class="izin-item"><input type="checkbox" id="setSuara"> <span>Bunyi</span></label>
+        <label class="izin-item"><input type="checkbox" id="setGetar"> <span>Getar</span></label>
+      </div>
+      <label>Kekuatan Bunyi</label>
+      <input type="range" id="setVolume" min="0" max="100" value="35" style="width:100%">
+      <button class="btn-outline" id="btnUjiSuara">🔊 Uji Bunyi & Getar</button>
+      <div id="infoSuara" class="hint"></div>
+    </div>
+
+    <div class="card">
       <div class="card-head"><h2>📘 Panduan</h2></div>
       <a href="PANDUAN-PEMAKAIAN.html" class="btn-outline" style="display:block;text-align:center;text-decoration:none">📖 Panduan Pemakaian Lengkap</a>
       <a href="KARTU-CEPAT.html" class="btn-outline" style="display:block;text-align:center;text-decoration:none">📄 Kartu Cepat (untuk dicetak)</a>
@@ -762,8 +777,9 @@
   </div>
 </div>
 
+<script src="suara.js"></script>
 <script src="qr.js"></script>
-<script src="store.js?v=31"></script>
-<script src="app.js?v=31"></script>
+<script src="store.js?v=32"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>
