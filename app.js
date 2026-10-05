@@ -89,11 +89,27 @@ function semuaRak() {
   return GK.rakBoleh().map(r => ({ ...r, label: GK.rakLabel(r) }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
-function isiPilihanRak(sel, terpilih) {
-  const list = semuaRak();
+
+/* rak untuk satu lokasi tertentu */
+function rakLokasi(lokasi_id) {
+  const fn = GK.rakBolehLokasi || GK.rakListLokasi;
+  return fn.call(GK, lokasi_id)
+    .map(r => ({ ...r, label: GK.rakLabel(r) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/* isi dropdown rak — kalau diberi lokasi_id, hanya rak lokasi itu.
+   Pilihan user DIPERTAHANKAN (tidak di-reset). */
+function isiPilihanRak(sel, terpilih, lokasi_id) {
+  if (!sel) return;
+  const list = lokasi_id ? rakLokasi(lokasi_id) : semuaRak();
+  const jaga = terpilih !== undefined && terpilih !== null ? terpilih : sel.value;
   sel.innerHTML = list.length
-    ? list.map(r => `<option value="${r.id}" ${r.id === terpilih ? 'selected' : ''}>${esc(r.label)}${r.nama && r.nama !== r.kode ? ' — ' + esc(r.nama) : ''}</option>`).join('')
+    ? list.map(r => `<option value="${r.id}">${esc(r.label)}${r.nama && r.nama !== r.kode ? ' — ' + esc(r.nama) : ''}</option>`).join('')
     : '<option value="">— belum ada rak —</option>';
+  // pertahankan pilihan kalau masih ada di daftar baru
+  if (jaga && list.some(r => r.id === jaga)) sel.value = jaga;
+  else if (terpilih && list.some(r => r.id === terpilih)) sel.value = terpilih;
 }
 /* pilihan level sesuai jumlah level rak */
 function isiPilihanLevel(sel, rak_id) {
@@ -218,7 +234,7 @@ function infoProduk(p) {
 
 /* ---------- BARANG MASUK ---------- */
 function renderMasuk() {
-  isiPilihanRak($('#masukRak'));
+  isiPilihanRak($('#masukRak'), $('#masukRak').value, GK.getLokasiAktif());
   isiPilihanLevel($('#masukLevel'), $('#masukRak').value);
   const mut = GK.mutasiList().filter(m => m.tipe === 'Masuk').slice(0, 12);
   const el = $('#riwayatMasuk');
@@ -273,7 +289,7 @@ function simpanMasuk() {
 
 /* ---------- BARANG KELUAR ---------- */
 function renderKeluar() {
-  isiPilihanRak($('#keluarRak'));
+  isiPilihanRak($('#keluarRak'), $('#keluarRak').value, GK.getLokasiAktif());
   const mut = GK.mutasiList().filter(m => ['Keluar', 'Servis', 'Rusak'].includes(m.tipe)).slice(0, 12);
   const el = $('#riwayatKeluar');
   if (!mut.length) { el.innerHTML = '<div class="empty">Belum ada barang keluar.</div>'; return; }
@@ -399,7 +415,7 @@ function bukaKerjaOpname(id) {
   const o = GK.opnameList().find(x => x.id === id);
   $('#opnameKerja').style.display = 'block';
   $('#opnameKerjaJudul').textContent = 'Hitung — ' + o.kode;
-  isiPilihanRak($('#opnameRak'));
+  isiPilihanRak($('#opnameRak'), $('#opnameRak').value, GK.getLokasiAktif());
   const radioTambah = document.querySelector('input[name="modeOpname"][value="tambah"]');
   if (radioTambah) radioTambah.checked = true;
   renderHitung();
@@ -762,8 +778,8 @@ function pindahTab(tab) {
 }
 
 function renderRak() {
-  // lokasi
-  const lok = GK.lokasiList();
+  // lokasi — hanya yang boleh diakses user
+  const lok = GK.lokasiBoleh();
   const elLok = $('#listLokasi');
   elLok.innerHTML = lok.length ? lok.map(l => {
     const aktif = l.id === GK.getLokasiAktif();
@@ -783,8 +799,9 @@ function renderRak() {
 
   isiPilihanLokasi($('#zonaLokasi'), GK.getLokasiAktif());
 
-  // zona
-  const zona = GK.zonaList();
+  // zona — hanya zona dari lokasi yang boleh diakses
+  const idBoleh = lok.map(l => l.id);
+  const zona = GK.zonaList().filter(z => idBoleh.includes(z.lokasi_id));
   $('#listZona').innerHTML = zona.length ? zona.map(z => {
     const l = GK.lokasiList().find(x => x.id === z.lokasi_id);
     const jmlR = GK.rakList(z.id).length;
@@ -819,13 +836,17 @@ function renderRak() {
   isiPilihanZona();
 }
 
-function isiPilihanZona() {
-  const z = GK.zonaList();
+function isiPilihanZona(terpilih) {
+  const idBoleh = GK.lokasiBoleh().map(l => l.id);
+  const z = GK.zonaList().filter(x => idBoleh.includes(x.lokasi_id));
   const sel = $('#rakZona');
+  if (!sel) return;
+  const jaga = terpilih || sel.value;   // pertahankan pilihan user
   sel.innerHTML = z.length ? z.map(x => {
     const l = GK.lokasiList().find(y => y.id === x.lokasi_id);
     return `<option value="${x.id}">${esc(l ? l.kode : '?')} · ${esc(x.nama)}</option>`;
   }).join('') : '<option value="">— buat zona dulu —</option>';
+  if (jaga && z.some(x => x.id === jaga)) sel.value = jaga;
 }
 
 function pakaiLokasi(id) { GK.setLokasiAktif(id); segarkanLokasiPill(); toast('Lokasi aktif diubah'); renderRak(); }
@@ -1280,7 +1301,12 @@ function pasangEvent() {
   $('#btnTrfTambahItem').onclick = tambahItemTrf;
 
   // pindah rak
-  $('#pdRakAsal').addEventListener('change', gantiRakAsal);
+  $('#pdRakAsal').addEventListener('change', gantiRakAsalLokal);
+  // transfer: rak asal & tujuan (dulu tidak ada handler sama sekali)
+  if ($('#trfRakAsal')) $('#trfRakAsal').addEventListener('change', gantiRakAsalTransfer);
+  if ($('#trfRakTujuan')) $('#trfRakTujuan').addEventListener('change', gantiRakTujuanTransfer);
+  if ($('#trfDari')) $('#trfDari').addEventListener('change', gantiLokasiTransfer);
+  if ($('#trfKe')) $('#trfKe').addEventListener('change', gantiLokasiTujuanTransfer);
   $('#pdRakTujuan').addEventListener('change', pastikanRakBerbeda);
   $('#btnPdProses').onclick = prosesPindah;
 
@@ -1307,7 +1333,20 @@ function pasangEvent() {
     $('#lokasiNama').value = ''; $('#lokasiKode').value = '';
     toast('Lokasi ditambahkan'); renderRak();
   };
-  $('#btnZonaTambah').onclick = () => {
+  // Master Rak: ganti lokasi → tampilkan zona lokasi itu saja
+  if ($('#zonaLokasi')) $('#zonaLokasi').addEventListener('change', () => {
+    const lokId = $('#zonaLokasi').value;
+    const zonaLok = GK.zonaList(lokId);
+    const sel = $('#rakZona');
+    if (sel) {
+      const kode = (GK.lokasiList().find(l => l.id === lokId) || {}).kode || '?';
+      sel.innerHTML = zonaLok.length
+        ? zonaLok.map(x => `<option value="${x.id}">${esc(kode)} · ${esc(x.nama)}</option>`).join('')
+        : '<option value="">— buat zona dulu —</option>';
+    }
+    toast('📍 ' + (GK.lokasiList().find(l => l.id === lokId) || {}).kode);
+  });
+  if ($('#btnZonaTambah')) $('#btnZonaTambah').onclick = () => {
     const lok = $('#zonaLokasi').value, n = $('#zonaNama').value.trim(), k = $('#zonaKode').value.trim();
     if (!lok) { toast('Buat lokasi dulu'); return; }
     if (!n) { toast('Isi nama zona'); return; }
@@ -1428,8 +1467,9 @@ function renderTransfer() {
     const lain = GK.lokasiList().find(l => l.id !== dari);
     if (lain) $('#trfKe').value = lain.id;
   }
-  isiPilihanRak($('#trfRakAsal'));
-  isiPilihanRak($('#trfRakTujuan'));
+  isiPilihanRak($('#trfRakAsal'), null, dari);
+  isiPilihanRak($('#trfRakTujuan'), null, ke);
+  tandaiRakTujuanTransfer();
 
   if (trfAktif) {
     $('#trfKerja').style.display = 'block';
@@ -1701,8 +1741,9 @@ let pdKeranjang = {};   // {produk_id: qty}
 /* ---------- PINDAH RAK ---------- */
 /* Inisialisasi halaman pindah rak — hanya saat halaman dibuka */
 function renderPindah() {
-  isiPilihanRak($('#pdRakAsal'));
-  isiPilihanRak($('#pdRakTujuan'));
+  const lokId = GK.getLokasiAktif();
+  isiPilihanRak($('#pdRakAsal'), null, lokId);
+  isiPilihanRak($('#pdRakTujuan'), null, lokId);
   pdKeranjang = {};
 
   // pastikan rak asal != tujuan + tandai yang tidak bisa
@@ -1717,6 +1758,78 @@ function renderPindah() {
   // panel pindah level
   lvTerpilih = null;
   renderPindahLevel();
+}
+
+/* ============================================================
+   TRANSFER — dropdown rak asal & tujuan
+   ============================================================ */
+/* tandai rak tujuan yang sama dengan rak asal (transfer dalam 1 lokasi) */
+function tandaiRakTujuanTransfer() {
+  const asal = $('#trfRakAsal'), tujuan = $('#trfRakTujuan');
+  if (!asal || !tujuan) return;
+  const a = asal.value;
+  Array.from(tujuan.options).forEach(o => {
+    const sama = o.value === a;
+    o.disabled = sama;
+    if (sama && !/— tidak bisa/.test(o.text)) o.text = o.text + ' — tidak bisa';
+    else if (!sama) o.text = o.text.replace(' — tidak bisa', '');
+  });
+  if (tujuan.value === a) {
+    const lain = Array.from(tujuan.options).find(o => o.value !== a && !o.disabled);
+    if (lain) tujuan.value = lain.value;
+    toast('⚠️ Rak tujuan tidak boleh sama dengan rak asal');
+  }
+}
+
+/* saat rak asal transfer diganti */
+function gantiRakAsalTransfer() {
+  tandaiRakTujuanTransfer();
+  segarkanTrfAsal();
+}
+
+/* saat rak tujuan transfer diganti */
+function gantiRakTujuanTransfer() {
+  const asal = $('#trfRakAsal'), tujuan = $('#trfRakTujuan');
+  if (asal && tujuan && asal.value === tujuan.value) {
+    toast('⚠️ Rak tujuan tidak boleh sama dengan rak asal');
+    tandaiRakTujuanTransfer();
+  }
+}
+
+/* perbarui info stok di rak asal setelah rak diganti
+   (tanpa membangun ulang dropdown) */
+function segarkanTrfAsal() {
+  const rakId = $('#trfRakAsal') ? $('#trfRakAsal').value : '';
+  const info = $('#trfProdukInfo');
+  if (info) info.innerHTML = '';       // info produk lama tidak relevan lagi
+  trfProdukTerpilih = null;
+  if ($('#trfProduk')) $('#trfProduk').value = '';
+  if ($('#trfQty')) $('#trfQty').value = 1;
+  const rakTujuan = $('#trfRakTujuan') ? $('#trfRakTujuan').value : '';
+  if (rakId && rakTujuan && rakId === rakTujuan) tandaiRakTujuanTransfer();
+}
+
+/* saat lokasi ASAL transfer diganti → rak asal menyesuaikan */
+function gantiLokasiTransfer() {
+  const dari = $('#trfDari').value;
+  isiPilihanRak($('#trfRakAsal'), null, dari);
+  // jangan biarkan tujuan == asal
+  if ($('#trfKe').value === dari) {
+    const lain = GK.lokasiBoleh().find(l => l.id !== dari);
+    if (lain) {
+      $('#trfKe').value = lain.id;
+      isiPilihanRak($('#trfRakTujuan'), null, lain.id);
+    }
+  }
+  tandaiRakTujuanTransfer();
+  segarkanTrfAsal();
+}
+
+/* saat lokasi TUJUAN transfer diganti → rak tujuan menyesuaikan */
+function gantiLokasiTujuanTransfer() {
+  const ke = $('#trfKe').value;
+  isiPilihanRak($('#trfRakTujuan'), null, ke);
+  tandaiRakTujuanTransfer();
 }
 
 /* Saat rak asal diganti — JANGAN bangun ulang dropdown */
@@ -1775,6 +1888,23 @@ function bersihkanTandaRakSama() {
     o.disabled = false;
     o.text = o.text.replace(' — tidak bisa', '');
   });
+}
+
+/* saat rak asal pindah-rak diganti, tujuan tetap satu lokasi */
+function gantiRakAsalLokal() {
+  gantiRakAsal();
+  const lokId = GK.getLokasiAktif();
+  const asal = $('#pdRakAsal').value;
+  // pastikan rak tujuan masih di lokasi yang sama
+  const tujuanSekarang = $('#pdRakTujuan').value;
+  const masih = rakLokasi(lokId).some(r => r.id === tujuanSekarang);
+  if (!masih) {
+    isiPilihanRak($('#pdRakTujuan'), null, lokId);
+    tandaiRakSama();
+    pastikanRakBerbeda();
+  }
+  renderIsiRakPindah();
+  renderKeranjangPindah();
 }
 
 function renderIsiRakPindah() {
@@ -2074,7 +2204,7 @@ function rakDariScan(teks) {
 
 /* ---------- CETAK LABEL ---------- */
 function renderLabel() {
-  isiPilihanRak($('#lbRak'));
+  isiPilihanRak($('#lbRak'), $('#lbRak').value, GK.getLokasiAktif());
   const jml = semuaRak().length;
   $('#lbJumlahRak').textContent = jml;
   tampilkanPreviewLabel();

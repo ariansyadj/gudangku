@@ -404,6 +404,13 @@ const GK = (() => {
     return db.rak.filter(r => zonaBoleh.includes(r.zona_id));
   }
 
+  /* daftar rak milik satu lokasi, dibatasi izin user aktif */
+  function rakBolehLokasi(lokasi_id) {
+    const zonaIds = db.zona.filter(z => z.lokasi_id === lokasi_id).map(z => z.id);
+    const bolehIds = rakBoleh().map(r => r.id);
+    return db.rak.filter(r => zonaIds.includes(r.zona_id) && bolehIds.includes(r.id));
+  }
+
   /* lokasi dari sebuah rak */
   function lokasiDariRak(rak_id) {
     const r = db.rak.find(x => x.id === rak_id);
@@ -1590,7 +1597,7 @@ const GK = (() => {
     login, logout, sudahLogin, gantiPin, userPublik,
     // hak akses
     PERAN, PRESET_AKSES, userList, userAktif, userSetAktif, userTambah, userUbah, userHapus,
-    izin, lokasiBoleh, rakBoleh, lokasiDariRak, hakRingkas,
+    izin, lokasiBoleh, rakBoleh, rakBolehLokasi, lokasiDariRak, hakRingkas,
     // notifikasi
     notifTambah, notifList, notifBaca, notifBacaSemua, notifJumlah,
     // jadwal
