@@ -56,7 +56,7 @@
   var S = {
     ok: false, gagal: null, aktif: false, running: false,
     renderer: null, scene: null, camera: null, controls: null, root: null,
-    D: null, rak: {}, pick: [], hit: [],
+    D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
     sel: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
@@ -83,6 +83,22 @@
     b.scale.set(w, h, d); b.position.set(x, y, z);
     b.castShadow = true; b.receiveShadow = true;
     return b;
+  }
+  /* ---- kepemilikan objek ----
+     WAJIB: semua mesh rak / proxy pick / garis sorotYANG DITAMBAH PER-BUILD
+     harus dicatat di S.punya, kalau tidak build() berikutnya hanya membuang
+     S.root sehingga objek lama MENYISA di scene → rak & kerangka biru "lari"
+     ke posisi lama dan menumpuk setiap rebuild. */
+  function punya(o) { (S.punya || (S.punya = [])).push(o); return o; }
+  function lepas(o) {
+    if (!o) return;
+    if (o.parent) o.parent.remove(o);
+    var a = S.punya || [], i = a.indexOf(o);
+    if (i >= 0) a.splice(i, 1);
+  }
+  function buangSemua() {
+    (S.punya || []).slice().forEach(lepas);
+    S.punya = [];
   }
 
   /* ---------- label 3D (canvas sprite) ---------- */
@@ -375,13 +391,17 @@
     g.add(atap);
 
     /* ================= PILLAR BETON ================= */
-    /* pilar beton — JANGAN taruh di tengah dinding belakang,
-       nanti menutupi papan logo iNOX */
-    [[-W / 2 + 0.6, zBelakang + 0.6], [W / 2 - 0.6, zBelakang + 0.6],
-     [-W / 2 + 0.6, D / 2 + 2.4], [0, D / 2 + 2.4], [W / 2 - 0.6, D / 2 + 2.4]].forEach(function (p) {
-      g.add(box(0.72, H, 0.72, '#cfd5db', p[0], H / 2, p[1]));
-      g.add(box(0.86, 0.16, 0.86, '#f0b400', p[0], 0.9, p[1]));
-      g.add(box(0.86, 0.1, 0.86, '#f0b400', p[0], 1.5, p[1]));
+    /* pilar beton — JANGAN pernah taruh di x=0.
+       Uji raycast (6 Okt 2026): pilar tengah menutup 61,5% papan logo iNOX
+       dari sudut pandang depan (kamera rendah, orbit dekat).
+       Empat pilar menyamping di kiri/kanan, dua baris (belakang + depan). */
+    var PILAR_X = [-W / 2 + 0.6, -W * 0.42, W * 0.42, W / 2 - 0.6];
+    PILAR_X.forEach(function (px) {
+      [zBelakang + 0.6, D / 2 + 2.4].forEach(function (pz) {
+        g.add(box(0.72, H, 0.72, '#cfd5db', px, H / 2, pz));
+        g.add(box(0.86, 0.16, 0.86, '#f0b400', px, 0.9, pz));
+        g.add(box(0.86, 0.1, 0.86, '#f0b400', px, 1.5, pz));
+      });
     });
 
     /* ================= CAT & MARKA LANTAI ================= */
@@ -547,7 +567,8 @@
     var D = S.D;
     if (!D) return;
     if (S.root) { S.scene.remove(S.root); S.root = null; }
-    S.rak = {}; S.pick = []; S.hit = []; S.kub = []; S.selKub = null;
+    buangSemua();
+    S.rak = {}; S.pick = []; S.hit = []; S.kub = []; S.selKub = null; S.garis = [];
     var g = new THREE.Group();
     S.root = g;
     S.scene.add(g);
@@ -678,7 +699,7 @@
           node.add(dv);
         });
       }
-      S.scene.add(node);
+      S.scene.add(punya(node));
       S.rak[r.id] = { rak: r, group: node, levelBoxes: levelBoxes, label: lb, H: H, zc: zc };
     });
 
@@ -694,7 +715,7 @@
     /* pita garis SAFETY di dinding */
     for (var yy3 = 1; yy3 < 2; yy3++)
       wall.add(box(totalW + 9, 0.18, 0.06, basic('#f2c94c'), 0, yy3 + 0.5, -Math.round(totalD / 2) - 3.5));
-    S.scene.add(wall);
+    S.scene.add(punya(wall));
 
     /* ---- environment: atap, pilar, cat lantai, papan logo, pintu, props ---- */
     bangunLingkungan(g);
@@ -706,7 +727,7 @@
       p.scale.set(RX, H, RZ);
       p.position.set(r._x, H / 2, r._z);
       p.userData.rakId = r.id;
-      S.scene.add(p);
+      S.scene.add(punya(p));
       S.pick.push(p);
     });
 
@@ -749,7 +770,7 @@
 
   /* ---------- highlight ---------- */
   function clearSorot() {
-    (S.garis || []).forEach(function (g) { S.scene.remove(g); });
+    (S.garis || []).forEach(lepas);
     S.garis = [];
     S.selKub = null;
     var b = $('s3dBody');
@@ -784,7 +805,7 @@
       wp.x, wp.y, wp.z,
       basic(warna || '#00c2ff', { wireframe: true, transparent: true, opacity: 1 }));
     g.castShadow = false; g.receiveShadow = false;
-    S.scene.add(g);
+    S.scene.add(punya(g));
     (S.garis = S.garis || []).push(g);
     return g;
   }
@@ -879,7 +900,7 @@
     return out;
   }
   function highlight(list) {
-    S.hit.forEach(function (h) { S.scene.remove(h); });
+    S.hit.forEach(lepas);
     S.hit = [];
     if (!list || !list.length) return;
     var rakIds = {};
@@ -890,7 +911,7 @@
       var h = box(RX + 0.12, n.H + 0.12, RZ + 0.12, null, n.rak._x, n.H / 2, n.rak._z,
         basic('#1f8fd6', { wireframe: true, transparent: true, opacity: 0.95 }));
       h.castShadow = false; h.receiveShadow = false;
-      S.scene.add(h);
+      S.scene.add(punya(h));
       S.hit.push(h);
     });
   }

@@ -309,6 +309,55 @@ if (!fatal) {
   ok(S.giris === undefined && S.garis && S.garis.length > 0, 'barang diketuk -> ' + (S.garis ? S.garis.length : 0) + ' kubus disorot di 3D');
   ok(S.selKub === pid, 'produk terpilih dicatat: ' + S.selKub);
 
+  /* REGRESSION 1: garis kawat sorot harus di posisi DUNIA yang sama dengan kubus.
+     Kubus produk adalah anak group rak (posisi lokal) → kalau sorot memakai
+     mesh.position mentah, garisnya "lari" ke tempat lain. */
+  function dunia(m) {
+    const v = { x: m.position.x, y: m.position.y, z: m.position.z };
+    let p = m.parent, d = 0;
+    while (p && d++ < 32) { v.x += p.position.x; v.y += p.position.y; v.z += p.position.z; p = p.parent; }
+    return v;
+  }
+  const kub0 = S.kub.filter((m) => String(m.userData.pid) === String(pid))[0];
+  if (kub0 && S.garis[0]) {
+    const kw = dunia(kub0), gw = S.garis[0].position;
+    const d = Math.abs(kw.x - gw.x) + Math.abs(kw.y - gw.y) + Math.abs(kw.z - gw.z);
+    ok(d < 1e-6, 'sorot di posisi dunia yang sama dengan kubus (selisih ' + d.toFixed(6) + ')');
+    ok(S.garis[0].parent === S.scene, 'sorot ditambahkan ke scene (bukan ke group rak)');
+  }
+
+  /* REGRESSION 2: rebuild tidak boleh menumpuk objek lama di scene.
+     build() hanya membuang S.root; rak / proxy pick / kerangka biru ditambah
+     LANGSUNG ke S.scene → kalau tidak dilacak, objek lama tersisa dan
+     "lari" ke posisi lama setiap kali pindah lokasi / bangun ulang.
+     Catatan: stub THREE tidak punya .type, jadi jangan andalkan itu. */
+  function anakScene() { return S.scene.children.length; }
+  function proxyPick() { return S.scene.children.filter((c) => c.userData && c.userData.rakId != null).length; }
+  const kids0 = (S3.bangunUlang(), anakScene());   /* rebuild hangat: buang sisa sementara */
+  const pick0 = proxyPick();
+  const punya0 = S.punya.length;
+  S3.bangunUlang(); S3.bangunUlang(); S3.bangunUlang();
+  ok(anakScene() === kids0, 'scene tidak menumpuk setelah 3x rebuild (' + kids0 + ' -> ' + anakScene() + ')');
+  ok(proxyPick() === pick0, 'proxy pick tidak duplikat (' + pick0 + ' -> ' + proxyPick() + ')');
+  ok(proxyPick() === Object.keys(S.rak).length, 'jumlah proxy pick = jumlah rak (' + proxyPick() + '/' + Object.keys(S.rak).length + ')');
+  ok(S.punya.length === punya0, 'daftar S.punya stabil (' + punya0 + ' -> ' + S.punya.length + ')');
+  ok(S.hit.length === 0 && S.garis.length === 0, 'kerangka biru & garis kawat lama ikut dibuang');
+
+  /* kerangka biru (cari SKU) harus tepat di rak yangHolding SKU itu, lalu hilang saat rebuild */
+  const cari = els.s3dCari;
+  cari.value = S.D.produk[0].sku;
+  cari._h.input({});
+  const biru = S.hit[0];
+  ok(!!biru, 'cari SKU -> kerangka biru muncul');
+  if (biru) {
+    const rakIni = S.D.rak.filter((r) => Math.abs(r._x - biru.position.x) < 1e-6 && Math.abs(r._z - biru.position.z) < 1e-6)[0];
+    ok(!!rakIni, 'kerangka biru tepat di koordinat rak (' + biru.position.x.toFixed(2) + ',' + biru.position.z.toFixed(2) + ')');
+    const H = S.rak[rakIni ? rakIni.id : ''];
+    ok(H && Math.abs(biru.scale.y - (H.H + 0.12)) < 1e-6, 'tinggi kerangka = tinggi rak (' + biru.scale.y.toFixed(2) + ' vs ' + (H ? H.H + 0.12 : '-') + ')');
+  }
+  S3.bangunUlang();
+  ok(S.hit.length === 0, 'kerangka biru hilang setelah rebuild (tidak "lari" di posisi lama)');
+
   /* ketuk 2x -> kamera mendekat */
   rayHook = (list) => (list === S.pick ? [{ object: { userData: { rakId: rakIsi.id } } }] : []);
   /* geser kamera jauh dulu supaya perubahan posisi terlihat jelas */
