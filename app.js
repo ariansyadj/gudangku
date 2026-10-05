@@ -79,10 +79,15 @@ function segarkanLokasiPill() {
   if (el) el.textContent = l ? l.kode : 'Pilih cabang';
 }
 function isiPilihanLokasi(sel, terpilih) {
+  if (!sel) return;
   const list = GK.lokasiBoleh();
+  // pertahankan pilihan user kalau masih valid — jangan reset ke lokasi aktif
+  const jaga = (terpilih && list.some(l => l.id === terpilih)) ? terpilih
+             : (list.some(l => l.id === sel.value) ? sel.value : terpilih);
   sel.innerHTML = list.length
-    ? list.map(l => `<option value="${l.id}" ${l.id === terpilih ? 'selected' : ''}>${esc(l.kode)} · ${esc(l.nama)}</option>`).join('')
+    ? list.map(l => `<option value="${l.id}">${esc(l.kode)} · ${esc(l.nama)}</option>`).join('')
     : '<option value="">— belum ada lokasi —</option>';
+  if (jaga && list.some(l => l.id === jaga)) sel.value = jaga;
 }
 /* semua rak (dengan label lengkap) untuk dropdown */
 function semuaRak() {
@@ -778,7 +783,6 @@ function pindahTab(tab) {
 }
 
 function renderRak() {
-  // lokasi — hanya yang boleh diakses user
   const lok = GK.lokasiBoleh();
   const elLok = $('#listLokasi');
   elLok.innerHTML = lok.length ? lok.map(l => {
@@ -797,27 +801,44 @@ function renderRak() {
     </div>`;
   }).join('') : '<div class="empty">Belum ada lokasi.</div>';
 
-  isiPilihanLokasi($('#zonaLokasi'), GK.getLokasiAktif());
+  // --- KUNCI KE SATU LOKASI ---
+  // Master Rak hanya menampilkan zona & rak dari lokasi yang dipilih.
+  // Tidak boleh campur antar cabang, supaya data sistem tidak tertukar.
+  // Hormati pilihan user; kalau belum ada, pakai lokasi aktif.
+  const selLok = $('#zonaLokasi');
+  const sudahPilih = selLok && selLok.value && GK.lokasiBoleh().some(l => l.id === selLok.value);
+  isiPilihanLokasi(selLok, sudahPilih ? selLok.value : GK.getLokasiAktif());
+  const lokId = (selLok && selLok.value) || GK.getLokasiAktif()
+                || (lok[0] && lok[0].id) || null;
 
-  // zona — hanya zona dari lokasi yang boleh diakses
-  const idBoleh = lok.map(l => l.id);
-  const zona = GK.zonaList().filter(z => idBoleh.includes(z.lokasi_id));
+  // zona — HANYA lokasi terpilih
+  const zona = lokId ? GK.zonaList(lokId) : [];
+  const lokNama = (GK.lokasiList().find(x => x.id === lokId) || {}).kode || '?';
   $('#listZona').innerHTML = zona.length ? zona.map(z => {
-    const l = GK.lokasiList().find(x => x.id === z.lokasi_id);
     const jmlR = GK.rakList(z.id).length;
     return `<div class="item">
       <div class="item-top">
         <div>
           <div class="item-judul">${esc(z.nama)}</div>
-          <div class="item-sub">${esc(l ? l.kode : '?')} · kode ${esc(z.kode)} · ${jmlR} rak</div>
+          <div class="item-sub">${esc(lokNama)} · kode ${esc(z.kode)} · ${jmlR} rak</div>
         </div>
       </div>
       <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusZona('${z.id}')">Hapus</button>
     </div>`;
-  }).join('') : '<div class="empty">Belum ada zona.</div>';
+  }).join('') : `<div class="empty">Belum ada zona di <b>${esc(lokNama)}</b>.</div>`;
 
-  // rak
-  const rak = semuaRak();
+  // rak — HANYA rak milik zona di lokasi terpilih
+  const idZona = zona.map(z => z.id);
+  const rak = (GK.rakListLokasi ? GK.rakListLokasi(lokId) : GK.rakList())
+    .filter(r => idZona.includes(r.zona_id))
+    .map(r => ({ ...r, label: GK.rakLabel(r) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const lokInfo = $('#rakLokasiInfo');
+  if (lokInfo) {
+    const l = GK.lokasiList().find(x => x.id === lokId);
+    lokInfo.value = l ? `${l.kode} — ${l.nama}` : '(belum ada lokasi)';
+  }
+
   $('#listRak').innerHTML = rak.length ? rak.map(r => {
     const isi = GK.posisiDiRak(r.id).reduce((s, p) => s + Number(p.qty), 0);
     return `<div class="item">
@@ -831,21 +852,23 @@ function renderRak() {
       <button class="btn-mini" style="margin-top:8px" onclick="qbRak('${r.id}')">🏷 Cetak Label QR</button>
       <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusRak('${r.id}')">Hapus</button>
     </div>`;
-  }).join('') : '<div class="empty">Belum ada rak.</div>';
+  }).join('') : `<div class="empty">Belum ada rak di <b>${esc(lokNama)}</b>.</div>`;
 
-  isiPilihanZona();
+  isiPilihanZona(null, lokId);
 }
 
-function isiPilihanZona(terpilih) {
-  const idBoleh = GK.lokasiBoleh().map(l => l.id);
-  const z = GK.zonaList().filter(x => idBoleh.includes(x.lokasi_id));
+/* Dropdown zona untuk form "Tambah Rak" —
+   HANYA zona dari lokasi tertentu (default: lokasi terpilih di Master Rak). */
+function isiPilihanZona(terpilih, lokasi_id) {
   const sel = $('#rakZona');
   if (!sel) return;
+  const lokId = lokasi_id || ($('#zonaLokasi') && $('#zonaLokasi').value) || GK.getLokasiAktif();
+  const z = lokId ? GK.zonaList(lokId) : [];
+  const kode = (GK.lokasiList().find(l => l.id === lokId) || {}).kode || '?';
   const jaga = terpilih || sel.value;   // pertahankan pilihan user
-  sel.innerHTML = z.length ? z.map(x => {
-    const l = GK.lokasiList().find(y => y.id === x.lokasi_id);
-    return `<option value="${x.id}">${esc(l ? l.kode : '?')} · ${esc(x.nama)}</option>`;
-  }).join('') : '<option value="">— buat zona dulu —</option>';
+  sel.innerHTML = z.length ? z.map(x =>
+    `<option value="${x.id}">${esc(kode)} · ${esc(x.nama)}</option>`).join('')
+    : '<option value="">— buat zona dulu di cabang ini —</option>';
   if (jaga && z.some(x => x.id === jaga)) sel.value = jaga;
 }
 
@@ -1335,32 +1358,31 @@ function pasangEvent() {
   };
   // Master Rak: ganti lokasi → tampilkan zona lokasi itu saja
   if ($('#zonaLokasi')) $('#zonaLokasi').addEventListener('change', () => {
-    const lokId = $('#zonaLokasi').value;
-    const zonaLok = GK.zonaList(lokId);
-    const sel = $('#rakZona');
-    if (sel) {
-      const kode = (GK.lokasiList().find(l => l.id === lokId) || {}).kode || '?';
-      sel.innerHTML = zonaLok.length
-        ? zonaLok.map(x => `<option value="${x.id}">${esc(kode)} · ${esc(x.nama)}</option>`).join('')
-        : '<option value="">— buat zona dulu —</option>';
-    }
-    toast('📍 ' + (GK.lokasiList().find(l => l.id === lokId) || {}).kode);
+    renderRak();   // render ulang semuanya, terkunci ke lokasi baru
   });
   if ($('#btnZonaTambah')) $('#btnZonaTambah').onclick = () => {
     const lok = $('#zonaLokasi').value, n = $('#zonaNama').value.trim(), k = $('#zonaKode').value.trim();
-    if (!lok) { toast('Buat lokasi dulu'); return; }
+    if (!lok) { toast('Pilih lokasi dulu'); return; }
     if (!n) { toast('Isi nama zona'); return; }
     GK.zonaTambah(lok, n, k);
     $('#zonaNama').value = ''; $('#zonaKode').value = '';
-    toast('Zona ditambahkan'); renderRak();
+    const kode = (GK.lokasiList().find(l => l.id === lok) || {}).kode || '?';
+    toast('Zona ditambahkan ke ' + kode); renderRak();
   };
   $('#btnRakTambah').onclick = () => {
     const z = $('#rakZona').value, k = $('#rakKode').value.trim(), n = $('#rakNama').value.trim(), lv = $('#rakLevel').value;
-    if (!z) { toast('Buat zona dulu'); return; }
+    if (!z) { toast('Buat zona dulu untuk cabang ini'); return; }
     if (!k) { toast('Isi kode rak'); return; }
+    // pastikan zona memang milik lokasi yang sedang dipilih
+    const lokId = $('#zonaLokasi').value;
+    const zc = GK.zonaList().find(x => x.id === z);
+    if (!zc || (lokId && zc.lokasi_id !== lokId)) {
+      toast('⚠️ Zona bukan milik cabang yang dipilih'); return;
+    }
     GK.rakTambah(z, k, n, lv);
     $('#rakKode').value = ''; $('#rakNama').value = '';
-    toast('Rak ditambahkan'); renderRak();
+    const kode = (GK.lokasiList().find(l => l.id === lokId) || {}).kode || '?';
+    toast('Rak ditambahkan ke ' + kode); renderRak();
   };
 
   // produk

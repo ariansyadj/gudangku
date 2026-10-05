@@ -557,6 +557,10 @@
     </div>
 
     <div class="card tab-pane" id="pane-zona">
+      <div class="info-box" style="background:#fef3c7;border:1px solid #fcd34d">
+        ⚠️ <b>Zona & rak terpisah per cabang.</b> Pilih satu lokasi — daftar di bawah
+        hanya menampilkan zona cabang itu. Jangan campur antar cabang.
+      </div>
       <label>Lokasi</label>
       <select id="zonaLokasi"></select>
       <label>Nama Zona</label>
@@ -568,6 +572,13 @@
     </div>
 
     <div class="card tab-pane" id="pane-rak">
+      <div class="info-box" style="background:#fef3c7;border:1px solid #fcd34d">
+        ⚠️ <b>Rak mengikuti lokasi di tab Zona.</b> Ganti lokasi di tab
+        <b>Zona</b> dulu kalau mau buat rak untuk cabang lain.
+      </div>
+      <label>Lokasi (dari tab Zona)</label>
+      <input type="text" id="rakLokasiInfo" readonly
+             style="background:#f1f5f9;color:#334155;font-weight:600">
       <label>Zona</label>
       <select id="rakZona"></select>
       <label>Kode Rak</label>
