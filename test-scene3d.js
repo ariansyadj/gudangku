@@ -121,7 +121,7 @@ const THREE = {
   REVISION: '128', sRGBEncoding: 3001, BackSide: 1, PCFSoftShadowMap: 2,
   Vector2: class { constructor() { this.x = 0; this.y = 0; } },
   Vector3: V3, Object3D: O3, Group, Scene, Mesh, Sprite, InstancedMesh, Color, Raycaster,
-  BoxGeometry: class {}, SphereGeometry: class {},
+  BoxGeometry: class {}, SphereGeometry: class {}, PlaneGeometry: class {},
   MeshLambertMaterial: class { constructor(o) { Object.assign(this, o || {}); if (typeof this.color === 'string') this.color = new Color(this.color); } },
   MeshBasicMaterial: class { constructor(o) { Object.assign(this, o || {}); if (typeof this.color === 'string') this.color = new Color(this.color); } },
   SpriteMaterial: class { constructor(o) { Object.assign(this, o || {}); } },
@@ -187,7 +187,13 @@ const GK = {
 
 /* ---------- jalankan ---------- */
 let clock = 100000;
-const win = { innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, performance: { now: () => clock }, requestAnimationFrame: () => 0, setInterval: () => 0, clearInterval: () => {}, addEventListener: () => {}, document: doc };
+/* stub Image — mensimulasikan pemuatan logo (dipanggil async) */
+class FakeImage {
+  constructor() { this.width = 512; this.height = 512; this._src = ''; }
+  set src(v) { this._src = v; if (this.onload) this.onload(); }
+  get src() { return this._src; }
+}
+const win = { Image: FakeImage, LOGO_INOX: 'data:image/png;base64,U1RVTw==', innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, performance: { now: () => clock }, requestAnimationFrame: () => 0, setInterval: () => 0, clearInterval: () => {}, addEventListener: () => {}, document: doc };
 win.window = win; win.globalThis = win; win.self = win;
 let rafCb = null;
 const ivals = [];
@@ -261,6 +267,11 @@ if (!fatal) {
   ok(/linear-gradient/.test(els.s3dStage.style.background || ''), 'latar gradien langit terpasang');
   ok(S.sun.position.y > 0, 'posisi matahari di atas cakrawala y=' + S.sun.position.y.toFixed(1));
   S3.setJam(13);
+
+  /* ---------- logo + lingkungan ---------- */
+  ok(S.root && S.root.children.length > 3, 'lingkungan ikut dibangun: anak scene = ' + (S.root ? S.root.children.length : 0));
+  ok(!!(S.D && S.D.zona.length), 'data zona tersedia untuk papan dinding');
+  ok(meshCalls > 1100, 'jumlah mesh naik karena environment: ' + meshCalls);
 
   /* ---------- ketuk kanvas -> isi rak (fitur utama) ---------- */
   const cv = S.renderer.domElement;
