@@ -416,7 +416,19 @@
       <label>Lokasi / Cabang</label>
       <select id="bdLokasi"></select>
       <button class="btn-outline" onclick="bukaPilihCabang()" style="margin-top:8px">🔄 Ganti Cabang Cepat</button>
-      <label>Tempel data stok dari sistem (Produk → filter lokasi → Ekspor Excel)</label>
+      <label>Impor dari file atau tempel data</label>
+
+      <input type="file" id="bdFile" accept=".csv,.xlsx,.txt,.tsv" style="display:none">
+      <button class="btn-primary" id="btnBdPilihFile"
+              style="width:100%;margin-bottom:6px">📂 Pilih File CSV / Excel</button>
+      <div id="bdNamaFile" class="hint" style="margin:0 0 8px;display:none"></div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+        <span style="font-size:12px;color:#94a3b8">atau tempel teks</span>
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+      </div>
+
       <textarea id="bdTeks" rows="6" placeholder="No;SKU;Produk;Varian;Kategori;Stok (Pc)&#10;1;INX1033-6;Battery iPhone 13;LF PP;SPAREPART;75"></textarea>
       <button class="btn-outline" id="btnBdPratinjau">👁 Pratinjau</button>
       <button class="btn-primary" id="btnBdImpor">📥 Impor Sekarang</button>
@@ -795,10 +807,11 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=40"></script>
-<script src="suara.js?v=40"></script>
-<script src="qr.js?v=40"></script>
-<script src="store.js?v=40"></script>
-<script src="app.js?v=40"></script>
+<script src="xlsx.js?v=41"></script>
+<script src="xlsx-baca.js?v=41"></script>
+<script src="suara.js?v=41"></script>
+<script src="qr.js?v=41"></script>
+<script src="store.js?v=41"></script>
+<script src="app.js?v=41"></script>
 </body>
 </html>

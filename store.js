@@ -469,6 +469,14 @@ const GK = (() => {
      PENTING: pemisah dideteksi dari KONSISTENSI seluruh baris,
      bukan hanya baris pertama. Ini mencegah kolom bergeser saat
      data dari Excel kehilangan tab-nya ketika di-paste. */
+  /* Panjang kolom yang paling sering muncul */
+  function modusPanjang(kumpulan) {
+    const hitung = {};
+    kumpulan.forEach(r => { hitung[r.length] = (hitung[r.length] || 0) + 1; });
+    const kunci = Object.keys(hitung).sort((a, b) => hitung[b] - hitung[a])[0];
+    return Number(kunci) || 0;
+  }
+
   function pecahTeks(teks) {
     const semuaBaris = String(teks).replace(/\r\n?/g, '\n').split('\n');
     const baris = semuaBaris.filter(l => l.trim());
@@ -497,9 +505,74 @@ const GK = (() => {
       }
     }
 
-    const header = parseBarisCSV(baris[0], pemisah);
-    const data = baris.slice(1).map(l => parseBarisCSV(l, pemisah));
-    return { header, data, pemisah, konsistensi: terbaik.konsisten };
+    // --- temukan baris header yang sebenarnya ---
+    // File ekspor iNOX sering punya baris judul di atas header asli
+    // (mis. "Riwayat stok produk") dan baris "Total:" di bawah data.
+    // Header harus baris dengan kata kunci kolom TERBANYAK, dan
+    // jumlah kolomnya harus cocok dengan mayoritas baris data.
+    const KATA_HEADER = /^(no|sku|kode|produk|nama|barang|varian|variasi|kategori|category|lokasi|location|stok|qty|jumlah|harga|price|rak|bin|slot|tindakan|action)/i;
+
+    // hitung panjang kolom yang paling sering muncul di data
+    const hitungPanjang = {};
+    for (let i = 0; i < Math.min(baris.length, 200); i++) {
+      const n = parseBarisCSV(baris[i], pemisah).length;
+      hitungPanjang[n] = (hitungPanjang[n] || 0) + 1;
+    }
+    const panjangModus = Number(Object.keys(hitungPanjang)
+      .sort((a, b) => hitungPanjang[b] - hitungPanjang[a])[0]);
+
+    let idxHeader = 0, skorTerbaik = -1;
+    const batas = Math.min(baris.length, 10);
+    for (let i = 0; i < batas; i++) {
+      const sel = parseBarisCSV(baris[i], pemisah);
+      if (sel.length < 2) continue;
+      const kena = sel.filter(x => KATA_HEADER.test(String(x).trim())).length;
+      // Baris harus benar-benar mengandung kata kunci kolom (minimal 3),
+      // supaya baris data ("Riwayat stok produk") tidak ikut terpilih.
+      if (kena < 3) continue;
+      const cocok = sel.length === panjangModus;
+      const nilai = kena * 10 + (cocok ? 100 : 0);
+      if (nilai > skorTerbaik) { skorTerbaik = nilai; idxHeader = i; }
+    }
+
+    let header = parseBarisCSV(baris[idxHeader], pemisah);
+
+    // --- selaraskan header dengan data yang sebenarnya ---
+    // Kasus umum dari ekspor iNOX:
+    //   header lebih panjang (ada "Opsional 1..4" kosong)
+    //   sebagian baris data diawali judul bocor ("Riwayat stok produk")
+    const semua = baris.slice(idxHeader + 1).map(l => parseBarisCSV(l, pemisah));
+
+    // buang kolom judul di awal bila mayoritas baris awalnya bukan SKU
+    const KATA_JUDUL = /^(riwayat|daftar|laporan)\b/i;
+    const diawaliJudul = semua.length > 0 &&
+      semua.slice(0, 10).filter(r => KATA_JUDUL.test(String(r[0] || '').trim())).length >= 3;
+    const barisData = diawaliJudul ? semua.map(r => r.slice(1)) : semua;
+
+    // header harus sepanjang modus baris data
+    let headerFinal = header;
+    if (diawaliJudul || header.length > modusPanjang(barisData)) {
+      headerFinal = header.slice(1);          // buang kolom judul dari header juga
+    }
+    const panjangFinal = modusPanjang(barisData);
+    if (panjangFinal > 1 && headerFinal.length !== panjangFinal) {
+      // ambil `panjangFinal` kolom dari header, mulai setelah kolom judul
+      const mulai = diawaliJudul ? 1 : 0;
+      headerFinal = header.slice(mulai, mulai + panjangFinal);
+    }
+
+    // --- susun data, buang baris sampah ---
+    const KATA_SAMPAH = /^(riwayat|total|jumlah|subtotal|laporan|daftar)\b/i;
+    const data = [];
+    let dibuang = 0;
+    for (const r of barisData) {
+      if (r.length !== headerFinal.length) { dibuang++; continue; }
+      if (KATA_SAMPAH.test(String(r[0] || '').trim())) { dibuang++; continue; }
+      if (!r.some(x => String(x).trim() !== '')) { dibuang++; continue; }
+      data.push(r);
+    }
+    return { header: headerFinal, data, pemisah, konsistensi: terbaik.konsisten,
+             barisHeader: idxHeader, barisDibuang: dibuang, panjangData: panjangFinal };
   }
 
   /* Parser satu baris CSV — menghormati tanda kutip ganda.
@@ -658,10 +731,13 @@ const GK = (() => {
 
     // 5. jumlah kolom TIDAK KONSISTEN antar baris -> kolom bergeser
     if (hasil.kolomTidakKonsisten && hasil.kolomTidakKonsisten > 0) {
-      pesan.push(`${hasil.kolomTidakKonsisten} baris punya jumlah kolom berbeda dari header ` +
-                 `(header ${header ? header.length : '?'} kolom) — kolom bergeser, ` +
-                 `kemungkinan ada koma/titik di dalam nama produk.`);
-      parah = true;
+      const nH = header ? header.length : '?';
+      pesan.push(
+        `${hasil.kolomTidakKonsisten} baris punya jumlah kolom berbeda dari header ` +
+        `(${nH} kolom) dan diabaikan. Kemungkinan ada koma/titik di dalam nama produk.`
+      );
+      // baru dianggap fatal kalau banyak yang terbuang
+      if (hasil.kolomTidakKonsisten > 5) parah = true;
     }
 
     // 6. ada baris yang kolom stoknya kosong padahal baris lain terisi
@@ -768,7 +844,8 @@ const GK = (() => {
 
   /* Pratinjau impor terpadu */
   function imporTerpaduPratinjau(teks) {
-    const { header, data } = pecahTeks(teks);
+    const p = pecahTeks(teks);
+    const { header, data } = p;
     if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
     const kolom = tebakKolomStok(header);
     if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)".' };
@@ -776,14 +853,13 @@ const GK = (() => {
     const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
     const sudah = new Set();
     let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0, stokCuriga = 0;
-    let kolomBeda = 0, stokKosong = 0;
+    let stokKosong = 0;
     const contoh = [];
 
     data.forEach(r => {
       const sku = String(r[kolom.sku] || '').trim();
       if (!sku || sudah.has(sku)) { dilewati++; return; }
       sudah.add(sku);
-      if (r.length !== header.length) kolomBeda++;
       const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
       const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
       const selStok = r[kolom.stok];
@@ -798,7 +874,7 @@ const GK = (() => {
     const hasil = {
       ok: true, kolom, header, jumlah: sudah.size, totalUnit,
       produkBaru, produkAda, dilewati, contoh, stokCuriga,
-      kolomTidakKonsisten: kolomBeda, stokKosong,
+      kolomTidakKonsisten: p.barisDibuang || 0, stokKosong,
       totalProdukSekarang: db.produk.length
     };
     const v = validasiImporStok(hasil);

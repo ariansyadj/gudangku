@@ -1383,6 +1383,8 @@ function pasangEvent() {
   // bandingkan iNOX
   if ($('#btnBdPratinjau')) $('#btnBdPratinjau').onclick = pratinjauStokSistem;
   if ($('#btnBdImpor')) $('#btnBdImpor').onclick = imporStokSistemUI;
+  if ($('#btnBdPilihFile')) $('#btnBdPilihFile').onclick = () => $('#bdFile').click();
+  if ($('#bdFile')) $('#bdFile').onchange = tanganiFileStok;
   if ($('#btnBdBandingkan')) $('#btnBdBandingkan').onclick = jalankanBandingkan;
   if ($('#btnBdHapus')) $('#btnBdHapus').onclick = hapusStokSistemUI;
   if ($('#bdLokasi')) $('#bdLokasi').addEventListener('change', () => {
@@ -2765,8 +2767,43 @@ function renderStokSistemInfo() {
     <span style="color:#64748b;font-size:12px">Diimpor ${meta ? new Date(meta.waktu).toLocaleString('id-ID', {day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '-'} oleh ${meta ? esc(meta.oleh) : '-'}</span>`;
 }
 
-function pratinjauStokSistem() {
-  const teks = $('#bdTeks').value;
+/* Baca file CSV/XLSX yang dipilih pengguna, lalu isi textarea
+     dan langsung tampilkan pratinjau. */
+  async function tanganiFileStok(ev) {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const info = $('#bdNamaFile');
+    const tampil = (warna, teks) => {
+      if (!info) return;
+      info.style.display = 'block';
+      info.style.color = warna;
+      info.innerHTML = teks;
+    };
+
+    if (typeof XLSXBaca === 'undefined') {
+      tampil('#b91c1c', '❌ Pembaca file tidak termuat. Muat ulang halaman.');
+      return;
+    }
+
+    tampil('#64748b', `⏳ Membaca <b>${esc(file.name)}</b> (${(file.size / 1024).toFixed(1)} KB)…`);
+
+    try {
+      const hasil = await XLSXBaca.bacaFile(file);
+      $('#bdTeks').value = hasil.teks;
+      const jml = hasil.baris ? hasil.baris.length : hasil.teks.split('\n').filter(l => l.trim()).length;
+      tampil('#15803d',
+        `✅ <b>${esc(file.name)}</b> — ${jml} baris terbaca (${hasil.jenis.toUpperCase()}).<br>` +
+        `<span style="font-size:12px">Diisi ke kotak di atas. Pratinjau otomatis di bawah.</span>`);
+      pratinjauStokSistem();
+    } catch (e) {
+      tampil('#b91c1c', `❌ Gagal membaca <b>${esc(file.name)}</b><br>${esc(e.message)}`);
+    } finally {
+      ev.target.value = ''; // supaya file yang sama bisa dipilih lagi
+    }
+  }
+
+  function pratinjauStokSistem() {
+    const teks = $('#bdTeks').value;
   const el = $('#bdHasilImpor');
   if (!teks.trim()) { toast('Tempel data dulu'); return; }
   const r = GK.imporTerpaduPratinjau(teks);
