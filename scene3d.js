@@ -417,8 +417,13 @@
     papan.add(box(6.8, 0.14, 0.3, '#1f8fd6', 0, 6.15, zBelakang - 0.12));
     papan.add(box(6.8, 0.14, 0.3, '#1f8fd6', 0, -0.35, zBelakang - 0.12));
     if (logoTex) {
-      var lg = bidang(logoTex, 5.3, 5.32, 0, 2.95, zBelakang - 0.02);
+      /* WAJIB di depan muka panel (panel tebal 0.22, pusatnya di zBelakang-0.12) */
+      var lg = bidang(logoTex, 5.3, 5.32, 0, 2.95, zBelakang + 0.03);
       papan.add(lg);
+    } else {
+      var fb = teksPapan('iNOX', 5.3, 2.2, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
+      fb.position.set(0, 3.6, zBelakang + 0.03);
+      papan.add(fb);
     }
     var sub = teksPapan('GUDANG · SPAREPART & LAYER', 6.0, 0.62, { px: 768, fg: '#9fd0f5', font: 'Arial, sans-serif', skala: 0.42 });
     sub.position.set(0, 0.45, zBelakang + 0.01);
