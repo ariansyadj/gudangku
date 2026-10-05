@@ -64,6 +64,7 @@ function pindahPage(nama) {
   if (nama === 'rak') renderRak();
   if (nama === 'label') renderLabel();
   if (nama === 'peta') renderPeta();
+  if (typeof Scene3D !== 'undefined' && Scene3D.onPage) Scene3D.onPage(nama);
   if (nama === 'produk') renderProduk();
   if (nama === 'laporan') renderLaporan();
   if (nama === 'banding') renderBanding();

@@ -1,0 +1,154 @@
+/* ============================================================
+   GudangKu by iNOX — scene3d.css
+   Tampilan 3D (webview) — tema SIANG HARI, mobile first
+   ============================================================ */
+
+.page-3d { display: none; }
+.page-3d.active { display: block; }
+
+/* ---------- panggung 3D ---------- */
+#s3dStage {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: linear-gradient(180deg, #59b0e8 0%, #c8e6f8 52%, #e9f6ff 100%);
+  overflow: hidden;
+}
+#s3dStage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+#s3dBoot {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; padding: 24px;
+  background: rgba(255, 255, 255, .82);
+  color: #16202e; font-size: 15px; line-height: 1.5;
+  white-space: pre-line;
+}
+#s3dBoot.hide { display: none; }
+#s3dBoot.bad { background: rgba(255, 240, 240, .94); color: #b91c1c; font-weight: 600; }
+
+/* ---------- HUD atas ---------- */
+#s3dTop {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 4;
+  display: flex; align-items: center; gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(255, 255, 255, .62) 70%, rgba(255, 255, 255, 0));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+#s3dTop .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
+#s3dTop .logo {
+  width: 30px; height: 30px; flex: 0 0 30px;
+  display: flex; align-items: center; justify-content: center;
+  background: #1b4b8f; color: #fff; border-radius: 9px;
+  font-size: 15px; font-weight: 700;
+}
+#s3dTop .ttl { font-size: 12px; line-height: 1.15; color: #16202e; font-weight: 700; }
+#s3dTop .ttl u { display: block; text-decoration: none; font-weight: 500; color: #64748b; font-size: 11px; }
+#s3dTop .spacer { flex: 1 1 auto; }
+#s3dJamWrap {
+  display: flex; align-items: center; gap: 6px;
+  background: rgba(255, 255, 255, .9); border: 1px solid #dbe2ea;
+  border-radius: 999px; padding: 3px 9px;
+}
+#s3dJamWrap span { font-size: 11px; color: #64748b; }
+#s3dJam { width: 74px; accent-color: #ea580c; }
+#s3dJamLabel { font-size: 12px; font-weight: 700; color: #16202e; min-width: 38px; }
+#s3dMenu {
+  border: 0; background: #1b4b8f; color: #fff;
+  border-radius: 9px; padding: 7px 11px; font-size: 13px; font-weight: 600;
+}
+
+/* ---------- statistik ---------- */
+#s3dStats {
+  position: absolute; left: 8px; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 54px);
+  z-index: 3; display: flex; gap: 5px; overflow-x: auto;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+#s3dStats::-webkit-scrollbar { display: none; }
+#s3dStats .st {
+  flex: 0 0 auto; min-width: 44px;
+  background: rgba(255, 255, 255, .88); border: 1px solid #dbe2ea;
+  border-radius: 9px; padding: 4px 7px; text-align: center;
+}
+#s3dStats .st i { display: block; font-style: normal; font-weight: 700; font-size: 14px; color: #1b4b8f; }
+#s3dStats .st u { display: block; text-decoration: none; font-size: 9px; color: #64748b; letter-spacing: .4px; }
+
+/* ---------- cari ---------- */
+#s3dSearch {
+  position: absolute; left: 8px; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 96px);
+  z-index: 3; display: flex; gap: 6px; align-items: center;
+}
+#s3dCari {
+  flex: 1 1 auto; min-width: 0;
+  padding: 9px 12px; font-size: 15px;
+  border: 1px solid #dbe2ea; border-radius: 10px; background: rgba(255, 255, 255, .94);
+  color: #16202e;
+}
+#s3dCari:focus { outline: 2px solid #2d6fd1; }
+#s3dHits { font-size: 11px; color: #475569; flex: 0 0 auto; }
+#s3dClear, #s3dCtrls button {
+  border: 1px solid #dbe2ea; background: rgba(255, 255, 255, .94);
+  color: #16202e; border-radius: 10px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+}
+#s3dCtrls button.on { background: #1b4b8f; color: #fff; border-color: #1b4b8f; }
+#s3dCtrls button.off { opacity: .5; }
+
+/* ---------- panel bawah ---------- */
+#s3dPanel {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
+  padding: 8px 8px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  background: linear-gradient(0deg, rgba(255, 255, 255, .95) 55%, rgba(255, 255, 255, 0));
+}
+#s3dLegend {
+  display: flex; gap: 6px; overflow-x: auto; margin-bottom: 6px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+#s3dLegend::-webkit-scrollbar { display: none; }
+#s3dLegend .lg {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 5px;
+  background: rgba(255, 255, 255, .9); border: 1px solid #dbe2ea;
+  border-radius: 999px; padding: 3px 9px; font-size: 11px; color: #16202e;
+}
+#s3dLegend .lg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+#s3dLegend .lg b { font-weight: 600; color: #64748b; }
+
+#s3dDetail {
+  background: rgba(255, 255, 255, .96);
+  border: 1px solid #dbe2ea; border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(16, 32, 60, .12);
+  max-height: 32vh; display: flex; flex-direction: column;
+}
+#s3dDetail .hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-bottom: 1px solid #e6ebf1;
+}
+#s3dTitle { font-size: 14px; font-weight: 700; color: #16202e; }
+#s3dTag {
+  font-size: 11px; color: #1b4b8f; background: #e8f0fc;
+  border-radius: 999px; padding: 2px 8px; white-space: nowrap;
+}
+#s3dBody {
+  padding: 8px 10px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  font-size: 12.5px; line-height: 1.55; color: #16202e;
+}
+#s3dBody .lv { padding: 4px 0; border-bottom: 1px dashed #e6ebf1; }
+#s3dBody .lv:last-child { border-bottom: 0; }
+#s3dBody em { font-style: normal; font-weight: 700; color: #1b4b8f; }
+#s3dBody .slot { color: #b45309; font-size: 11px; }
+#s3dBody .hint { color: #64748b; font-size: 12px; }
+
+#s3dCtrls {
+  display: flex; gap: 5px; margin-top: 6px;
+  flex-wrap: wrap;
+}
+#s3dCtrls button { flex: 1 1 44px; min-width: 44px; padding: 8px 4px; }
+
+/* ---------- ruang agar konten tidak tertutup ---------- */
+.s3d-spacer { height: 46vh; }
+
+/* ---------- mode 3D: topbar app disembunyikan, panggung jadi layar penuh ---------- */
+body.mode-3d .topbar { display: none; }
+body.mode-3d #app { padding: 0; }
+body.mode-3d .drawer { z-index: 320; }
+body.mode-3d .overlay { z-index: 310; }

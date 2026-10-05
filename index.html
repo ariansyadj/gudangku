@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=72">
+<link rel="stylesheet" href="style.css?v=73">
+<link rel="stylesheet" href="scene3d.css?v=73">
 </head>
 <body>
 
@@ -71,6 +72,7 @@
   <a data-page="rak" class="nav-item">🗄️ Master Rak</a>
   <a data-page="label" class="nav-item">🏷️ Cetak Label Rak</a>
   <a data-page="peta" class="nav-item">🗺️ Peta Rak</a>
+  <a data-page="3d" class="nav-item">🏙️ Tampilan 3D</a>
   <a data-page="produk" class="nav-item">📦 Produk</a>
   <a data-page="laporan" class="nav-item">📊 Laporan</a>
   <a data-page="banding" class="nav-item">🔍 Bandingkan Sistem</a>
@@ -255,6 +257,57 @@
       <input type="text" id="petaCari" placeholder="Cari rak / SKU…" style="margin-bottom:10px">
       <button class="btn-mini" id="btnPetaSembunyikan" style="margin-bottom:10px">Tampilkan hanya yang kosong</button>
       <div id="petaDaftar" class="list"></div>
+    </div>
+  </section>
+
+  <!-- ============ TAMPILAN 3D (WEBVIEW) ============ -->
+  <section class="page page-3d" id="page-3d">
+    <div id="s3dStage">
+      <div id="s3dBoot">MEMUAT SCENE 3D…</div>
+
+      <div id="s3dTop">
+        <div class="brand">
+          <span class="logo">G</span>
+          <span class="ttl">GUDANGKU 3D<u id="s3dLokasi">—</u></span>
+        </div>
+        <span class="spacer"></span>
+        <div id="s3dJamWrap">
+          <span>JAM</span>
+          <input type="range" id="s3dJam" min="6" max="18" step="0.25" value="13">
+          <b id="s3dJamLabel">13:00</b>
+        </div>
+        <button id="s3dMenu" type="button">☰ Menu</button>
+      </div>
+
+      <div id="s3dStats">
+        <div class="st"><i id="s3dRak">0</i><u>RAK</u></div>
+        <div class="st"><i id="s3dLevel">0</i><u>LEVEL</u></div>
+        <div class="st"><i id="s3dSku">0</i><u>SKU</u></div>
+        <div class="st"><i id="s3dPcs">0</i><u>PCS</u></div>
+        <div class="st"><i id="s3dIsi">0</i><u>TERISI</u></div>
+      </div>
+
+      <div id="s3dSearch">
+        <input type="text" id="s3dCari" placeholder="cari SKU / nama produk…" autocomplete="off" spellcheck="false">
+        <span class="hits" id="s3dHits"></span>
+        <button type="button" id="s3dClear">BERSIH</button>
+      </div>
+
+      <div id="s3dPanel">
+        <div id="s3dLegend"></div>
+        <div id="s3dDetail">
+          <div class="hd"><b id="s3dTitle">PILIH RAK</b><span class="tag" id="s3dTag">—</span></div>
+          <div class="bd" id="s3dBody"><div class="hint">Ketuk satu rak di 3D untuk melihat isi per level.</div></div>
+        </div>
+        <div id="s3dCtrls">
+          <button type="button" data-act="top">⌂ ATAS</button>
+          <button type="button" data-act="iso">◈ ISO</button>
+          <button type="button" data-act="isi">▤ ISI</button>
+          <button type="button" data-act="label">🏷</button>
+          <button type="button" data-act="reset">↺</button>
+          <button type="button" data-act="rebuild">⟳ MUAT</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -820,12 +873,15 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=72"></script>
-<script src="xlsx-baca.js?v=72"></script>
-<script src="barcode.js?v=72"></script>
-<script src="suara.js?v=72"></script>
-<script src="qr.js?v=72"></script>
-<script src="store.js?v=72"></script>
-<script src="app.js?v=72"></script>
+<script src="xlsx.js?v=73"></script>
+<script src="xlsx-baca.js?v=73"></script>
+<script src="barcode.js?v=73"></script>
+<script src="suara.js?v=73"></script>
+<script src="qr.js?v=73"></script>
+<script src="store.js?v=73"></script>
+<script src="lib/three.min.js?v=73"></script>
+<script src="lib/OrbitControls.js?v=73"></script>
+<script src="scene3d.js?v=73"></script>
+<script src="app.js?v=73"></script>
 </body>
 </html>

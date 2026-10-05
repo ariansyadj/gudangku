@@ -1,0 +1,256 @@
+/* Uji headless scene3d.js (GudangKu 3D webview, mode siang):
+   stub THREE + DOM + GK, muat scene3d.js, buka halaman 3D,
+   pastikan: 0 error, scene terisi, palet siang benar, detail rak jalan.
+   Jalankan: node test-scene3d.js */
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const DIR = __dirname;
+const LOG = [];
+const errs = [];
+function ok(c, m) { LOG.push((c ? '  OK  ' : ' FAIL ') + m); if (!c) errs.push(m); return c; }
+
+/* ---------- DOM stub ---------- */
+function ctx2d() {
+  const noop = () => {};
+  return new Proxy({ fillStyle: '', strokeStyle: '', font: '', lineWidth: 1, measureText: () => ({ width: 8 }) },
+    { get: (t, k) => (k in t ? t[k] : noop), set: (t, k, v) => { t[k] = v; return true; } });
+}
+function mkCanvas() { return { width: 0, height: 0, style: {}, getContext: ctx2d }; }
+function mkEl(tag) {
+  const e = {
+    tagName: tag, children: [], childNodes: [], style: {}, dataset: {},
+    classList: { _s: new Set(), add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    className: '', id: '', innerHTML: '', textContent: '', value: '', scrollTop: 0, scrollHeight: 0,
+    clientWidth: 390, clientHeight: 844,
+    appendChild(c) { this.children.push(c); this.childNodes.push(c); c.parent = this; return c; },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); return c; },
+    addEventListener(t, f) { (this._h = this._h || {})[t] = f; }, removeEventListener() {},
+    closest() { return null; },
+    getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 390, height: 844, right: 390, bottom: 844 }),
+    setAttribute() {}, querySelectorAll: () => [], querySelector: () => null, focus() {}
+  };
+  e.classList.toggle = (c, on) => { if (on === undefined) e.classList._s.has(c) ? e.classList._s.delete(c) : e.classList._s.add(c); else on ? e.classList._s.add(c) : e.classList._s.delete(c); };
+  e.classList.add = (c) => e.classList._s.add(c);
+  e.classList.remove = (c) => e.classList._s.delete(c);
+  e.classList.contains = (c) => e.classList._s.has(c);
+  return e;
+}
+const IDS = ['s3dStage', 's3dBoot', 's3dTop', 's3dLokasi', 's3dJam', 's3dJamLabel', 's3dMenu', 's3dStats',
+  's3dRak', 's3dLevel', 's3dSku', 's3dPcs', 's3dIsi', 's3dCari', 's3dHits', 's3dClear',
+  's3dLegend', 's3dPanel', 's3dDetail', 's3dTitle', 's3dTag', 's3dBody', 's3dCtrls', 'page-3d'];
+const els = {};
+IDS.forEach(id => { els[id] = mkEl('div'); els[id].id = id; });
+els['s3dCari'].value = '';
+els['s3dJam'].value = '13';
+const body = mkEl('body');
+const doc = {
+  getElementById: id => els[id] || null,
+  createElement: t => (t === 'canvas' ? mkCanvas() : mkEl(t)),
+  querySelector: s => (s === '.page.active' ? els['page-3d'] : mkEl('div')),
+  querySelectorAll: () => [], addEventListener(t, f) { doc._dom = doc._dom || {}; doc._dom[t] = f; },
+  body, documentElement: mkEl('html')
+};
+
+/* ---------- THREE stub ---------- */
+let meshCalls = 0, renderCalls = 0, spriteCalls = 0, instCalls = 0;
+const V3 = class {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  set(x, y, z) { if (x && typeof x === 'object') { this.x = x.x; this.y = x.y; this.z = x.z; } else { this.x = x; this.y = y; this.z = z; } return this; }
+  copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+  setScalar(v) { this.x = this.y = this.z = v; return this; }
+  multiplyScalar() { return this; } addScaledVector() { return this; } distanceTo() { return 1; } normalize() { return this; }
+};
+const Color = class { constructor(c) { this.hex = c; } set(c) { this.hex = c; return this; } };
+const O3 = class {
+  constructor() {
+    this.position = new V3(); this.up = new V3(0, 1, 0); this.scale = new V3(1, 1, 1);
+    this.rotation = { x: 0, y: 0, z: 0, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; } };
+    this.children = []; this.parent = null; this.userData = {}; this.visible = true;
+    this.castShadow = false; this.receiveShadow = false; this.material = null; this.geometry = null;
+  }
+  add(...c) { c.forEach(k => { k.parent = this; this.children.push(k); }); return this; }
+  remove(k) { const i = this.children.indexOf(k); if (i >= 0) this.children.splice(i, 1); }
+  updateMatrix() {} lookAt() {} traverse(f) { this.children.forEach(c => { f(c); c.traverse && c.traverse(f); }); }
+};
+class Group extends O3 {}
+class Scene extends O3 { constructor() { super(); this.fog = null; } }
+class Mesh extends O3 { constructor(g, m) { super(); this.geometry = g; this.material = m; meshCalls++; } }
+class Sprite extends O3 { constructor(m) { super(); this.material = m; spriteCalls++; } }
+class InstancedMesh extends Mesh {
+  constructor(g, m, n) { super(g, m); this.count = n; this.instanceMatrix = { needsUpdate: false }; instCalls++; }
+  setMatrixAt() {}
+}
+class Light extends O3 {
+  constructor(c, i) { super(); this.color = c ? new Color(c) : null; this.groundColor = new Color('#fff'); this.intensity = i; this.castShadow = false; this.shadow = { mapSize: { set() {} }, camera: {}, bias: 0 }; }
+}
+class Raycaster { constructor() { this.params = {}; } setFromCamera() {} intersectObjects() { return []; } }
+const THREE = {
+  REVISION: '128', sRGBEncoding: 3001, BackSide: 1, PCFSoftShadowMap: 2,
+  Vector2: class { constructor() { this.x = 0; this.y = 0; } },
+  Vector3: V3, Object3D: O3, Group, Scene, Mesh, Sprite, InstancedMesh, Color, Raycaster,
+  BoxGeometry: class {}, SphereGeometry: class {},
+  MeshLambertMaterial: class { constructor(o) { Object.assign(this, o || {}); if (typeof this.color === 'string') this.color = new Color(this.color); } },
+  MeshBasicMaterial: class { constructor(o) { Object.assign(this, o || {}); if (typeof this.color === 'string') this.color = new Color(this.color); } },
+  SpriteMaterial: class { constructor(o) { Object.assign(this, o || {}); } },
+  CanvasTexture: class { constructor(c) { this.image = c; this.needsUpdate = false; this.magFilter = 0; } },
+  Fog: class { constructor(c, a, b) { Object.assign(this, { color: new Color(c), a, b }); } },
+  AmbientLight: class extends Light {}, HemisphereLight: class extends Light {}, DirectionalLight: class extends Light {},
+  PerspectiveCamera: class extends O3 {
+    constructor() { super(); this.aspect = 1; this.fov = 50; this.updateProjectionMatrix = () => {}; }
+  },
+  WebGLRenderer: class {
+    constructor(o) { Object.assign(this, { shadowMap: { enabled: false, type: 0 }, toneMappingExposure: 1 }, o || {}); this.domElement = mkEl('canvas'); }
+    setPixelRatio() {} setSize() {} render() { renderCalls++; } getContext() { return {}; }
+  },
+  OrbitControls: class {
+    constructor(c, d) { this.object = c; this.domElement = d; this.target = new V3(); }
+    update() {} dispose() {}
+  }
+};
+
+/* ---------- GK stub (data live, 48 rak standar) ---------- */
+const POLA = [
+  { nama: 'LCD / Touchscreen', kode: 'A', dari: 1, sampai: 10, level: 5 },
+  { nama: 'Battery', kode: 'B', dari: 1, sampai: 10, level: 4 },
+  { nama: 'Sparepart & Flex', kode: 'C', dari: 1, sampai: 20, level: 6 },
+  { nama: 'Aksesoris', kode: 'D', dari: 1, sampai: 8, level: 3 }
+];
+const lokasi = [{ id: 'L1', kode: 'KWSN', nama: 'MEGA MAS' }];
+const zona = POLA.map((p, i) => ({ id: 'Z' + i, lokasi_id: 'L1', kode: p.kode, nama: p.nama }));
+const rak = [];
+zona.forEach((z, zi) => {
+  for (let k = p_dari(POLA[zi]); k <= POLA[zi].sampai; k++) {
+    rak.push({ id: 'R' + z.kode + k, zona_id: z.id, kode: z.kode + k, nama: 'Rak ' + z.kode + k, level_count: POLA[zi].level });
+  }
+});
+function p_dari(p) { return p.dari; }
+const dbPosisi = [];
+const produk = [];
+rak.slice(0, 20).forEach((r, i) => {
+  const pid = 'P' + i;
+  produk.push({ id: pid, sku: 'INX' + (1000 + i), nama: 'Lcd iPhone ' + (11 + (i % 5)), varian: 'OG', kategori: i % 2 ? 'ACCESORIS' : 'SPAREPART', satuan: 'Pcs' });
+  /* isi 1 level per rak */
+  dbPosisi.push({ id: 'X' + i, produk_id: pid, rak_id: r.id, level: 1 + (i % r.level_count), slot: i % 3 === 0 ? 'A' : '', qty: 5 + i });
+});
+const GK = {
+  getLokasiAktif: () => 'L1',
+  lokasiBoleh: () => lokasi,
+  lokasiList: () => lokasi,
+  zonaList: (id) => zona.filter(z => z.lokasi_id === id),
+  produkList: () => produk,
+  rakLengkap: (id) => { const r = rak.find(x => x.id === id); return { rak: r, label: 'KWSN-' + (r ? zona.find(z => z.id === r.zona_id).kode : '?') + '-' + (r ? r.kode : '?') }; },
+  petaRak: (id) => {
+    const zids = zona.filter(z => z.lokasi_id === id).map(z => z.id);
+    return rak.filter(r => zids.includes(r.zona_id)).map(r => {
+      const z = zona.find(x => x.id === r.zona_id);
+      const isi = dbPosisi.filter(p => p.rak_id === r.id && p.qty > 0).map(p => {
+        const prod = produk.find(x => x.id === p.produk_id);
+        return { produk: prod, qty: p.qty, level: p.level, slot: p.slot || '' };
+      }).filter(x => x.produk);
+      return { rak: r, label: 'KWSN-' + z.kode + '-' + r.kode, isi, total: isi.reduce((s, x) => s + x.qty, 0), jenis: isi.length, kosong: !isi.length };
+    }).sort((a, b) => a.label.localeCompare(b.label));
+  }
+};
+
+/* ---------- jalankan ---------- */
+let clock = 100000;
+const win = { innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, performance: { now: () => clock }, requestAnimationFrame: () => 0, setInterval: () => 0, clearInterval: () => {}, addEventListener: () => {}, document: doc };
+win.window = win; win.globalThis = win; win.self = win;
+let rafCb = null;
+const ivals = [];
+const sandbox = Object.assign(win, {
+  THREE, GK, console, setTimeout: () => 0, clearTimeout: () => {}, JSON, Math, Date, Object, Array, String, Number, parseInt, parseFloat, isNaN,
+  requestAnimationFrame: (cb) => { rafCb = cb; return ++frames; },
+  setInterval: (fn, ms) => { const id = ivals.length + 1; ivals[id] = { id, fn, ms }; return id; },
+  clearInterval: (id) => { if (ivals[id]) ivals[id].dead = true; }
+});
+let frames = 0;
+sandbox.__rafCb = () => rafCb;
+sandbox.__ivals = ivals;
+Object.defineProperty(sandbox, 'frames', { get: () => frames });
+vm.createContext(sandbox);
+
+let fatal = null;
+try {
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'scene3d.js'), 'utf8'), sandbox, { filename: 'scene3d.js' });
+} catch (e) { fatal = e; }
+ok(!fatal, 'scene3d.js load tanpa error' + (fatal ? ' → ' + fatal.message : ''));
+
+if (!fatal) {
+  const S3 = sandbox.Scene3D;
+  ok(!!S3, 'Scene3D terekspor');
+  if (doc._dom && doc._dom.DOMContentLoaded) doc._dom.DOMContentLoaded();
+  S3.buka();
+  const S = S3._S;
+  ok(S.ok === true, 'scene aktif: ok=' + S.ok + ' gagal=' + S.gagal);
+  ok(!!S.scene && !!S.camera && !!S.renderer, 'renderer/scene/camera dibuat');
+  ok(S.D && S.D.rak.length === 48, '48 rak terbaca dari GK (dapat ' + (S.D ? S.D.rak.length : '?') + ')');
+  ok(S.D && S.D.ringkasan.totalLevel === 234, 'total level 234 (dapat ' + (S.D ? S.D.ringkasan.totalLevel : '?') + ')');
+  ok(S.D && S.D.ringkasan.totalUnit > 0, 'total pcs ' + (S.D ? S.D.ringkasan.totalUnit : '?'));
+  ok(Object.keys(S.rak).length === 48, 'node rak = ' + Object.keys(S.rak).length);
+  ok(S.pick.length === 48, 'proxy pick = ' + S.pick.length);
+  ok(meshCalls > 900, 'mesh dibuat: ' + meshCalls);
+  ok(spriteCalls >= 48, 'label rak + zona: ' + spriteCalls);
+  ok(instCalls >= 4, 'lantai instanced: ' + instCalls);
+
+  /* HUD terisi */
+  ok(els.s3dRak.textContent === '48', 'HUD RAK = ' + els.s3dRak.textContent);
+  ok(els.s3dLevel.textContent === '234', 'HUD LEVEL = ' + els.s3dLevel.textContent);
+  ok(els.s3dIsi.textContent.indexOf('/48') > 0, 'HUD TERISI = ' + els.s3dIsi.textContent);
+  ok(els.s3dLokasi.textContent.indexOf('KWSN') === 0, 'HUD lokasi = ' + els.s3dLokasi.textContent);
+  ok(els.s3dLegend.children.length === 4, ' legenda zona = ' + els.s3dLegend.children.length);
+
+  /* pencarian SKU: harus kena rak, wireframe menyala, panel menampilkan SKU itu */
+  const q = els.s3dCari;
+  q.value = 'INX1000';
+  els.s3dCari._h && els.s3dCari._h.input && els.s3dCari._h.input();
+  ok(els.s3dHits.textContent === '1 SKU', 'jumlah hasil cari = ' + els.s3dHits.textContent);
+  ok(S.hit.length > 0, 'highlight rak hasil cari: ' + S.hit.length);
+  ok(/KWSN-/.test(els.s3dTitle.textContent), 'panel pindah ke rak hasil: "' + els.s3dTitle.textContent + '"');
+  ok(els.s3dBody.innerHTML.indexOf('INX1000') >= 0, 'panel detail memuat SKU INX1000');
+
+  /* palet siang: jam 6..18 tidak gelap, noon paling terang */
+  const p6 = S3._palet(6), p13 = S3._palet(13), p18 = S3._palet(18);
+  function lum(hex) { const h = hex.replace('#', ''); return (parseInt(h.slice(0, 2), 16) * .3 + parseInt(h.slice(2, 4), 16) * .59 + parseInt(h.slice(4, 6), 16) * .11); }
+  ok(lum(p13.hor) > 200, 'langit jam 13 terang (lum ' + lum(p13.hor).toFixed(0) + ')');
+  ok(lum(p6.hor) < lum(p13.hor), 'jam 6 lebih redup dari jam 13');
+  ok(lum(p18.hor) < lum(p13.hor), 'jam 18 lebih redup dari jam 13');
+  ok(p13.dirI > 0.85 && p6.dirI < 0.6, 'intensitas matahari noon ' + p13.dirI.toFixed(2) + ' > pagi ' + p6.dirI.toFixed(2));
+  /* cegah over-exposure: total cahaya jangan melebihi ~1.8 */
+  [6, 9, 13, 16, 18].forEach(function (j) {
+    var p = S3._palet(j);
+    ok(p.dirI + p.ambI + p.hemiI < 1.85, 'jam ' + j + ' total cahaya ' + (p.dirI + p.ambI + p.hemiI).toFixed(2) + ' < 1.85');
+  });
+  S3.setJam(7.5);
+  ok(els.s3dJamLabel.textContent === '07:30', 'label jam = ' + els.s3dJamLabel.textContent);
+  ok(/linear-gradient/.test(els.s3dStage.style.background || ''), 'latar gradien langit terpasang');
+  ok(S.sun.position.y > 0, 'posisi matahari di atas cakrawala y=' + S.sun.position.y.toFixed(1));
+  S3.setJam(13);
+
+  /* ---------- loop ---------- */
+  S3.tutup();
+  ok(S.aktif === false, 'tutup() menghentikan scene');
+  ok(sandbox.document.body.classList.contains('mode-3d') === false, 'body.mode-3d dilepas');
+
+  S3.buka();
+  ok(S.aktif === true, 'buka() lagi → aktif');
+  /* pompa rAF manual (stub hanya menyimpan callback, tidak memanggil sendiri) */
+  function pumpRaf(n) { for (let i = 0; i < (n || 3); i++) { const cb = sandbox.__rafCb(); if (!cb) break; cb(); } }
+  pumpRaf(5);
+  ok(renderCalls > 0, 'render dipanggil ' + renderCalls + 'x lewat rAF');
+  /* jaring pengaman: rAF mati → setInterval harus rescuing */
+  clock += 900;                                    /* simulasikan WebView membekukan >450ms */
+  const before = renderCalls;
+  const iv = ivals.filter(x => x && !x.dead && x.ms === 120).pop();
+  ok(!!iv, 'interval pengaman 120ms terdaftar');
+  if (iv) iv.fn();
+  ok(renderCalls > before, 'jaring pengaman setInterval tetap merender (' + before + '→' + renderCalls + ')');
+  S3.tutup();
+}
+
+/* ---------- hasil ---------- */
+console.log(LOG.join('\n'));
+console.log('\nRINGKASAN: mesh=' + meshCalls + ' sprite=' + spriteCalls + ' instanced=' + instCalls + ' render=' + renderCalls);
+if (errs.length) { console.log('\n❌ GAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
+console.log('\n✅ SEMUA UJI LULUS');
