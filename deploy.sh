@@ -16,7 +16,7 @@ cd "$(dirname "$0")" || exit 1
 echo "📦 Menyiapkan file..."
 rm -rf /tmp/gk-deploy
 mkdir -p /tmp/gk-deploy
-for f in index.html style.css store.js app.js qr.js suara.js xlsx.js xlsx-baca.js \
+for f in index.html style.css store.js app.js qr.js suara.js xlsx.js xlsx-baca.js barcode.js \
          README.md PANDUAN-PEMAKAIAN.html KARTU-CEPAT.html cek-kompatibel.html; do
   [ -f "$f" ] && cp "$f" /tmp/gk-deploy/
 done

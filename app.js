@@ -174,7 +174,13 @@ function renderCari(kata) {
   if (!kata || !kata.trim()) { out.innerHTML = ''; return; }
   const hasil = GK.cariPosisi(kata);
   if (!hasil.length) {
-    out.innerHTML = `<div class="empty">Tidak ditemukan: <b>${esc(kata)}</b><br><br>Produk belum ada di master?<br>Tambahkan di menu <b>Produk</b>.</div>`;
+    // kalau isinya angka panjang (khas barcode), tawarkan daftarkan langsung
+    const sepertiBarcode = /^[\x20-\x7e]{6,}$/.test(kata.trim()) && /\d/.test(kata);
+    out.innerHTML = `<div class="empty">
+      Tidak ditemukan: <b>${esc(kata)}</b><br><br>
+      Produk belum ada di master?<br>Tambahkan di menu <b>Produk</b>.
+      ${sepertiBarcode ? `<br><br><button class="btn-primary" onclick="tawarkanDaftarkanBarcode('${esc(kata)}')">🏷 Daftarkan barcode ini ke produk</button>` : ''}
+    </div>`;
     return;
   }
   out.innerHTML = hasil.map(h => {
@@ -214,13 +220,11 @@ function aksiScanCepat(inputEl, targetEl) {
       renderCari(kata);
     }
   } else {
-    if (targetEl) {
-      pindahPage('scan');
-      $('#scanUtama').value = kata;
-      renderCari(kata);
-    } else {
-      renderCari(kata);
-    }
+    // kode belum dikenal → tawarkan daftarkan ke produk
+    tawarkanDaftarkanBarcode(kata, prod => {
+      if (targetEl) { pindahPage('scan'); $('#scanUtama').value = kata; renderCari(kata); }
+      else renderCari(kata);
+    });
   }
   inputEl.value = '';
 }
@@ -549,6 +553,7 @@ function scanBarangOpname() {
   if (!prod) {
     toast(`⚠️ Barcode "${kata}" tidak dikenali`);
     inp.value = '';
+    tawarkanDaftarkanBarcode(kata);
     return;
   }
 
@@ -1007,7 +1012,18 @@ function renderProduk() {
       ${pos.length ? `<div class="item-sub" style="margin-top:6px;font-size:11px">
         📍 ${pos.map(x => esc(GK.rakLengkap(x.rak_id).label) + ' (' + x.qty + ')').join(' · ')}
       </div>` : ''}
+      ${(() => {
+        const bc = GK.barcodeList(p);
+        if (!bc.length) return '';
+        return `<div class="item-sub" style="margin-top:6px;font-size:11px;display:flex;flex-wrap:wrap;gap:4px">
+          ${bc.slice(0, 4).map(b =>
+            `<span class="badge badge-abu" style="font-size:10px">${esc(b.kode)}${b.sumber !== 'internal' ? ' · ' + esc(b.sumber) : ''}</span>`
+          ).join('')}
+          ${bc.length > 4 ? `<span class="badge badge-abu" style="font-size:10px">+${bc.length - 4} lagi</span>` : ''}
+        </div>`;
+      })()}
       <button class="btn-mini" style="margin-top:8px" onclick="aturPosisi('${p.id}')">📍 Atur Posisi Rak</button>
+      <button class="btn-mini" style="margin-top:8px" onclick="kelolaBarcode('${p.id}')">🏷 Barcode (${GK.barcodeList(p).length})</button>
       <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusProduk('${p.id}')">Hapus</button>
     </div>`;
   }).join('') : '<div class="empty">Belum ada produk.</div>';
@@ -1016,6 +1032,325 @@ function renderProduk() {
 }
 
 function hapusProduk(id) { if (confirm('Hapus produk ini?')) { GK.produkHapus(id); renderProduk(); } }
+
+/* ============================================================
+   BARCODE ASING — daftarkan tanpa menyentuh CSV
+   Dipanggil saat scan menghasilkan kode yang belum dikenal.
+   Pengguna cukup pilih produknya, barcode tersimpan otomatis.
+   ============================================================ */
+function tawarkanDaftarkanBarcode(kode, setelahSimpan) {
+  const k = String(kode || '').trim();
+  if (!k) return;
+
+  // kalau ternyata sudah terdaftar (mis. baru saja ditambah), langsung lanjut
+  const sudah = GK.produkByBarcode(k);
+  if (sudah) { toast('Barcode milik ' + sudah.sku); if (setelahSimpan) setelahSimpan(sudah); return; }
+
+  const semua = GK.produkList();
+  const opsi = semua.slice(0, 300).map(p =>
+    `<option value="${p.id}">${esc(p.sku)} — ${esc(p.nama)}${p.varian ? ' ' + esc(p.varian) : ''}</option>`
+  ).join('');
+
+  modal('🏷 Barcode belum terdaftar', `
+    <div class="item" style="background:#fef3c7;border:1px solid #fcd34d;margin-bottom:12px">
+      <div class="item-sub">
+        Barcode <b style="font-family:monospace;font-size:14px">${esc(k)}</b> belum ada di sistem.
+        Pilih produk pemiliknya — barcode langsung tersimpan, tidak perlu isi CSV.
+      </div>
+    </div>
+
+    <label>Cari produk</label>
+    <input type="text" id="bcaCari" placeholder="Ketik SKU / nama produk…" autocomplete="off">
+
+    <label style="margin-top:8px">Produk</label>
+    <select id="bcaProduk" size="6" style="height:auto">${opsi || '<option value="">— belum ada produk —</option>'}</select>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <label style="flex:1;min-width:120px;margin:0">Sumber
+        <select id="bcaSumber">
+          ${GK.SUMBER_BARCODE.map(s => `<option value="${s}" ${s === 'supplier' ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>
+      </label>
+      <label style="flex:1;min-width:120px;margin:0">Catatan
+        <input type="text" id="bcaKet" placeholder="mis. nama supplier">
+      </label>
+    </div>
+
+    <button class="btn-primary" style="margin-top:12px" id="bcaSimpan">
+      ✔ Daftarkan ke Produk Ini
+    </button>
+    <button class="btn-outline" style="margin-top:8px" id="bcaBaru">
+      ➕ Produk Baru dari Barcode Ini
+    </button>
+  `);
+
+  // pasang aksi & pencarian (hindari onclick dengan string berkutip)
+  setTimeout(() => {
+    const bSimpan = document.querySelector('#bcaSimpan');
+    if (bSimpan) bSimpan.addEventListener('click', () => simpanBarcodeAsing(k, !!setelahSimpan));
+    const bBaru = document.querySelector('#bcaBaru');
+    if (bBaru) bBaru.addEventListener('click', () => buatProdukBaruDariBarcode(k));
+
+    const cari = document.querySelector('#bcaCari');
+    const sel = document.querySelector('#bcaProduk');
+    if (!cari || !sel) return;
+    cari.focus();
+    const asli = Array.from(sel.options).map(o => ({ v: o.value, t: o.text }));
+    cari.addEventListener('input', () => {
+      const q = cari.value.toLowerCase().trim();
+      const hasil = q ? asli.filter(o => o.t.toLowerCase().includes(q)) : asli;
+      sel.innerHTML = hasil.map(o => `<option value="${o.v}">${esc(o.t)}</option>`).join('')
+        || '<option value="">— tidak ada yang cocok —</option>';
+    });
+    cari.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); simpanBarcodeAsing(k, !!setelahSimpan); }
+    });
+  }, 150);
+}
+
+function simpanBarcodeAsing(kode, setelahSimpan) {
+  const sel = document.querySelector('#bcaProduk');
+  const id = sel ? sel.value : '';
+  if (!id) { toast('Pilih produk dulu'); return; }
+  const sumber = (document.querySelector('#bcaSumber') || {}).value || 'supplier';
+  const ket = (document.querySelector('#bcaKet') || {}).value || '';
+
+  const r = GK.barcodeTambah(id, kode, sumber, ket);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+
+  const p = GK.produkList().find(x => x.id === id);
+  toast(`✅ ${kode} → ${p ? p.sku : ''}`);
+  tutupModal();
+  renderProduk();
+  if (setelahSimpan) {
+    const prod = GK.produkByBarcode(kode);
+    if (prod && typeof setelahSimpan === 'function') setelahSimpan(prod);
+  }
+}
+
+/* bikin produk baru sekaligus tempel barcodenya */
+function buatProdukBaruDariBarcode(kode) {
+  modal('Produk Baru', `
+    <div class="item-sub" style="margin-bottom:10px">
+      Barcode <b style="font-family:monospace">${esc(kode)}</b> akan langsung ditautkan.
+    </div>
+    <label>SKU</label>
+    <input type="text" id="npSku" placeholder="mis. INX1400" autocomplete="off">
+    <label>Nama Produk</label>
+    <input type="text" id="npNama" placeholder="mis. Lcd iPhone 12" autocomplete="off">
+    <label>Varian (opsional)</label>
+    <input type="text" id="npVarian" placeholder="mis. BPE Black">
+    <label>Kategori</label>
+    <input type="text" id="npKategori" value="SPAREPART">
+    <label style="margin-top:8px">Sumber barcode</label>
+    <select id="npSumber">
+      ${GK.SUMBER_BARCODE.map(s => `<option value="${s}" ${s === 'supplier' ? 'selected' : ''}>${s}</option>`).join('')}
+    </select>
+    <button class="btn-primary" style="margin-top:12px" onclick="simpanProdukBaruBarcode('${esc(kode)}')">Simpan Produk</button>
+  `);
+  setTimeout(() => { const el = document.querySelector('#npSku'); if (el) el.focus(); }, 150);
+}
+
+function simpanProdukBaruBarcode(kode) {
+  const sku = (document.querySelector('#npSku') || {}).value.trim();
+  const nama = (document.querySelector('#npNama') || {}).value.trim();
+  const varian = (document.querySelector('#npVarian') || {}).value.trim();
+  const kategori = (document.querySelector('#npKategori') || {}).value.trim();
+  const sumber = (document.querySelector('#npSumber') || {}).value || 'supplier';
+  if (!sku || !nama) { toast('SKU & nama wajib'); return; }
+  if (GK.produkBySku(sku)) { toast('SKU sudah ada'); return; }
+
+  const p = GK.produkTambah(sku, nama, varian, kategori);
+  const r = GK.barcodeTambah(p.id, kode, sumber, '');
+  toast(r.ok ? `✅ ${sku} dibuat + barcode tertaut` : `Produk dibuat, barcode gagal: ${r.pesan}`);
+  tutupModal();
+  renderProduk();
+}
+
+/* ============================================================
+   KELOLA BARCODE PRODUK
+   Satu produk boleh punya banyak barcode — dari supplier
+   berbeda, tapi masuk ke SKU internal yang sama.
+   ============================================================ */
+function kelolaBarcode(prodId) {
+  const p = GK.produkList().find(x => x.id === prodId);
+  if (!p) return;
+  const daftar = GK.barcodeList(p);
+
+  // kode barcode bisa berisi karakter khusus — simpan di data-attribute
+  const baris = daftar.length ? daftar.map((b, i) => {
+    const warna = { internal: 'badge-hijau', supplier: 'badge-biru', kemasan: 'badge-kuning', lain: 'badge-abu' }[b.sumber] || 'badge-abu';
+    return `<div class="item" style="margin-bottom:8px">
+      <div class="item-top">
+        <div style="flex:1;min-width:0">
+          <div class="item-judul" style="font-family:monospace;font-size:14px">${esc(b.kode)}</div>
+          <div class="item-sub"><span class="badge ${warna}" style="font-size:10px">${esc(b.sumber)}</span>${b.ket ? ' · ' + esc(b.ket) : ''}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-mini" data-bc="${esc(b.kode)}" data-act="lihat">Lihat</button>
+        <button class="btn-mini" data-bc="${esc(b.kode)}" data-act="ubah">Ubah</button>
+        <button class="btn-mini" style="background:#fee2e2;color:#b91c1c" data-bc="${esc(b.kode)}" data-act="hapus">Hapus</button>
+      </div>
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada barcode.</div>';
+
+  const opsiSumber = GK.SUMBER_BARCODE.map(s =>
+    `<option value="${s}" ${s === 'supplier' ? 'selected' : ''}>${s}</option>`).join('');
+
+  modal('🏷 Barcode — ' + p.nama + (p.varian ? ' ' + p.varian : ''), `
+    <div class="item-sub" style="margin-bottom:10px">
+      SKU: <b>${esc(p.sku)}</b> · ${daftar.length} barcode
+    </div>
+
+    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px;margin-bottom:12px">
+      <b style="font-size:13px">Tambah barcode</b>
+      <div class="item-sub" style="margin:4px 0 8px">
+        Scan barcode supplier, atau ketik manual. Boleh barcode apa saja yang menempel di barang ini.
+      </div>
+      <input type="text" id="bcKode" placeholder="Scan / ketik barcode…" inputmode="numeric" autocomplete="off">
+      <label style="margin-top:8px">Sumber</label>
+      <select id="bcSumber">${opsiSumber}</select>
+      <label style="margin-top:8px">Catatan (opsional)</label>
+      <input type="text" id="bcKet" placeholder="mis. nama supplier / nomor box">
+      <button class="btn-primary" style="margin-top:10px" onclick="simpanBarcodeBaru('${prodId}')">➕ Tambah Barcode</button>
+    </div>
+
+    <b style="font-size:13px">Daftar barcode</b>
+    <div style="margin-top:8px">${baris}</div>
+
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn-outline" onclick="cetakBarcodeProduk('${prodId}')">🖨 Cetak Semua</button>
+      <button class="btn-outline" onclick="cetakBarcodeProduk('${prodId}', true)">🖨 Cetak Internal Saja</button>
+    </div>
+  `);
+
+  // pasang aksi tombol per barcode (hindari onclick dengan string berkutip)
+  setTimeout(() => {
+    document.querySelectorAll('#modalBody [data-bc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const kode = btn.getAttribute('data-bc');
+        const act = btn.getAttribute('data-act');
+        if (act === 'lihat') lihatBarcode(kode);
+        else if (act === 'ubah') ubahBarcode(prodId, kode);
+        else if (act === 'hapus') hapusBarcodeUI(prodId, kode);
+      });
+    });
+
+    // fokus & auto-submit saat scan (pemindai biasanya kirim Enter)
+    const inp = document.querySelector('#bcKode');
+    if (inp) {
+      inp.focus();
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); simpanBarcodeBaru(prodId); }
+      });
+    }
+  }, 150);
+}
+
+function simpanBarcodeBaru(prodId) {
+  const kode = (document.querySelector('#bcKode') || {}).value || '';
+  const sumber = (document.querySelector('#bcSumber') || {}).value || 'supplier';
+  const ket = (document.querySelector('#bcKet') || {}).value || '';
+  if (!kode.trim()) { toast('Isi / scan barcode dulu'); return; }
+
+  const r = GK.barcodeTambah(prodId, kode.trim(), sumber, ket);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+  toast('✅ Barcode ditambahkan');
+  kelolaBarcode(prodId);   // render ulang modal
+  renderProduk();
+}
+
+function hapusBarcodeUI(prodId, kode) {
+  if (!confirm(`Hapus barcode ${kode}?`)) return;
+  GK.barcodeHapus(prodId, kode);
+  toast('Barcode dihapus');
+  kelolaBarcode(prodId);
+  renderProduk();
+}
+
+function ubahBarcode(prodId, kode) {
+  const p = GK.produkList().find(x => x.id === prodId);
+  const b = GK.barcodeList(p).find(x => x.kode === kode);
+  if (!b) return;
+  const opsi = GK.SUMBER_BARCODE.map(s =>
+    `<option value="${s}" ${s === b.sumber ? 'selected' : ''}>${s}</option>`).join('');
+  modal('Ubah Barcode', `
+    <div class="item-sub" style="margin-bottom:10px;font-family:monospace">${esc(b.kode)}</div>
+    <label>Sumber</label>
+    <select id="bcUbahSumber">${opsi}</select>
+    <label>Catatan</label>
+    <input type="text" id="bcUbahKet" value="${esc(b.ket || '')}" placeholder="mis. nama supplier">
+    <button class="btn-primary" style="margin-top:10px" id="bcUbahSimpan">Simpan</button>
+  `);
+  setTimeout(() => {
+    const btn = document.querySelector('#bcUbahSimpan');
+    if (btn) btn.addEventListener('click', () => simpanUbahBarcode(prodId, kode));
+  }, 120);
+}
+
+function simpanUbahBarcode(prodId, kode) {
+  const sumber = (document.querySelector('#bcUbahSumber') || {}).value;
+  const ket = (document.querySelector('#bcUbahKet') || {}).value;
+  GK.barcodeUbah(prodId, kode, sumber, ket);
+  toast('Barcode diperbarui');
+  kelolaBarcode(prodId);
+}
+
+function lihatBarcode(kode) {
+  const bisa = Barcode.bisa(kode);
+  modal('Barcode', `
+    <div style="text-align:center">
+      <div style="font-family:monospace;font-size:16px;margin-bottom:10px">${esc(kode)}</div>
+      ${bisa
+        ? `<div id="bcCanvasWrap" style="background:#fff;padding:8px;border-radius:8px;display:inline-block"></div>`
+        : `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ Tidak bisa dibuat barcode (karakter tidak didukung Code128)</div></div>`}
+    </div>
+  `);
+  if (!bisa) return;
+  setTimeout(() => {
+    const wrap = document.querySelector('#bcCanvasWrap');
+    if (!wrap) return;
+    const c = document.createElement('canvas');
+    Barcode.gambar(c, kode, { tinggi: 80, lebarModul: 2 });
+    wrap.appendChild(c);
+  }, 120);
+}
+
+/* cetak barcode produk — semua barcode atau hanya internal */
+function cetakBarcodeProduk(prodId, internalSaja) {
+  const p = GK.produkList().find(x => x.id === prodId);
+  if (!p) return;
+  let list = GK.barcodeList(p);
+  if (internalSaja) list = list.filter(b => b.sumber === 'internal');
+  if (!list.length) { toast('Tidak ada barcode untuk dicetak'); return; }
+
+  const kartu = list.map(b => {
+    if (!Barcode.bisa(b.kode)) return '';
+    return `<div class="label">
+      ${Barcode.svg(b.kode, { tinggi: 60, lebarModul: 2, margin: 6 })}
+      <div class="nm">${esc(p.nama)}${p.varian ? ' ' + esc(p.varian) : ''}</div>
+      <div class="sk">${esc(b.sumber)}${b.ket ? ' · ' + esc(b.ket) : ''}</div>
+    </div>`;
+  }).join('');
+
+  const w = window.open('', '_blank');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8">
+    <title>Barcode — ${esc(p.nama)}</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 10px; }
+      .label { display:inline-block; border:1px dashed #ccc; border-radius:6px;
+               padding:6px; margin:4px; text-align:center; page-break-inside:avoid; }
+      .nm { font-size:10px; font-weight:600; margin-top:3px; max-width:200px;
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .sk { font-size:8px; color:#666; }
+      @media print { .label { border:none; } }
+    </style></head><body>
+    ${kartu}
+    <script>setTimeout(()=>window.print(),400)<\/script>
+    </body></html>`);
+  w.document.close();
+}
 
 function aturPosisi(id) {
   const p = GK.produkList().find(x => x.id === id);

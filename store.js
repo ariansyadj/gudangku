@@ -1192,9 +1192,82 @@ const GK = (() => {
 
   /* ---------- PRODUK ---------- */
   function produkTambah(sku, nama, varian, kategori, satuan) {
-    const r = { id: uid(), sku: String(sku).trim(), nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs' };
+    const r = { id: uid(), sku: String(sku).trim(), nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs', barcodes: [] };
     db.produk.push(r); save(); return r;
   }
+
+  /* ---------- BARCODE PRODUK ----------
+     Satu produk boleh punya BANYAK barcode — dari supplier berbeda
+     tapi masuk ke SKU internal yang sama.
+     Bentuk: { kode, sumber, ket }
+       sumber: 'internal' | 'supplier' | 'kemasan' | 'lain'
+     Produk lama yang masih punya field .barcode (string) otomatis
+     dimigrasi saat dibaca. */
+  const SUMBER_BARCODE = ['internal', 'supplier', 'kemasan', 'lain'];
+
+  function barcodeList(produk) {
+    if (!produk) return [];
+    if (Array.isArray(produk.barcodes)) return produk.barcodes;
+    // migrasi dari field lama
+    const lama = String(produk.barcode || '').trim();
+    produk.barcodes = lama ? [{ kode: lama, sumber: 'lain', ket: 'dari data lama' }] : [];
+    return produk.barcodes;
+  }
+
+  function barcodeTambah(produk_id, kode, sumber, ket) {
+    const p = db.produk.find(x => x.id === produk_id);
+    if (!p) return { ok: false, pesan: 'Produk tidak ditemukan' };
+    const k = String(kode || '').trim();
+    if (!k) return { ok: false, pesan: 'Barcode kosong' };
+    const list = barcodeList(p);
+    if (list.some(b => b.kode === k)) return { ok: false, pesan: 'Barcode sudah ada di produk ini' };
+    const lain = db.produk.find(x => x.id !== produk_id && barcodeList(x).some(b => b.kode === k));
+    if (lain) return { ok: false, pesan: 'Barcode sudah dipakai ' + lain.sku };
+    list.push({ kode: k, sumber: SUMBER_BARCODE.includes(sumber) ? sumber : 'lain', ket: String(ket || '').trim() });
+    save();
+    return { ok: true, kode: k };
+  }
+
+  function barcodeHapus(produk_id, kode) {
+    const p = db.produk.find(x => x.id === produk_id);
+    if (!p) return;
+    p.barcodes = barcodeList(p).filter(b => b.kode !== kode);
+    save();
+  }
+
+  function barcodeUbah(produk_id, kode, sumber, ket) {
+    const p = db.produk.find(x => x.id === produk_id);
+    if (!p) return;
+    const b = barcodeList(p).find(x => x.kode === String(kode).trim());
+    if (!b) return;
+    b.sumber = SUMBER_BARCODE.includes(sumber) ? sumber : 'lain';
+    b.ket = String(ket || '').trim();
+    save();
+  }
+
+  /* semua barcode di sistem + pemiliknya — untuk audit bentrok */
+  function barcodeSemua() {
+    const out = [];
+    db.produk.forEach(p => {
+      barcodeList(p).forEach(b => {
+        out.push({
+          kode: b.kode, sumber: b.sumber, ket: b.ket || '',
+          produk_id: p.id, sku: p.sku, nama: p.nama, varian: p.varian || ''
+        });
+      });
+    });
+    return out;
+  }
+
+  /* cari produk dari hasil scan — cek semua barcode, lalu SKU */
+  function produkByBarcode(code) {
+    const c = String(code).trim();
+    if (!c) return null;
+    const atas = db.produk.find(p => barcodeList(p).some(b => b.kode === c));
+    if (atas) return atas;
+    return db.produk.find(p => p.sku === c) || null;
+  }
+
   function produkList() { return db.produk; }
   function produkCari(kata) {
     const k = String(kata).toLowerCase().trim();
@@ -1202,35 +1275,41 @@ const GK = (() => {
     return db.produk.filter(p =>
       p.sku.toLowerCase().includes(k) ||
       p.nama.toLowerCase().includes(k) ||
-      (p.varian || '').toLowerCase().includes(k)
+      (p.varian || '').toLowerCase().includes(k) ||
+      barcodeList(p).some(b => b.kode.toLowerCase().includes(k))
     );
   }
   function produkBySku(sku) {
     return db.produk.find(p => p.sku.toLowerCase() === String(sku).toLowerCase().trim());
   }
-  function produkByBarcode(code) {
-    const c = String(code).trim();
-    return db.produk.find(p => (p.barcode && p.barcode === c) || p.sku === c);
-  }
   /* impor massal */
   function produkImpor(rows) {
-    let baru = 0, update = 0;
+    let baru = 0, update = 0, barcodeMasuk = 0, barcodeGagal = 0;
     rows.forEach(r => {
-      const ada = produkBySku(r.sku);
-      if (ada) {
-        ada.nama = r.nama || ada.nama;
-        ada.varian = r.varian || ada.varian;
-        ada.kategori = r.kategori || ada.kategori;
-        if (r.barcode) ada.barcode = r.barcode;
+      let p = produkBySku(r.sku);
+      if (p) {
+        p.nama = r.nama || p.nama;
+        p.varian = r.varian || p.varian;
+        p.kategori = r.kategori || p.kategori;
         update++;
       } else {
-        const p = produkTambah(r.sku, r.nama, r.varian, r.kategori, r.satuan);
-        if (r.barcode) p.barcode = r.barcode;
+        p = produkTambah(r.sku, r.nama, r.varian, r.kategori, r.satuan);
         baru++;
       }
+      // r.barcodes = array kode (bisa banyak)
+      const daftar = Array.isArray(r.barcodes) ? r.barcodes
+                   : (r.barcode ? [r.barcode] : []);
+      daftar.forEach(b => {
+        const kode = String(b.kode || b).trim();
+        const sumber = b.sumber || 'supplier';
+        const ket = b.ket || '';
+        const cek = barcodeTambah(p.id, kode, sumber, ket);
+        if (cek.ok) barcodeMasuk++; else barcodeGagal++;
+      });
     });
-    logAksi('produk.impor', `${baru} baru, ${update} update`); save();
-    return { baru, update };
+    logAksi('produk.impor', `${baru} baru, ${update} update, ${barcodeMasuk} barcode`);
+    save();
+    return { baru, update, barcodeMasuk, barcodeGagal };
   }
   function produkHapus(id) {
     db.produk = db.produk.filter(p => p.id !== id);
@@ -1789,6 +1868,7 @@ const GK = (() => {
     rakHapus, rakLabel, rakLengkap, petaRak, petakanCepat, sudahDipetakan,
     // produk
     produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,
+    barcodeList, barcodeTambah, barcodeHapus, barcodeUbah, barcodeSemua, SUMBER_BARCODE,
     imporPratinjau, imporJalankan, tebakKolom,
     // posisi
     posisiDiRak, posisiProduk, posisiTambah, posisiSet, posisiHapus, stokProduk, cariPosisi,
