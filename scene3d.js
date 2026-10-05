@@ -246,31 +246,17 @@
     S.sun.shadow.bias = -0.0006;
     S.scene.add(S.sun);
 
-    /* langit: sprite besar di belakang + awan tipis */
+    /* langit: sphere besar di belakang (latar, BUKAN objekBuildings) */
     var sky = new THREE.Mesh(new THREE.SphereGeometry(180, 24, 16),
       new THREE.MeshBasicMaterial({ color: '#e8f4fc', side: THREE.BackSide, fog: false }));
     S.scene.add(sky);
     S.skyMesh = sky;
 
-    var awan = new THREE.Group();
-    var cm = new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, fog: false });
-    var rnd = 20261006;
-    function R() { rnd = (rnd * 1103515245 + 12345) % 2147483648; return rnd / 2147483648; }
-    for (var i = 0; i < 14; i++) {
-      var g = new THREE.Group();
-      var n = 3 + Math.floor(R() * 3);
-      for (var j = 0; j < n; j++) {
-        var s = 6 + R() * 9;
-        var b = new THREE.Mesh(BOX, cm);
-        b.scale.set(s, s * 0.42, s * 0.7);
-        b.position.set(j * s * 0.62, Math.sin(j) * 1.6, 0);
-        g.add(b);
-      }
-      g.position.set((R() - 0.5) * 150, 34 + R() * 26, (R() - 0.5) * 150);
-      awan.add(g);
-    }
-    S.scene.add(awan);
-    S.awan = awan;
+    /* AWAN KOTAK-KOTAK DIHAPUS (6 Okt 2026).
+       Sebelumnya 14 group kotak putih melayang y=34..60 sampai +-77 dari pusat
+       — jauh di luar gudang dan dari dalam ruangan terlihat seperti gedung/blok
+       asing. Sekarang langit polos saja; ruangan tetap terang dari sun+hemi. */
+    S.awan = null;
 
     setJam(S.jam);
     return true;

@@ -273,6 +273,28 @@ if (!fatal) {
   ok(!!(S.D && S.D.zona.length), 'data zona tersedia untuk papan dinding');
   ok(meshCalls > 1100, 'jumlah mesh naik karena environment: ' + meshCalls);
 
+  /* REGRESSION 3: TIDAK BOLEH ada objek 3D di luar batas gudang.
+     Awan kotak-kotak dulu melayang y=34..60 sejauh +-77 → dari dalam ruangan
+     terlihat seperti gedung/blok asing. Hanya sphere langit (BackSide) boleh. */
+  ok(S.awan === null, 'group awan kotak dihapus');
+  const TOTALW = 8 * (1.55 + 0.42);
+  const TOTALD = Math.ceil(S.D.rak.length / 8) * (0.8 + 1.5);
+  const BX = Math.round(TOTALW / 2) + 4, BZ = Math.round(TOTALD / 2) + 4;
+  const luar = [];
+  S.scene.traverse((c) => {
+    if (c.type !== 'Mesh') return;
+    if (c === S.skyMesh) return;                       /* sphere langit: latar, bukan objek */
+    let p = c.parent, dalamRoot = false;
+    while (p) { if (p === S.root) { dalamRoot = true; break; } p = p.parent; }
+    if (!dalamRoot) return;
+    const x = c.position.x, y = c.position.y, z = c.position.z;
+    const sx = Math.abs(c.scale.x) / 2, sz = Math.abs(c.scale.z) / 2;
+    if (x - sx > BX + 0.5 || x + sx < -BX - 0.5 || z - sz > BZ + 0.5 || z + sz < -BZ - 0.5 || y > 7 || y < -0.5) {
+      luar.push({ x: +x.toFixed(1), y: +y.toFixed(1), z: +z.toFixed(1) });
+    }
+  });
+  ok(luar.length === 0, 'tidak ada mesh di luar gudang (' + luar.length + '): ' + luar.slice(0, 5).map((o) => o.x + ',' + o.y + ',' + o.z).join(' | '));
+
   /* ---------- ketuk kanvas -> isi rak (fitur utama) ---------- */
   const cv = S.renderer.domElement;
   ok(!!cv.__gkBind, 'kanvas ter-bind ketuk (pointerdown/up)');
