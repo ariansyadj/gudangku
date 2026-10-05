@@ -21,15 +21,39 @@ function mkEl(tag) {
   const e = {
     tagName: tag, children: [], childNodes: [], style: {}, dataset: {},
     classList: { _s: new Set(), add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    className: '', id: '', innerHTML: '', textContent: '', value: '', scrollTop: 0, scrollHeight: 0,
+    className: '', id: '', _html: '', textContent: '', value: '', scrollTop: 0, scrollHeight: 0,
     clientWidth: 390, clientHeight: 844,
-    appendChild(c) { this.children.push(c); this.childNodes.push(c); c.parent = this; return c; },
+    appendChild(c) { this.children.push(c); c.parent = this; return c; },
     removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); return c; },
+    get childNodes() { return this.children; },
+    get firstChild() { return this.children[0] || null; },
     addEventListener(t, f) { (this._h = this._h || {})[t] = f; }, removeEventListener() {},
     closest() { return null; },
     getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 390, height: 844, right: 390, bottom: 844 }),
-    setAttribute() {}, querySelectorAll: () => [], querySelector: () => null, focus() {}
+    setAttribute() {},
+    /* pakai function biasa: arrow akan menangkap `this` milik mkEl, bukan elemen */
+    querySelectorAll: function (sel) { return (sel === '.brg') ? (this.children || []).filter(function (c) { return c.className === 'brg'; }) : []; },
+    querySelector: function (sel) { return (sel === '.brg.aktif') ? ((this.children || []).filter(function (c) { return c.classList && c.classList.contains('aktif'); })[0] || null) : null; },
+    focus() {}
   };
+  /* parser super sederhana: hanya butuh anak <button class="brg" data-rak data-pid> */
+  Object.defineProperty(e, 'innerHTML', {
+    get() { return this._html; },
+    set(v) {
+      this._html = String(v);
+      this.children = [];
+      const re = /<button[^>]*class="brg"[^>]*data-rak="([^"]*)"[^>]*data-pid="([^"]*)"/g;
+      let m;
+      while ((m = re.exec(this._html))) {
+        const c = mkEl('button');
+        c.className = 'brg';
+        c.dataset = { rak: m[1], pid: m[2] };
+        c.parent = e;
+        this.children.push(c);
+      }
+      this.childNodes = this.children;
+    }
+  });
   e.classList.toggle = (c, on) => { if (on === undefined) e.classList._s.has(c) ? e.classList._s.delete(c) : e.classList._s.add(c); else on ? e.classList._s.add(c) : e.classList._s.delete(c); };
   e.classList.add = (c) => e.classList._s.add(c);
   e.classList.remove = (c) => e.classList._s.delete(c);
@@ -84,7 +108,15 @@ class InstancedMesh extends Mesh {
 class Light extends O3 {
   constructor(c, i) { super(); this.color = c ? new Color(c) : null; this.groundColor = new Color('#fff'); this.intensity = i; this.castShadow = false; this.shadow = { mapSize: { set() {} }, camera: {}, bias: 0 }; }
 }
-class Raycaster { constructor() { this.params = {}; } setFromCamera() {} intersectObjects() { return []; } }
+class Raycaster {
+  constructor() { this.params = {}; }
+  setFromCamera() {}
+  intersectObjects(list) {
+    if (typeof rayHook === 'function') { const r = rayHook(list); if (r) return r; }
+    return [];
+  }
+}
+let rayHook = null;
 const THREE = {
   REVISION: '128', sRGBEncoding: 3001, BackSide: 1, PCFSoftShadowMap: 2,
   Vector2: class { constructor() { this.x = 0; this.y = 0; } },
@@ -199,7 +231,9 @@ if (!fatal) {
   ok(els.s3dLevel.textContent === '234', 'HUD LEVEL = ' + els.s3dLevel.textContent);
   ok(els.s3dIsi.textContent.indexOf('/48') > 0, 'HUD TERISI = ' + els.s3dIsi.textContent);
   ok(els.s3dLokasi.textContent.indexOf('KWSN') === 0, 'HUD lokasi = ' + els.s3dLokasi.textContent);
-  ok(els.s3dLegend.children.length === 4, ' legenda zona = ' + els.s3dLegend.children.length);
+  ok(els.s3dLegend.children.length === S.D.zona.length && els.s3dLegend.children.length > 0,
+    'legenda zona = ' + els.s3dLegend.children.length + ' (data ' + S.D.zona.length + ')');
+  ok(S.D.zona.length === 4, 'data zona = ' + S.D.zona.length);
 
   /* pencarian SKU: harus kena rak, wireframe menyala, panel menampilkan SKU itu */
   const q = els.s3dCari;
@@ -227,6 +261,61 @@ if (!fatal) {
   ok(/linear-gradient/.test(els.s3dStage.style.background || ''), 'latar gradien langit terpasang');
   ok(S.sun.position.y > 0, 'posisi matahari di atas cakrawala y=' + S.sun.position.y.toFixed(1));
   S3.setJam(13);
+
+  /* ---------- ketuk kanvas -> isi rak (fitur utama) ---------- */
+  const cv = S.renderer.domElement;
+  ok(!!cv.__gkBind, 'kanvas ter-bind ketuk (pointerdown/up)');
+  ok(!!cv._h && !!cv._h.pointerdown && !!cv._h.pointerup, 'handler pointerdown & pointerup terpasang');
+  ok(typeof S3._pilihProduk === 'function', 'API _pilihProduk ada');
+  ok(S.kub && S.kub.length > 0, 'kubus barang terdaftar: ' + (S.kub ? S.kub.length : 0));
+  const ki = S.kub && S.kub[0] && S.kub[0].userData;
+  ok(ki && ki.sku && ki.pid, 'kubus menyimpan sku + produk_id: ' + (ki ? ki.sku : '-'));
+
+  const rakIsi = S.D.rak.filter((r) => Object.keys(S.D.isi[r.id] || {}).length > 0)[0];
+  ok(!!rakIsi, 'ada rak berisi: ' + (rakIsi ? rakIsi.label : '-'));
+
+  rayHook = (list) => (list === S.pick ? [{ object: { userData: { rakId: rakIsi.id } } }] : []);
+  cv._h.pointerdown({ clientX: 100, clientY: 200, timeStamp: 500 });
+  cv._h.pointerup({ clientX: 100, clientY: 200, timeStamp: 520 });
+  ok(S.sel === rakIsi.id, 'KETUK rak -> S.sel terisi (' + S.sel + ')');
+  ok(els.s3dTitle.textContent.indexOf(rakIsi.label) >= 0, 'panel judul = ' + els.s3dTitle.textContent);
+
+  const baris = els.s3dBody.children.filter((e) => e.className === 'brg');
+  ok(baris.length > 0, 'panel menampilkan ' + baris.length + ' baris barang (bisa diketuk)');
+  const perRak = S.D.isi[rakIsi.id];
+  let jmlItem = 0;
+  Object.keys(perRak).forEach((lv) => { jmlItem += perRak[lv].length; });
+  ok(baris.length === jmlItem, 'jumlah baris = jumlah item di rak (' + baris.length + ' vs ' + jmlItem + ')');
+
+  /* ketuk satu barang di panel -> kubusnya disorot di 3D */
+  const b0 = baris[0];
+  const pid = b0.dataset.pid;
+  S.garis = [];
+  rayHook = () => [];
+  if (els.s3dBody._h && els.s3dBody._h.click) {
+    els.s3dBody._h.click({ target: { closest: (sel) => (sel === '.brg' ? b0 : null) } });
+  }
+  ok(S.giris === undefined && S.garis && S.garis.length > 0, 'barang diketuk -> ' + (S.garis ? S.garis.length : 0) + ' kubus disorot di 3D');
+  ok(S.selKub === pid, 'produk terpilih dicatat: ' + S.selKub);
+
+  /* ketuk 2x -> kamera mendekat */
+  rayHook = (list) => (list === S.pick ? [{ object: { userData: { rakId: rakIsi.id } } }] : []);
+  /* geser kamera jauh dulu supaya perubahan posisi terlihat jelas */
+  S.camera.position.set(50, 50, 50);
+  const cam0 = S.camera.position.x;
+  cv._h.pointerdown({ clientX: 100, clientY: 200, timeStamp: 2000 });
+  cv._h.pointerup({ clientX: 100, clientY: 200, timeStamp: 2020 });
+  cv._h.pointerdown({ clientX: 100, clientY: 200, timeStamp: 2300 });
+  cv._h.pointerup({ clientX: 100, clientY: 200, timeStamp: 2320 });
+  ok(S.camera.position.x !== cam0, 'ketuk 2x -> kamera mendekat rak');
+
+  /* geser (drag) bukan ketuk */
+  rayHook = () => [];
+  S.sel = null;
+  cv._h.pointerdown({ clientX: 100, clientY: 200, timeStamp: 3000 });
+  cv._h.pointerup({ clientX: 300, clientY: 500, timeStamp: 3100 });
+  ok(S.sel === null, 'drag kamera tidak dianggap ketuk');
+  rayHook = null;
 
   /* ---------- loop ---------- */
   S3.tutup();
