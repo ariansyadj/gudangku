@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="style.css?v=31">
 </head>
 <body>
 
@@ -216,6 +216,32 @@
       </p>
       <button class="btn-primary" id="btnPetaStandar">⚡ Buat Struktur Standar</button>
       <div id="petaHasilBuat" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>🎯 Petakan Isi Rak</h2></div>
+      <p class="hint" style="margin-top:0">
+        Pilih rak, lalu <b>pilih barang dari daftar produk</b> untuk diisi ke rak itu.
+        Bisa sekaligus banyak.
+      </p>
+
+      <label>Scan QR Rak / Pilih</label>
+      <div class="scan-box">
+        <input type="text" id="pkScanRak" class="scan-input" placeholder="Scan QR rak…" autocomplete="off">
+        <button class="btn-scan" id="btnPkScanRak">Scan</button>
+      </div>
+      <label>Rak</label>
+      <select id="pkRakPilih"></select>
+      <div id="pkRakInfo" class="info-box"></div>
+
+      <label>Cari Produk</label>
+      <div class="scan-box">
+        <input type="text" id="pkCariProduk" class="scan-input" placeholder="Scan / ketik SKU atau nama…" autocomplete="off">
+      </div>
+      <div id="pkDaftarProduk" class="list" style="margin-top:10px;max-height:340px;overflow-y:auto"></div>
+
+      <div id="pkKeranjang" class="list" style="margin-top:10px"></div>
+      <button class="btn-primary" id="btnPkSimpan">💾 Simpan ke Rak</button>
     </div>
 
     <div class="card">
@@ -737,7 +763,7 @@
 </div>
 
 <script src="qr.js"></script>
-<script src="store.js?v=29"></script>
-<script src="app.js?v=29"></script>
+<script src="store.js?v=31"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>
