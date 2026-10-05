@@ -1624,6 +1624,21 @@ function unduhExcel(nama, judul, baris) {
   toast('📊 File Excel diunduh: ' + nama);
 }
 
+/* ---------- EKSPOR JSON 3D (scene untuk viewer Three.js) ---------- */
+function eksporJSON3D() {
+  const lokId = GK.getLokasiAktif();
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  if (!lok) { toast('Pilih cabang dulu'); return; }
+  const nama = 'gudang-' + (lok.kode || 'lokasi') + '.json';
+  const data = GK.ekspor3D(lokId);
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nama;
+  a.click();
+  toast('⬇ Scene 3D diunduh: ' + nama);
+}
+
 /* ---------- EVENT ---------- */
 function pasangEvent() {
   $('#btnMenu').onclick = () => bukaDrawer(true);
@@ -1765,6 +1780,8 @@ function pasangEvent() {
   if ($('#btnBersihkan')) $('#btnBersihkan').onclick = bersihkanCacatUI;
   $('#btnEksporRak').onclick = eksporIsiRak;
   if ($('#btnEksporRakXls')) $('#btnEksporRakXls').onclick = eksporIsiRakExcel;
+  if ($('#btnEkspor3D')) $('#btnEkspor3D').onclick = eksporJSON3D;
+  if ($('#btnEkspor3DSet')) $('#btnEkspor3DSet').onclick = eksporJSON3D;
 
   // pengaturan
   $('#btnIsiContoh').onclick = () => {

@@ -1812,6 +1812,62 @@ const GK = (() => {
   }
   function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); }
 
+  /* ---------- EKSPOR JSON 3D ----------
+     Scene gudang untuk viewer Three.js (kubus rak + isi per level).
+     Bentuk keluaran:
+       { format, version, generated, lokasi, zona, rak, produk, posisi, ringkasan }
+     lokasi / zona / rak / produk -> hanya milik lokasi_id tersebut.
+     posisi -> SELURUH isi db.posisi (tanpa filter lokasi), supaya viewer
+               bebas memakai koordinat yang dibutuhkan; field dinormalkan. */
+  function ekspor3D(lokasi_id) {
+    const hasil = {
+      format: 'gudangku-3d',
+      version: 1,
+      generated: new Date().toISOString(),
+      lokasi: [], zona: [], rak: [], produk: [], posisi: [],
+      ringkasan: { totalRak: 0, totalLevel: 0, totalProduk: 0, totalUnit: 0, lokasi: '', namaLokasi: '' }
+    };
+    const lok = db.lokasi.find(l => l.id === lokasi_id);
+    // lokasi tidak ada -> kembalikan array kosong, jangan throw
+    if (!lok) return hasil;
+
+    hasil.lokasi = [{ id: lok.id, kode: lok.kode, nama: lok.nama }];
+
+    const zona = db.zona.filter(z => z.lokasi_id === lok.id);
+    hasil.zona = zona.map(z => ({ id: z.id, lokasi_id: z.lokasi_id, kode: z.kode, nama: z.nama }));
+
+    const zonaIds = zona.map(z => z.id);
+    const daftarRak = db.rak.filter(r => zonaIds.includes(r.zona_id));
+    hasil.rak = daftarRak.map(r => ({
+      id: r.id, zona_id: r.zona_id, kode: r.kode,
+      nama: r.nama || r.kode, level_count: Number(r.level_count) || 1
+    }));
+
+    // produk milik lokasi ini = produk yang punya posisi di rak lokasi ini
+    const rakIds = daftarRak.map(r => r.id);
+    const produkIds = new Set(db.posisi.filter(p => rakIds.includes(p.rak_id)).map(p => p.produk_id));
+    hasil.produk = db.produk.filter(p => produkIds.has(p.id)).map(p => ({
+      id: p.id, sku: p.sku, nama: p.nama,
+      varian: p.varian || '', kategori: p.kategori || '', satuan: p.satuan || ''
+    }));
+
+    // posisi: semua, tanpa filter lokasi
+    hasil.posisi = db.posisi.map(p => ({
+      produk_id: p.produk_id, rak_id: p.rak_id,
+      level: Number(p.level) || 1, slot: p.slot || '', qty: Number(p.qty) || 0
+    }));
+
+    hasil.ringkasan = {
+      totalRak: hasil.rak.length,
+      totalLevel: hasil.rak.reduce((s, r) => s + (Number(r.level_count) || 0), 0),
+      totalProduk: hasil.produk.length,
+      totalUnit: hasil.posisi.reduce((s, p) => s + p.qty, 0),
+      lokasi: lok.kode,
+      namaLokasi: lok.nama
+    };
+    return hasil;
+  }
+
   function setLokasiAktif(id) { db.meta.lokasi_aktif = id; save(); }
   function getLokasiAktif() {
     // pastikan selalu mengembalikan id yang valid
@@ -1903,7 +1959,7 @@ const GK = (() => {
     stokSistemBySku, stokSistemHapus, bandingkan,
     imporTerpadu, imporTerpaduPratinjau,
     // util
-    eksporSemua, imporSemua, resetSemua, isiContoh,
+    eksporSemua, imporSemua, ekspor3D, resetSemua, isiContoh,
     setLokasiAktif, getLokasiAktif, setUser, save
   };
 })();
