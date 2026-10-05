@@ -40,6 +40,26 @@ function modal(judul, html) {
 }
 function tutupModal() { $('#modal').classList.remove('buka'); }
 
+/* ---------- KONFIRMASI DALAM APP ----------
+   PENTING: window.confirm() tidak selalu bekerja di iOS WebView /
+   mode Home Screen — dialognya tidak muncul dan fungsi balik false,
+   sehingga tombol Hapus kelihatan "tidak jalan" tanpa pesan apa pun.
+   Semua konfirmasi karena itu memakai modal sendiri. */
+function konfirmasi(pesan, judul, ya, labelYa) {
+  modal(judul || 'Konfirmasi', `
+    <div style="white-space:pre-line;font-size:14px;line-height:1.6;margin-bottom:14px">${esc(pesan)}</div>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="btn-outline" style="flex:1" id="knfBatal">Batal</button>
+      <button type="button" class="btn-danger" style="flex:1" id="knfYa">${esc(labelYa || 'Ya, lanjutkan')}</button>
+    </div>`);
+  setTimeout(function () {
+    const b = document.getElementById('knfYa');
+    const c = document.getElementById('knfBatal');
+    if (b) b.onclick = function () { tutupModal(); if (typeof ya === 'function') ya(); };
+    if (c) c.onclick = function () { tutupModal(); };
+  }, 30);
+}
+
 /* ---------- NAVIGASI ---------- */
 function bukaDrawer(b) {
   $('#drawer').classList.toggle('buka', b);
@@ -696,21 +716,22 @@ function tambahBarisKeDaftar(prodId, sistem, fisik) {
 function resetBarisOpname(prodId) {
   const rak_id = $('#opnameRak').value;
   if (!opnameTerpilih || !rak_id) return;
-  if (!confirm('Hitung ulang barang ini dari nol?')) return;
-  const lama = GK.opnameItem(opnameTerpilih)
-    .filter(x => x.produk_id === prodId && x.rak_id === rak_id)
-    .map(x => x.id);
-  if (lama.length) GK.opnameItemHapus(lama);
-  // hapus tampilan barisnya saja
-  const baris = document.getElementById('baris-' + prodId);
-  if (baris) baris.remove();
-  if (!$('#opnameDaftar').children.length) {
-    $('#opnameDaftar').innerHTML = '<div class="empty">Belum ada yang dihitung. Scan barang untuk memulai.</div>';
-  }
-  tampilkanRingkasOpname();
-  toast('↺ Dihitung ulang dari nol');
-  const inp = $('#opnameScanBarang');
-  if (inp) inp.focus();
+  konfirmasi('Hitung ulang barang ini dari nol?\n\nSemua hasil hitung untuk barang ini di rak tersebut dihapus.', 'Hitung Ulang', function () {
+    const lama = GK.opnameItem(opnameTerpilih)
+      .filter(x => x.produk_id === prodId && x.rak_id === rak_id)
+      .map(x => x.id);
+    if (lama.length) GK.opnameItemHapus(lama);
+    // hapus tampilan barisnya saja
+    const baris = document.getElementById('baris-' + prodId);
+    if (baris) baris.remove();
+    if (!$('#opnameDaftar').children.length) {
+      $('#opnameDaftar').innerHTML = '<div class="empty">Belum ada yang dihitung. Scan barang untuk memulai.</div>';
+    }
+    tampilkanRingkasOpname();
+    toast('↺ Dihitung ulang dari nol');
+    const inp = $('#opnameScanBarang');
+    if (inp) inp.focus();
+  }, 'Hitung ulang');
 }
 
 function simpanHitung() {
@@ -760,8 +781,19 @@ function tutupOpname(id) {
       const p = GK.produkList().find(y => y.id === x.produk_id);
       return `<li>${esc(p ? p.nama + ' ' + (p.varian || '') : '?')} — selisih <b>${x.selisih > 0 ? '+' : ''}${x.selisih}</b></li>`;
     }).join('');
-    if (!confirm(`Ada ${sel.length} item selisih:\n\n` + sel.map(x => `${x.produk_id}: ${x.selisih > 0 ? '+' : ''}${x.selisih}`).join('\n') + '\n\nTutup sesi sekarang?')) return;
+    konfirmasi('Ada ' + sel.length + ' item selisih:\n\n' +
+      sel.map(x => {
+        const p = GK.produkList().find(y => y.id === x.produk_id);
+        return '• ' + (p ? p.nama : '?') + ': ' + (x.selisih > 0 ? '+' : '') + x.selisih;
+      }).join('\n') +
+      '\n\nTutup sesi sekarang? Selisih akan dicatat ke laporan.',
+      'Tutup Sesi Opname', function () { tutupOpnameLanjut(id); }, 'Tutup sesi');
+    return;
   }
+  tutupOpnameLanjut(id);
+}
+
+function tutupOpnameLanjut(id) {
   GK.opnameTutup(id);
   toast('Sesi ditutup');
   $('#opnameKerja').style.display = 'none';
@@ -892,9 +924,26 @@ function isiPilihanZona(terpilih, lokasi_id) {
 }
 
 function pakaiLokasi(id) { GK.setLokasiAktif(id); segarkanLokasiPill(); toast('Lokasi aktif diubah'); renderRak(); }
-function hapusLokasi(id) { if (confirm('Hapus lokasi ini beserta zona & rak-nya?')) { GK.lokasiHapus(id); renderRak(); segarkanLokasiPill(); } }
-function hapusZona(id) { if (confirm('Hapus zona ini beserta rak-nya?')) { GK.zonaHapus(id); renderRak(); } }
-function hapusRak(id) { if (confirm('Hapus rak ini?')) { GK.rakHapus(id); renderRak(); } }
+function hapusLokasi(id) {
+  konfirmasi('Hapus lokasi ini beserta zona & rak-nya?\n\nSemua isi di lokasi tersebut ikut hilang.', 'Hapus Lokasi', function () {
+    GK.lokasiHapus(id); renderRak(); segarkanLokasiPill();
+  }, 'Hapus');
+}
+function hapusZona(id) {
+  konfirmasi('Hapus zona ini beserta rak-nya?\n\nIsi rak di zona ini juga ikut terhapus.', 'Hapus Zona', function () {
+    GK.zonaHapus(id); renderRak();
+  }, 'Hapus');
+}
+function hapusRak(id) {
+  const lab = GK.rakLengkap(id).label;
+  const isi = GK.posisiDiRak(id).reduce((s, p) => s + Number(p.qty), 0);
+  konfirmasi('Hapus rak ' + lab + '?\n\n' +
+    (isi ? 'Ada ' + isi + ' pcs di dalam rak ini — posisinya ikut terhapus.'
+         : 'Rak ini masih kosong.'),
+    'Hapus Rak', function () {
+      GK.rakHapus(id); renderRak();
+    }, 'Hapus');
+}
 
 function qbRak(id) {
   const r = GK.rakLengkap(id);
@@ -1031,7 +1080,13 @@ function renderProduk() {
   $('#listProduk').innerHTML = html;
 }
 
-function hapusProduk(id) { if (confirm('Hapus produk ini?')) { GK.produkHapus(id); renderProduk(); } }
+function hapusProduk(id) {
+  const p = GK.produkList().find(x => x.id === id) || {};
+  konfirmasi('Hapus produk ini?\n\n' + (p.sku ? p.sku + ' — ' + (p.nama || '') + '\n' : '') +
+    'Semua posisinya di rak ikut terhapus.', 'Hapus Produk', function () {
+      GK.produkHapus(id); renderProduk();
+    }, 'Hapus');
+}
 
 /* ============================================================
    BARCODE ASING — daftarkan tanpa menyentuh CSV
@@ -1262,11 +1317,12 @@ function simpanBarcodeBaru(prodId) {
 }
 
 function hapusBarcodeUI(prodId, kode) {
-  if (!confirm(`Hapus barcode ${kode}?`)) return;
-  GK.barcodeHapus(prodId, kode);
-  toast('Barcode dihapus');
-  kelolaBarcode(prodId);
-  renderProduk();
+  konfirmasi(`Hapus barcode ${kode}?`, 'Hapus Barcode', function () {
+    GK.barcodeHapus(prodId, kode);
+    toast('Barcode dihapus');
+    kelolaBarcode(prodId);
+    renderProduk();
+  }, 'Hapus');
 }
 
 function ubahBarcode(prodId, kode) {
@@ -1768,8 +1824,9 @@ function pasangEvent() {
 
   // pengaturan
   $('#btnIsiContoh').onclick = () => {
-    if (!confirm('Isi data contoh KWSN? (data lama tetap ada)')) return;
-    GK.isiContoh(); segarkanLokasiPill(); toast('Data contoh dimuat'); renderBeranda(); renderRak(); renderProduk();
+    konfirmasi('Isi data contoh KWSN?\n\nData lama tetap ada, yang baru ditambahkan.', 'Isi Data Contoh', function () {
+      GK.isiContoh(); segarkanLokasiPill(); toast('Data contoh dimuat'); renderBeranda(); renderRak(); renderProduk();
+    }, 'Isi contoh');
   };
   $('#btnEksporData').onclick = () => {
     const blob = new Blob([GK.eksporSemua()], { type: 'application/json' });
@@ -1786,8 +1843,9 @@ function pasangEvent() {
     catch (e) { toast('JSON tidak valid'); }
   };
   $('#btnReset').onclick = () => {
-    if (!confirm('HAPUS SEMUA DATA? Tidak bisa dibatalkan.')) return;
-    GK.resetSemua(); segarkanLokasiPill(); toast('Data direset'); renderBeranda();
+    konfirmasi('HAPUS SEMUA DATA?\n\nSemua lokasi, rak, produk, opname, dan mutasi hilang.\nTidak bisa dibatalkan.', 'Reset Semua Data', function () {
+      GK.resetSemua(); segarkanLokasiPill(); toast('Data direset'); renderBeranda();
+    }, 'Hapus semua');
   };
 }
 
@@ -2011,10 +2069,11 @@ function konfirmasiTerima(id) {
 }
 
 function batalTrf(id) {
-  if (!confirm('Batalkan transfer ini? Stok dikembalikan ke rak asal.')) return;
-  GK.transferBatal(id);
-  toast('Transfer dibatalkan');
-  renderTransfer();
+  konfirmasi('Batalkan transfer ini?\n\nStok akan dikembalikan ke rak asal.', 'Batalkan Transfer', function () {
+    GK.transferBatal(id);
+    toast('Transfer dibatalkan');
+    renderTransfer();
+  }, 'Batalkan');
 }
 
 function lihatTrf(id) {
@@ -2092,7 +2151,11 @@ function tambahJadwal() {
   renderNotif();
 }
 function selesaiJadwal(id) { GK.jadwalSelesai(id); toast('Jadwal direset ke periode berikutnya'); renderNotif(); }
-function hapusJadwal(id) { if (confirm('Hapus jadwal ini?')) { GK.jadwalHapus(id); renderNotif(); } }
+function hapusJadwal(id) {
+  konfirmasi('Hapus jadwal opname ini?', 'Hapus Jadwal', function () {
+    GK.jadwalHapus(id); renderNotif();
+  }, 'Hapus');
+}
 
 /* jalankan cek pengingat → tulis ke notifikasi (sekali per hari) */
 function jalankanPengingat() {
@@ -2370,16 +2433,17 @@ function prosesPindah() {
   const total = ids.reduce((s, k) => s + Number(pdKeranjang[k]), 0);
   const daftar = ids.map(pid => ({ produk_id: pid, rak_asal, qty: pdKeranjang[pid] }));
 
-  if (!confirm(`Pindahkan ${ids.length} jenis barang (${total} pcs)\n\n${labAsal}  →  ${labTujuan}\n\nLanjutkan?`)) return;
-
-  const hasil = GK.pindahRakMassal(daftar, rak_tujuan, catatan);
-  if (hasil.gagal) {
-    toast(`⚠️ ${hasil.sukses} berhasil, ${hasil.gagal} gagal`);
-  } else {
-    toast(`✅ ${hasil.sukses} barang dipindah ke ${labTujuan}`);
-  }
-  $('#pdCatatan').value = '';
-  renderPindah();
+  konfirmasi(`Pindahkan ${ids.length} jenis barang (${total} pcs)\n\n${labAsal}  →  ${labTujuan}\n\nLanjutkan?`,
+    'Pindah Rak', function () {
+      const hasil = GK.pindahRakMassal(daftar, rak_tujuan, catatan);
+      if (hasil.gagal) {
+        toast(`⚠️ ${hasil.sukses} berhasil, ${hasil.gagal} gagal`);
+      } else {
+        toast(`✅ ${hasil.sukses} barang dipindah ke ${labTujuan}`);
+      }
+      $('#pdCatatan').value = '';
+      renderPindah();
+    }, 'Pindahkan');
 }
 
 function renderRiwayatPindah() {
@@ -2512,21 +2576,22 @@ function prosesPindahLevel() {
   }
 
   const lab = GK.rakLengkap(rak_id).label;
-  if (!confirm(`Pindahkan ${qty} pcs\n\n${esc(namaProduk(lvTerpilih.produk_id))}\n${lab} · Level ${lvTerpilih.level} → Level ${tujuan}`)) return;
-
-  const slotTujuan = ($('#lvSlotTujuan').value || '').trim().toUpperCase();
-  const r = GK.pindahLevel(lvTerpilih.produk_id, rak_id, lvTerpilih.level, tujuan, qty, catatan, lvTerpilih.slot, slotTujuan);
-  if (r.ok) {
-    toast(`✅ ${qty} pcs dipindah ke Level ${tujuan}${slotTujuan ? ' · Kotak ' + slotTujuan : ''}`);
-    lvTerpilih = null;
-    $('#lvCatatan').value = '';
-    $('#lvSlotTujuan').value = '';
-    renderIsiLevel();
-    renderPilihanLevelTujuan();
-    renderRiwayatLevel();
-  } else {
-    toast('⚠️ ' + r.pesan);
-  }
+  konfirmasi(`Pindahkan ${qty} pcs\n\n${esc(namaProduk(lvTerpilih.produk_id))}\n${lab} · Level ${lvTerpilih.level} → Level ${tujuan}`,
+    'Pindah Level', function () {
+      const slotTujuan = ($('#lvSlotTujuan').value || '').trim().toUpperCase();
+      const r = GK.pindahLevel(lvTerpilih.produk_id, rak_id, lvTerpilih.level, tujuan, qty, catatan, lvTerpilih.slot, slotTujuan);
+      if (r.ok) {
+        toast(`✅ ${qty} pcs dipindah ke Level ${tujuan}${slotTujuan ? ' · Kotak ' + slotTujuan : ''}`);
+        lvTerpilih = null;
+        $('#lvCatatan').value = '';
+        $('#lvSlotTujuan').value = '';
+        renderIsiLevel();
+        renderPilihanLevelTujuan();
+        renderRiwayatLevel();
+      } else {
+        toast('⚠️ ' + r.pesan);
+      }
+    }, 'Pindahkan');
 }
 
 function renderRiwayatLevel() {
@@ -2811,11 +2876,12 @@ function pakaiUser(id) {
 }
 
 function hapusUser(id) {
-  if (!confirm('Hapus pengguna ini?')) return;
-  const r = GK.userHapus(id);
-  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
-  toast('Pengguna dihapus');
-  renderHakAkses();
+  konfirmasi('Hapus pengguna ini?', 'Hapus Pengguna', function () {
+    const r = GK.userHapus(id);
+    if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+    toast('Pengguna dihapus');
+    renderHakAkses();
+  }, 'Hapus');
 }
 
 function resetPin(id) {
@@ -2909,12 +2975,13 @@ function mulaiSesi() {
 }
 
 function cobaLogout() {
-  if (!confirm('Keluar dari GudangKu?')) return;
-  GK.logout();
-  tampilkanLogin(true);
-  $('#loginUser').value = '';
-  $('#loginPin').value = '';
-  $('#loginError').textContent = '';
+  konfirmasi('Keluar dari GudangKu?', 'Keluar', function () {
+    GK.logout();
+    tampilkanLogin(true);
+    $('#loginUser').value = '';
+    $('#loginPin').value = '';
+    $('#loginError').textContent = '';
+  }, 'Keluar');
 }
 
 function tampilkanDaftarUser() {
@@ -3034,10 +3101,12 @@ function renderKonsistensi() {
 function bersihkanCacatUI() {
   const m = GK.cekKonsistensi();
   if (!m.length) { toast('✅ Tidak ada data cacat'); return; }
-  if (!confirm(`Ditemukan ${m.length} data cacat.\n\nBersihkan sekarang? (qty nol/negatif & posisi yatim akan dihapus)`)) return;
-  const r = GK.bersihkanCacat();
-  toast(`🧹 ${r.dibuang} data cacat dibuang · sisa ${r.sisa} posisi`);
-  renderKonsistensi();
+  konfirmasi(`Ditemukan ${m.length} data cacat.\n\nBersihkan sekarang? (qty nol/negatif & posisi yatim akan dihapus)`,
+    'Bersihkan Data Cacat', function () {
+      const r = GK.bersihkanCacat();
+      toast(`🧹 ${r.dibuang} data cacat dibuang · sisa ${r.sisa} posisi`);
+      renderKonsistensi();
+    }, 'Bersihkan');
 }
 
 /* ---------- IMPOR MASSAL ---------- */
@@ -3090,22 +3159,23 @@ function imporJalankanUI() {
   if (!teks.trim()) { toast('Tempel data dulu'); return; }
   const pra = GK.imporPratinjau(teks);
   if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
-  if (!confirm(`Impor sekarang?\n\n${pra.baru} produk baru\n${pra.update} produk diperbarui${pra.dilewati ? '\n' + pra.dilewati + ' dilewati' : ''}`)) return;
-
-  const r = GK.imporJalankan(teks);
-  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
-  $('#imporHasil').innerHTML = `
-    <div class="item" style="background:#dcfce7;border-color:#86efac">
-      <div class="item-top">
-        <div class="item-judul">✅ Impor selesai</div>
-      </div>
-      <div class="item-sub">
-        <b>${r.baru}</b> produk baru · <b>${r.update}</b> diperbarui${r.dilewati ? ' · ' + r.dilewati + ' dilewati' : ''}<br>
-        Total produk sekarang: <b>${GK.produkList().length}</b>
-      </div>
-    </div>`;
-  toast(`✅ ${r.baru} baru, ${r.update} diperbarui`);
-  renderProduk();
+  konfirmasi(`Impor sekarang?\n\n${pra.baru} produk baru\n${pra.update} produk diperbarui${pra.dilewati ? '\n' + pra.dilewati + ' dilewati' : ''}`,
+    'Impor Massal', function () {
+      const r = GK.imporJalankan(teks);
+      if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+      $('#imporHasil').innerHTML = `
+        <div class="item" style="background:#dcfce7;border-color:#86efac">
+          <div class="item-top">
+            <div class="item-judul">✅ Impor selesai</div>
+          </div>
+          <div class="item-sub">
+            <b>${r.baru}</b> produk baru · <b>${r.update}</b> diperbarui${r.dilewati ? ' · ' + r.dilewati + ' dilewati' : ''}<br>
+            Total produk sekarang: <b>${GK.produkList().length}</b>
+          </div>
+        </div>`;
+      toast(`✅ ${r.baru} baru, ${r.update} diperbarui`);
+      renderProduk();
+    }, 'Impor');
 }
 
 /* ============================================================
@@ -3238,40 +3308,48 @@ function imporStokSistemUI() {
   if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
 
   const lok = GK.lokasiList().find(l => l.id === lokId);
+
+  const lanjut = function () {
+    konfirmasi(`Impor data iNOX untuk ${lok ? lok.kode : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk lokasi ini akan DIGANTI.`,
+      'Impor Stok iNOX', function () {
+        const r = GK.imporTerpadu(teks, lokId, 'iNOX');
+        if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+        $('#bdHasilImpor').innerHTML = `
+          <div class="item" style="background:#dcfce7;border-color:#86efac">
+            <div class="item-top"><div class="item-judul">✅ Impor selesai</div></div>
+            <div class="item-sub">
+              <b>${r.masuk}</b> produk · <b>${r.jumlahUnit.toLocaleString('id-ID')}</b> unit<br>
+              ${r.produkBaru ? `<b>${r.produkBaru}</b> produk baru ditambahkan ke master<br>` : ''}
+              Batch: <code>${esc(r.batch)}</code>
+            </div>
+          </div>`;
+        toast(`✅ ${r.masuk} produk · ${r.produkBaru} baru`);
+        $('#bdTeks').value = '';
+        renderBanding();
+      }, 'Impor');
+  };
+
   if (pra.bermasalah) {
-    const lanjut = confirm(
+    konfirmasi(
       '⛔ DATA TERLIHAT BERMASALAH\n\n' +
       pra.peringatan.map(p => '• ' + p).join('\n') +
-      '\n\nHasilnya kemungkinan salah besar.\nTetap lanjutkan impor?'
-    );
-    if (!lanjut) { toast('Impor dibatalkan'); return; }
+      '\n\nHasilnya kemungkinan salah besar.\nTetap lanjutkan impor?',
+      'Data Bermasalah', lanjut, 'Lanjut saja');
+    return;
   }
-  if (!confirm(`Impor data iNOX untuk ${lok ? lok.kode : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk lokasi ini akan DIGANTI.`)) return;
-
-  const r = GK.imporTerpadu(teks, lokId, 'iNOX');
-  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
-  $('#bdHasilImpor').innerHTML = `
-    <div class="item" style="background:#dcfce7;border-color:#86efac">
-      <div class="item-top"><div class="item-judul">✅ Impor selesai</div></div>
-      <div class="item-sub">
-        <b>${r.masuk}</b> produk · <b>${r.jumlahUnit.toLocaleString('id-ID')}</b> unit<br>
-        ${r.produkBaru ? `<b>${r.produkBaru}</b> produk baru ditambahkan ke master<br>` : ''}
-        Batch: <code>${esc(r.batch)}</code>
-      </div>
-    </div>`;
-  toast(`✅ ${r.masuk} produk · ${r.produkBaru} baru`);
-  $('#bdTeks').value = '';
-  renderBanding();
+  lanjut();
 }
 
 function hapusStokSistemUI() {
   const lokId = $('#bdLokasi').value;
   if (!lokId) return;
   const lok = GK.lokasiList().find(l => l.id === lokId);
-  if (!confirm(`Hapus stok sistem iNOX untuk ${lok ? lok.kode : '?'}?`)) return;
-  GK.stokSistemHapus(lokId);
-  toast('Stok sistem dihapus');
-  renderBanding();
+  konfirmasi(`Hapus stok sistem iNOX untuk ${lok ? lok.kode : '?'}?\n\nData rak & hasil opname tidak ikut terhapus.`,
+    'Hapus Stok Sistem', function () {
+      GK.stokSistemHapus(lokId);
+      toast('Stok sistem dihapus');
+      renderBanding();
+    }, 'Hapus');
 }
 
 function jalankanBandingkan() {
@@ -3435,6 +3513,9 @@ function renderPetaIsi() {
         <span class="badge ${x.kosong ? 'badge-abu' : 'badge-hijau'}">${x.kosong ? 'kosong' : x.total + ' pcs'}</span>
       </div>
       <div class="rak-isi">${isi}${sisa}</div>
+      <div class="rak-aksi">
+        <button class="btn-mini" style="background:#fee2e2;color:#b91c1c" onclick="hapusRak('${x.rak.id}')">🗑 Hapus rak</button>
+      </div>
     </div>`;
   }).join('');
 }
@@ -3444,15 +3525,22 @@ function buatRakStandarUI() {
   if (!lokId) { toast('Pilih lokasi dulu'); return; }
   const lok = GK.lokasiList().find(l => l.id === lokId);
   const peta = GK.petaRak(lokId);
-  if (peta.length && !confirm(`Lokasi ${lok ? lok.kode : '?'} sudah punya ${peta.length} rak.\n\nTetap buat struktur standar? (rak yang sudah ada akan dilewati)`)) return;
-  const r = GK.rakStandarBuat(lokId);
-  if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
-  $('#petaHasilBuat').innerHTML = `<div class="item" style="background:#dcfce7;border-color:#86efac">
+  const buat = function () {
+    const r = GK.rakStandarBuat(lokId);
+    if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+    $('#petaHasilBuat').innerHTML = `<div class="item" style="background:#dcfce7;border-color:#86efac">
     <div class="item-sub">✅ <b>${r.zonaBaru}</b> zona baru · <b>${r.rakBaru}</b> rak dibuat<br>
     <span style="font-size:11px;color:#64748b">Struktur: LCD(A) · Battery(B) · Sparepart(C) · Aksesoris(D)</span></div>
   </div>`;
-  toast(`✅ ${r.rakBaru} rak dibuat`);
-  renderPetaIsi();
+    toast(`✅ ${r.rakBaru} rak dibuat`);
+    renderPetaIsi();
+  };
+  if (peta.length) {
+    konfirmasi(`Lokasi ${lok ? lok.kode : '?'} sudah punya ${peta.length} rak.\n\nTetap buat struktur standar? (rak yang sudah ada akan dilewati)`,
+      'Buat Struktur Standar', buat, 'Buat juga');
+    return;
+  }
+  buat();
 }
 
 
@@ -3667,20 +3755,21 @@ function pkSimpan() {
 
   const lab = GK.rakLengkap(rakId).label;
   const total = ids.reduce((s, k) => s + Number(pkBarang[k]), 0);
-  if (!confirm(`Petakan ${ids.length} jenis barang (${total} pcs) ke ${lab}?\n\nBarang yang sudah ada di rak itu akan diperbarui jumlahnya.`)) return;
+  konfirmasi(`Petakan ${ids.length} jenis barang (${total} pcs) ke ${lab}?\n\nBarang yang sudah ada di rak itu akan diperbarui jumlahnya.`,
+    'Petakan ke Rak', function () {
+      let berhasil = 0;
+      ids.forEach(pid => {
+        const r = GK.petakanCepat(pid, rakId, pkBarang[pid], 'set');
+        if (r.ok) berhasil++;
+      });
 
-  let berhasil = 0;
-  ids.forEach(pid => {
-    const r = GK.petakanCepat(pid, rakId, pkBarang[pid], 'set');
-    if (r.ok) berhasil++;
-  });
-
-  toast(`✅ ${berhasil} barang dipetakan ke ${lab}`);
-  pkBarang = {};
-  renderPkRakInfo();
-  renderPkDaftarProduk();
-  renderPkKeranjang();
-  renderPetaIsi();
+      toast(`✅ ${berhasil} barang dipetakan ke ${lab}`);
+      pkBarang = {};
+      renderPkRakInfo();
+      renderPkDaftarProduk();
+      renderPkKeranjang();
+      renderPetaIsi();
+    }, 'Petakan');
 }
 
 /* ---------- PENGATURAN SUARA & GETAR ---------- */
