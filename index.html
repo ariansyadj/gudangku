@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=32">
+<link rel="stylesheet" href="style.css?v=34">
 </head>
 <body>
 
@@ -50,7 +50,10 @@
       <div class="brand-sub">by iNOX</div>
     </div>
   </div>
-  <div class="lokasi-pill" id="lokasiPill">— lokasi —</div>
+  <button class="lokasi-pill" id="lokasiPill" onclick="bukaPilihCabang()">
+    <span id="lokasiPillText">— cabang —</span>
+    <span style="font-size:9px;opacity:.85">▼</span>
+  </button>
 </header>
 
 <nav class="drawer" id="drawer">
@@ -70,7 +73,7 @@
   <a data-page="peta" class="nav-item">🗺️ Peta Rak</a>
   <a data-page="produk" class="nav-item">📦 Produk</a>
   <a data-page="laporan" class="nav-item">📊 Laporan</a>
-  <a data-page="banding" class="nav-item">🔍 Bandingkan iNOX</a>
+  <a data-page="banding" class="nav-item">🔍 Bandingkan Sistem</a>
   <a data-page="notif" class="nav-item">🔔 Notifikasi <span id="badgeNotif" class="nav-badge"></span></a>
   <div class="drawer-sep"></div>
   <a data-page="hakakses" class="nav-item">🔐 Hak Akses</a>
@@ -398,21 +401,22 @@
 
   <!-- ============ BANDINGKAN DENGAN iNOX ============ -->
   <section class="page" id="page-banding">
-    <h1 class="page-title">🔍 Bandingkan dengan iNOX</h1>
+    <h1 class="page-title">🔍 Bandingkan dengan Sistem</h1>
     <p class="hint" style="margin:0 0 12px">
-      Impor angka stok resmi dari iNOX, lalu bandingkan dengan hasil hitung fisik Anda.
-      <b>GudangKu tidak mengubah data iNOX.</b>
+      Impor angka stok resmi dari sistem, lalu bandingkan dengan hasil hitung fisik Anda.
+      <b>GudangKu tidak mengubah data sistem.</b>
     </p>
 
     <div class="card">
-      <div class="card-head"><h2>1. Impor Data iNOX</h2></div>
+      <div class="card-head"><h2>1. Impor Stok Sistem</h2></div>
       <p class="hint" style="margin-top:0">
         Tempel sekali — langsung terisi: <b>produk baru</b> + <b>stok sistem cabang ini</b>.
         Tidak perlu impor terpisah.
       </p>
       <label>Lokasi / Cabang</label>
       <select id="bdLokasi"></select>
-      <label>Tempel data dari iNOX (Produk → filter lokasi → Ekspor Excel)</label>
+      <button class="btn-outline" onclick="bukaPilihCabang()" style="margin-top:8px">🔄 Ganti Cabang Cepat</button>
+      <label>Tempel data stok dari sistem (Produk → filter lokasi → Ekspor Excel)</label>
       <textarea id="bdTeks" rows="6" placeholder="No;SKU;Produk;Varian;Kategori;Stok (Pc)&#10;1;INX1033-6;Battery iPhone 13;LF PP;SPAREPART;75"></textarea>
       <button class="btn-outline" id="btnBdPratinjau">👁 Pratinjau</button>
       <button class="btn-primary" id="btnBdImpor">📥 Impor Sekarang</button>
@@ -763,6 +767,16 @@
 
 </main>
 
+<!-- PANEL PILIH CABANG -->
+<div class="cabang-panel" id="cabangPanel">
+  <div class="cabang-head">
+    <strong>📍 Pilih Cabang</strong>
+    <button class="icon-btn" onclick="tutupPilihCabang()">✕</button>
+  </div>
+  <div class="cabang-body" id="cabangDaftar"></div>
+</div>
+<div class="cabang-overlay" id="cabangOverlay" onclick="tutupPilihCabang()"></div>
+
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
@@ -779,7 +793,7 @@
 
 <script src="suara.js"></script>
 <script src="qr.js"></script>
-<script src="store.js?v=32"></script>
-<script src="app.js?v=32"></script>
+<script src="store.js?v=34"></script>
+<script src="app.js?v=34"></script>
 </body>
 </html>

@@ -75,7 +75,8 @@ function pindahPage(nama) {
 function segarkanLokasiPill() {
   const id = GK.getLokasiAktif();
   const l = GK.lokasiList().find(x => x.id === id);
-  $('#lokasiPill').textContent = l ? l.kode + ' · ' + l.nama : 'Belum ada lokasi';
+  const el = $('#lokasiPillText');
+  if (el) el.textContent = l ? l.kode : 'Pilih cabang';
 }
 function isiPilihanLokasi(sel, terpilih) {
   const list = GK.lokasiBoleh();
@@ -113,7 +114,7 @@ function renderBeranda() {
   $('#statGrid').innerHTML = `
     <div class="stat"><div class="stat-num">${r.totalUnit.toLocaleString('id-ID')}</div><div class="stat-label">Unit di Rak</div></div>
     <div class="stat"><div class="stat-num">${r.totalSKU.toLocaleString('id-ID')}</div><div class="stat-label">Total SKU</div></div>
-    <div class="stat"><div class="stat-num">${unitSistem.toLocaleString('id-ID')}</div><div class="stat-label">Unit iNOX${ss.length ? '' : ' (belum diimpor)'}</div></div>
+    <div class="stat"><div class="stat-num">${unitSistem.toLocaleString('id-ID')}</div><div class="stat-label">Stok Sistem${ss.length ? '' : ' (belum diimpor)'}</div></div>
     <div class="stat"><div class="stat-num">${r.rakTerpakai}/${r.totalRak}</div><div class="stat-label">Rak Terisi</div></div>
   `;
 
@@ -890,10 +891,11 @@ function renderProduk() {
 
   let html = '';
   if (stokSistem.length) {
+    const lokNama = (GK.lokasiList().find(l => l.id === lokId) || {}).kode || 'cabang ini';
     html += `<div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
       <div class="item-sub">
-        📊 <b>${stokSistem.length}</b> produk punya data stok iNOX untuk lokasi ini.
-        ${jumlahAda !== list.length ? `Dari daftar ini: <b>${jumlahAda}</b> punya angka iNOX.` : ''}
+        📦 <b>${lokNama}</b> — <b>${stokSistem.length}</b> produk punya <b>stok sistem</b>.
+        ${jumlahAda !== list.length ? `Dari daftar ini: <b>${jumlahAda}</b>.` : ''}
       </div>
     </div>`;
   }
@@ -920,7 +922,7 @@ function renderProduk() {
     const barisAngka = `
       <div class="stok-pair">
         <div class="stok-box ${adaSistem ? 'ada' : 'kosong'}">
-          <div class="stok-label">Stok iNOX</div>
+          <div class="stok-label">Stok Sistem</div>
           <div class="stok-num">${adaSistem ? ss.stok : '—'}</div>
         </div>
         <div class="stok-box ${adaRak ? 'ada' : 'kosong'}">
@@ -2608,7 +2610,7 @@ function eksporSelisihBanding() {
   if (!r.ok) { toast('Belum ada data'); return; }
   const lok = GK.lokasiList().find(l => l.id === lokId);
   unduhCSV('selisih-opname-' + (lok ? lok.kode : 'lokasi') + '.csv', [
-    ['SKU', 'Produk', 'Varian', 'Stok iNOX', 'Stok Fisik', 'Selisih', 'Catatan'],
+    ['SKU', 'Produk', 'Varian', 'Stok Sistem', 'Stok Fisik', 'Selisih', 'Catatan'],
     ...r.catatan.map(c => [c.sku, c.nama, c.varian, c.stokSistem, c.stokFisik, c.selisih, c.tidakDiSistem ? 'Tidak ada di iNOX' : ''])
   ]);
 }
@@ -2880,7 +2882,7 @@ function renderPkDaftarProduk() {
         <div class="sk">${esc(p.sku)}${diRakIni ? ' · <span style="color:#15803d">sudah di rak ini</span>' : ''}</div>
       </div>
       <div class="angka">
-        ${ss ? `<div style="color:#1b4b8f">iNOX ${ss.stok}</div>` : '<div style="color:#cbd5e1">—</div>'}
+        ${ss ? `<div style="color:#1b4b8f">sistem ${ss.stok}</div>` : '<div style="color:#cbd5e1">—</div>'}
         <div style="color:#64748b">rak ${stokRak}</div>
       </div>
       <div style="font-size:18px;color:${dipilih ? '#1b4b8f' : '#cbd5e1'}">${dipilih ? '✓' : '+'}</div>
@@ -2892,7 +2894,7 @@ function pkToggle(prodId) {
   if (pkBarang[prodId] !== undefined) {
     delete pkBarang[prodId];
   } else {
-    // isi otomatis dengan angka iNOX kalau ada
+    // isi otomatis dengan angka sistem kalau ada
     const lokId = $('#petaLokasi') ? $('#petaLokasi').value : GK.getLokasiAktif();
     const p = GK.produkList().find(x => x.id === prodId);
     const ss = p ? GK.stokSistemBySku(p.sku, lokId) : null;
@@ -2997,3 +2999,81 @@ function pasangSuara() {
   });
   if ($('#btnUjiSuara')) $('#btnUjiSuara').onclick = () => Suara.uji();
 }
+
+/* ============================================================
+   PENGALIH CABANG — cek cabang lain dengan cepat
+   ============================================================ */
+
+function bukaPilihCabang() {
+  const el = $('#cabangPanel');
+  const ov = $('#cabangOverlay');
+  if (!el) return;
+  renderDaftarCabang();
+  el.classList.add('buka');
+  ov.classList.add('buka');
+}
+
+function tutupPilihCabang() {
+  const el = $('#cabangPanel');
+  const ov = $('#cabangOverlay');
+  if (el) el.classList.remove('buka');
+  if (ov) ov.classList.remove('buka');
+}
+
+function renderDaftarCabang() {
+  const el = $('#cabangDaftar');
+  if (!el) return;
+  const aktif = GK.getLokasiAktif();
+  const loks = (GK.lokasiBoleh ? GK.lokasiBoleh() : GK.lokasiList()) || [];
+
+  if (!loks.length) {
+    el.innerHTML = '<div class="empty">Belum ada cabang.<br><br>Buat di menu 🗄️ Master Rak → tab Lokasi.</div>';
+    return;
+  }
+
+  el.innerHTML = loks.map(l => {
+    const ss = GK.stokSistemList(l.id);
+    const unitSistem = ss.reduce((s, x) => s + Number(x.stok), 0);
+    const raks = GK.rakListLokasi ? GK.rakListLokasi(l.id).length : 0;
+    const isAktif = l.id === aktif;
+
+    // hitung unit di rak
+    let unitRak = 0;
+    if (GK.rakListLokasi) {
+      GK.rakListLokasi(l.id).forEach(r => {
+        GK.posisiDiRak(r.id).forEach(p => { unitRak += Number(p.qty); });
+      });
+    }
+
+    const barisStok = ss.length
+      ? `📦 sistem <b>${unitSistem.toLocaleString('id-ID')}</b> · rak <b>${unitRak.toLocaleString('id-ID')}</b>`
+      : '<span style="color:#b45309">⚠️ belum ada data sistem</span>';
+
+    return `<div class="cabang-pilih ${isAktif ? 'aktif' : ''}" onclick="pilihCabang('${l.id}')">
+      <div class="kode">${esc(l.kode)}</div>
+      <div class="ket">
+        <div class="nm">${esc(l.nama)}${isAktif ? ' <span class="badge badge-hijau" style="font-size:9px">aktif</span>' : ''}</div>
+        <div class="st">${raks} rak · ${barisStok}</div>
+      </div>
+      ${isAktif ? '<span style="color:#1b4b8f;font-size:18px">✓</span>' : '<span style="color:#cbd5e1;font-size:18px">›</span>'}
+    </div>`;
+  }).join('');
+}
+
+function pilihCabang(lokasiId) {
+  GK.setLokasiAktif(lokasiId);
+  const l = GK.lokasiList().find(x => x.id === lokasiId);
+  tutupPilihCabang();
+  segarkanLokasiPill();
+
+  // segarkan halaman yang sedang dibuka
+  const halamanAktif = document.querySelector('.page.active');
+  const nama = halamanAktif ? halamanAktif.id.replace('page-', '') : 'home';
+  if (nama === 'banding') { const s = $('#bdLokasi'); if (s) s.value = lokasiId; }
+  pindahPage(nama);
+
+  toast('📍 Beralih ke ' + (l ? l.kode : '?'));
+}
+
+/* pill di header kini hanya menampilkan kode + ikon */
+
