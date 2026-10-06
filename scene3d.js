@@ -399,6 +399,25 @@
     };
   }
 
+  /* ============================================================
+     RUANG GUDANG — satu sumber kebenaran untuk geometri ruangan.
+    _dumpatan_: versi lama menghitung dinding dari titik asal (0,0) tetapi
+     lantai & rak dari pusat bbox rak. Kalau rak tidak simetris terhadap 0
+     (mis. hanya 5 rak → pusatnya bukan x=0), dinding meleset jauh dan
+     lantai terlihat "nempel"/melimpah. Semua sekarang diukur daripusat rak.
+     ============================================================ */
+  function ruangGudang() {
+    var B = batasRak((S.D && S.D.rak) || []);
+    var cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2;
+    var W = Math.max(4, B.maxX - B.minX), D = Math.max(3, B.maxZ - B.minZ);
+    var MX = 3.2, MZ = 3.2;                 /* jarak rak ke dinding */
+    return {
+      cx: cx, cz: cz, W: W, D: D,
+      kiri: cx - W / 2 - MX, kanan: cx + W / 2 + MX,
+      belakang: cz - D / 2 - MZ, depan: cz + D / 2 + MZ
+    };
+  }
+
   function batch(posisi, warna, opsi) {
     if (!posisi.length) return null;
     var im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic(warna, opsi || {}), posisi.length);
@@ -526,10 +545,13 @@
   function bangunLingkungan(g) {
     /* Dinding & dock mengikuti area rak yang dipakai — kalau tidak, ruang
        terlihat jauh lebih besar dari isinya dan rak jadi kecil di layar. */
+    var R = ruangGudang();
     var B0 = batasRak((S.D && S.D.rak) || []);
-    var W = B0.maxX - B0.minX, D = B0.maxZ - B0.minZ;
-    var zBelakang = -Math.round(D / 2) - 3.2;
-    var xDinding = Math.round(W / 2) + 3.2;
+    var W = R.W, D = R.D;
+    var zBelakang = Math.round(R.belakang);
+    var xDinding = Math.round(R.kanan);
+    var xKiri = Math.round(R.kiri);
+    var zDepan = Math.round(R.depan);
     var H = 5.6;
     var i, k;
 
@@ -539,15 +561,18 @@
     var DINDING = '#15181d', DINDING2 = '#0e1116';
 
     /* ================= DINDING POLOS (2 nada, instanced) ================= */
-    var ZH = Math.round(D / 2) + 3;
+    /* Tiga sisi tertutup (belakang, kiri, kanan); depan dibuka untuk masuk —
+       persis gudang sungguhan yang pintunya menghadap dok.
+       Semua sisi Persis menyentuh tepi lantai (tidak ada celah / tidak melimpah). */
     var zs = [], zd = [], zb = [];
-    for (i = Math.round(B0.minX - 3); i <= Math.round(B0.maxX + 3); i++)
+    for (i = xKiri; i <= xDinding; i++)
       for (k = 0; k < H; k++) (k < 2 ? zb : zd).push([i, k + 0.5, zBelakang, 1, 1, 1]);
-    for (i = Math.round(B0.minZ - 3); i <= Math.round(B0.maxZ + 3); i++)
+    for (i = zBelakang; i <= zDepan; i++)
       for (k = 0; k < H; k++) (k < 2 ? zb : zs).push([xDinding, k + 0.5, i, 1, 1, 1]);
+    for (i = zBelakang; i <= zDepan; i++)
+      for (k = 0; k < H; k++) (k < 2 ? zb : zd).push([xKiri, k + 0.5, i, 1, 1, 1]);
     var mB = batch(zb, DINDING2), mD = batch(zd, DINDING);
     if (mB) g.add(mB); if (mD) g.add(mD);
-    /* dinding kiri & depan dibuat lebih gelap tipis supaya terasa ruang tertutup */
     var mS = batch(zs, DINDING);
     if (mS) { mS.castShadow = false; g.add(mS); }
 
@@ -559,8 +584,8 @@
     var tinggiRak = 1.2;
     (S.D.rak || []).forEach(function (r) { if (r.level_count > tinggiRak) tinggiRak = r.level_count; });
     var HP = Math.min(H, tinggiRak * LVL + 1.15);
-    var px4 = [-(W / 2 + 2.2), W / 2 + 2.2, -(W / 2 + 2.2), W / 2 + 2.2];
-    var pz4 = [D / 2 + 2.2, D / 2 + 2.2, -D / 2 - 2.2, -D / 2 - 2.2];
+    var px4 = [R.kiri + 0.6, R.kanan - 0.6, R.kiri + 0.6, R.kanan - 0.6];
+    var pz4 = [R.depan - 0.6, R.depan - 0.6, R.belakang + 0.6, R.belakang + 0.6];
     for (i = 0; i < 4; i++) {
       var wc = aksen[i % aksen.length] || '#9aa5b0';
       g.add(box(0.34, HP, 0.34, wc, px4[i], HP / 2, pz4[i]));
@@ -626,20 +651,20 @@
     /* ================= PAPAN LOGO iNOX (satu titik fokus) ================= */
     var papan = new THREE.Group();
     /* bingkai putih tipis supaya logo terbaca jelas di dinding hitam */
-    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', 0, 2.9, zBelakang + 0.08));
-    papan.add(box(5.9, 5.9, 0.12, '#1b2430', 0, 2.9, zBelakang + 0.04));
-    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', 0, 5.95, zBelakang + 0.08));
-    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', 0, -0.15, zBelakang + 0.08));
+    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', R.cx, 2.9, zBelakang + 0.08));
+    papan.add(box(5.9, 5.9, 0.12, '#1b2430', R.cx, 2.9, zBelakang + 0.04));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, 5.95, zBelakang + 0.08));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, -0.15, zBelakang + 0.08));
     if (logoTex) {
-      var lg = bidang(logoTex, 5.0, 5.02, 0, 2.92, zBelakang + 0.16);
+      var lg = bidang(logoTex, 5.0, 5.02, R.cx, 2.92, zBelakang + 0.16);
       papan.add(lg);
     } else {
       var fb = teksPapan('iNOX', 5.0, 2.1, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
-      fb.position.set(0, 3.5, zBelakang + 0.16);
+      fb.position.set(R.cx, 3.5, zBelakang + 0.16);
       papan.add(fb);
     }
     var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.2, 0.54, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
-    sub.position.set(0, 0.5, zBelakang + 0.15);
+    sub.position.set(R.cx, 0.5, zBelakang + 0.15);
     papan.add(sub);
     g.add(papan);
 
@@ -648,10 +673,10 @@
     var tinggiP = sisiPapan * 0.92;
     var geser = 3.6 + sisiPapan / 2;
     [
-      { judul: 'RIWAYAT STOK · PRODUK', x: -geser, data: riwayatProduk(7) },
-      { judul: 'PERGERAKAN · PER RAK', x: geser, data: riwayatRak(7) }
+      { judul: 'RIWAYAT STOK · PRODUK', x: R.cx - geser, data: riwayatProduk(7) },
+      { judul: 'PERGERAKAN · PER RAK', x: R.cx + geser, data: riwayatRak(7) }
     ].forEach(function (def) {
-      if (def.x - sisiPapan / 2 < B0.minX - 2.6 || def.x + sisiPapan / 2 > xDinding - 0.4) return;  /* jangan keluar dinding */
+      if (def.x - sisiPapan / 2 < R.kiri + 0.3 || def.x + sisiPapan / 2 > xDinding - 0.3) return;  /* jangan keluar dinding */
       var p = canvasPapan(512, Math.round(512 * tinggiP / sisiPapan), def.judul);
       tulisBaris(p, def.data);
       var tx = new THREE.CanvasTexture(p.cv);
@@ -667,16 +692,17 @@
     /* ================= DOCK (satu, di kanan) ================= */
     var dock = new THREE.Group();
     var dw = zonaWarna('B', 1);
-    dock.add(box(0.28, 4.2, 4.2, dw, xDinding - 0.14, 2.1, D / 2 - 2.4));
-    dock.add(box(0.42, 0.26, 4.6, '#ffffff', xDinding - 0.2, 4.32, D / 2 - 2.4));
+    var zDock = R.cz + R.D / 2 - 2.4;
+    dock.add(box(0.28, 4.2, 4.2, dw, xDinding - 0.14, 2.1, zDock));
+    dock.add(box(0.42, 0.26, 4.6, '#ffffff', xDinding - 0.2, 4.32, zDock));
     var dsign = teksPapan('DOCK', 1.3, 0.42, { px: 384, fg: '#0b1220', bg: dw, font: 'Arial Black, Arial, sans-serif', skala: 0.46 });
-    dsign.position.set(xDinding - 0.34, 4.72, D / 2 - 2.4);
+    dsign.position.set(xDinding - 0.34, 4.72, zDock);
     dsign.rotation.y = -Math.PI / 2;
     dock.add(dsign);
     g.add(dock);
 
     /* ================= 2 PALLET (bukti skala, tidakberagam) ================= */
-    [[-(W / 2 + 1.7), -(D / 2 - 1.6), 3], [(W / 2 + 1.9), (D / 2 - 2.0), 2]].forEach(function (p3) {
+    [[R.cx - R.W / 2 - 1.7, R.cz - R.D / 2 + 1.6, 3], [R.cx + R.W / 2 + 1.9, R.cz + R.D / 2 - 2.0, 2]].forEach(function (p3) {
       var grp = new THREE.Group();
       for (i = 0; i < 4; i++) grp.add(box(1.1, 0.05, 0.16, '#c9a26b', 0, 0.02, -0.36 + i * 0.24));
       for (i = 0; i < p3[2]; i++) grp.add(box(1.0, 0.4, 0.86, i % 2 ? '#dcc3a2' : '#e8d3b4', 0, 0.25 + i * 0.42, 0));
@@ -724,11 +750,12 @@
     /* Lantai mengikuti AREA RAK YANG DIPAKAI + margin. Versi lama selalu
        totalW+8 (8 kolom) → kalau baru 5 rak, lantai melebar ke kanan dan
        rak jadi terdorong ke tepi layar. */
-    var B = batasRak(D.rak);
-    var MARGIN = 2.6;
-    var ox = (B.minX + B.maxX) / 2, oz = (B.minZ + B.maxZ) / 2;
-    var w = Math.max(6, Math.round(B.maxX - B.minX + MARGIN * 2));
-    var d = Math.max(6, Math.round(B.maxZ - B.minZ + MARGIN * 2));
+    /* Lantai TEPAT sampai tepi dinding (ruangGudang) — tidak melimpah,
+       tidak ada celah. floors dan dinding satu sumber kebenaran. */
+    var R = ruangGudang();
+    var ox = R.cx, oz = R.cz;
+    var w = Math.max(6, Math.round(R.kanan - R.kiri));
+    var d = Math.max(6, Math.round(R.depan - R.belakang));
     var buckets = [[], [], [], []], fake = { v: 0 };
     for (var x = 0; x < w; x++) for (var z = 0; z < d; z++) {
       fake.v = (fake.v * 1103515245 + 12345) % 2147483648;
