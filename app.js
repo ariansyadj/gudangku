@@ -311,7 +311,19 @@ function simpanMasuk() {
   const qty = Number($('#masukQty').value);
   if (!rak_id) { toast('Pilih rak tujuan'); return; }
   if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
+  /* tolak lebih awal kalau level sudah PENUH (dicek sebelum menulis) */
+  if (window.GKAlur && window.GKAlur.levelPenuh(rak_id, level)) {
+    toast(`⚠️ Level ${level} di ${GK.rakLengkap(rak_id).label} sudah PENUH — pilih level lain`);
+    return;
+  }
   GK.mutasiTambahMasuk(masukProdukTerpilih.id, rak_id, level, qty, $('#masukRef').value.trim(), slot);
+  if (window.GKAlur) {
+    const pid = masukProdukTerpilih.id, sku = masukProdukTerpilih.sku || '';
+    const lab = GK.rakLengkap(rak_id).label;
+    window.GKAlur.catatUndo(`Masuk ${qty} pcs ${sku} — ${lab} L${level}`, function () {
+      window.GKAlur.undoMutasi(pid, rak_id, 'Masuk', qty, level, slot);
+    });
+  }
   toast(`✅ ${qty} pcs masuk ke ${GK.rakLengkap(rak_id).label} · Level ${level}${slot ? ' · Kotak ' + slot : ''}`);
   if (typeof Suara !== 'undefined') Suara.mainkan('simpan');
   $('#masukQty').value = 1;
@@ -383,6 +395,14 @@ function simpanKeluar() {
 
   const hasil = GK.mutasiTambah(keluarProdukTerpilih.id, rak_id, jenis, qty, '', alasan);
   if (hasil && hasil.ok === false) { toast('⚠️ ' + hasil.pesan); return; }
+  /* catat untuk pembatalan (undo) —Gdestructuring aman karena tipe dicapture */
+  if (window.GKAlur) {
+    const pid = keluarProdukTerpilih.id;
+    const lab = GK.rakLengkap(rak_id).label;
+    window.GKAlur.catatUndo(`${jenis} ${qty} pcs ${keluarProdukTerpilih.sku || ''} — ${lab}`, function () {
+      window.GKAlur.undoMutasi(pid, rak_id, jenis === 'Pindah Rak' ? 'Keluar' : jenis, qty, 1, '');
+    });
+  }
   toast(`✅ ${qty} pcs ${jenis.toLowerCase()} dari ${GK.rakLengkap(rak_id).label}`);
   $('#keluarQty').value = 1;
   $('#keluarAlasan').value = '';
@@ -1764,6 +1784,23 @@ function pasangEvent() {
   $('#keluarProduk').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cariProdukKeluar(); } });
   $('#btnKeluarProduk').onclick = cariProdukKeluar;
   $('#btnSimpanKeluar').onclick = simpanKeluar;
+  /* tombol cepat jenis keluar (Penjualan / Servis / Rusak) */
+  $$('[data-jenis]').forEach(function (b) {
+    b.onclick = function () {
+      const sel = $('#keluarJenis');
+      if (!sel) return;
+      sel.value = b.getAttribute('data-jenis');
+      $$('[data-jenis]').forEach(function (x) { x.classList.toggle('aktif', x === b); });
+      const al = $('#keluarAlasan');
+      if (al && !al.value) {
+        al.placeholder = sel.value === 'Servis' ? 'mis. diambil teknisi Raffa' :
+          sel.value === 'Rusak' ? 'mis. retak layar,IMEI drop' : 'mis. penjualan ke customer';
+      }
+      toast('Jenis keluar: ' + sel.value);
+    };
+  });
+  /* tombol riwayat pada daftar produk & peta */
+  window.lihatRiwayatBarang = function (pid) { if (window.GKAlur) window.GKAlur.riwayatBarang(pid); };
 
   // opname
   $('#btnMulaiOpname').onclick = mulaiOpname;

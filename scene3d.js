@@ -58,7 +58,7 @@
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
-    sel: null, pilih: null, kunci: false, labels: true, onlyFilled: false, jam: 13,
+    sel: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -423,6 +423,106 @@
      · satu papan logo sebagai titik fokus
      · perabot dipangkas drastis (cuma 2 pallet) supaya tidak ramai
      ============================================================ */
+  /* ============================================================
+     PAPAN DINDING — RIWAYAT STOK
+     Dua panel yang selalu ter-update dari GK:
+       · kiri  : pergerakan stok terbaru PER PRODUK
+       · kanan : pergerakan terbaru PER RAK
+     Data diambil live setiap build() → papan tidak pernah basi.
+     ============================================================ */
+  function canvasPapan(wpx, hpx, judul) {
+    var cv = document.createElement('canvas');
+    cv.width = wpx; cv.height = hpx;
+    var c = cv.getContext('2d');
+    c.fillStyle = '#0b0e12'; c.fillRect(0, 0, wpx, hpx);
+    c.strokeStyle = '#1f2937'; c.lineWidth = 4; c.strokeRect(2, 2, wpx - 4, hpx - 4);
+    c.fillStyle = '#5b8def';
+    c.font = 'bold ' + Math.round(hpx * 0.075) + 'px Arial Black, Arial, sans-serif';
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText(judul, wpx * 0.05, hpx * 0.075);
+    c.strokeStyle = '#243040'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(wpx * 0.05, hpx * 0.125); c.lineTo(wpx * 0.95, hpx * 0.125); c.stroke();
+    return { cv: cv, c: c, w: wpx, h: hpx };
+  }
+  /* tulis daftar baris: [{a:'SKU / nama', b:'+12', warna:'#3ddc84'}] */
+  function tulisBaris(p, baris) {
+    var c = p.c, y = p.h * 0.19, lh = p.h * 0.072, i;
+    c.textAlign = 'left';
+    c.font = Math.round(p.h * 0.048) + 'px Arial, sans-serif';
+    if (!baris.length) {
+      c.fillStyle = '#5b6472';
+      c.font = Math.round(p.h * 0.05) + 'px Arial, sans-serif';
+      c.fillText('Belum ada riwayat', p.w * 0.05, y + lh);
+      return;
+    }
+    for (i = 0; i < baris.length && i < 7; i++) {
+      var b = baris[i];
+      c.fillStyle = '#e6edf5';
+      var t = String(b.a);
+      while (c.measureText(t).width > p.w * 0.60 && t.length > 6) t = t.slice(0, -4) + '…';
+      c.fillText(t, p.w * 0.05, y);
+      c.textAlign = 'right';
+      c.fillStyle = b.warna || '#9aa5b1';
+      c.font = 'bold ' + Math.round(p.h * 0.05) + 'px Arial, sans-serif';
+      c.fillText(String(b.b), p.w * 0.95, y);
+      c.textAlign = 'left';
+      c.font = Math.round(p.h * 0.048) + 'px Arial, sans-serif';
+      y += lh;
+    }
+  }
+  /* kumpulkan N pergerakan terakhir per produk */
+  function riwayatProduk(n) {
+    var m = (GK.mutasiList ? GK.mutasiList(200) : []) || [];
+    var prod = {};
+    try { (GK.produkList ? GK.produkList() : []).forEach(function (p) { prod[p.id] = p; }); } catch (e) { }
+    var acc = {};
+    m.forEach(function (x) {
+      var k = x.produk_id;
+      if (!k) return;
+      if (!acc[k]) acc[k] = { q: 0, tipe: x.tipe, n: 0, terakhir: x.waktu };
+      var d = Number(x.qty) || 0;
+      if (x.tipe === 'Masuk') acc[k].q += d;
+      else if (x.tipe === 'Keluar' || x.tipe === 'Rusak' || x.tipe === 'Servis') acc[k].q -= d;
+      acc[k].n++;
+      if (x.waktu > acc[k].terakhir) acc[k].terakhir = x.waktu;
+    });
+    return Object.keys(acc).map(function (k) {
+      var p = prod[k] || {};
+      return {
+        a: (p.sku || k) + ' · ' + (p.nama || '?'),
+        b: (acc[k].q > 0 ? '+' : '') + acc[k].q,
+        warna: acc[k].q >= 0 ? '#3ddc84' : '#ff6b6b'
+      };
+    }).sort(function (x, y) { return Math.abs(parseInt(y.b, 10)) - Math.abs(parseInt(x.b, 10)); }).slice(0, n);
+  }
+  /* kumpulkan N pergerakan terakhir per rak */
+  function riwayatRak(n) {
+    var m = (GK.mutasiList ? GK.mutasiList(200) : []) || [];
+    var acc = {};
+    m.forEach(function (x) {
+      var k = x.rak_id;
+      if (!k) return;
+      if (!acc[k]) acc[k] = { q: 0, n: 0, terakhir: x.waktu, label: '' };
+      var d = Number(x.qty) || 0;
+      if (x.tipe === 'Masuk') acc[k].q += d;
+      else if (x.tipe === 'Keluar' || x.tipe === 'Rusak' || x.tipe === 'Servis') acc[k].q -= d;
+      else if (x.tipe === 'Pindah Rak') { if (x.rak_tujuan === k) acc[k].q += d; }
+      acc[k].n++;
+      if (x.waktu > acc[k].terakhir) acc[k].terakhir = x.waktu;
+    });
+    Object.keys(acc).forEach(function (k) {
+      var lab = k;
+      try { lab = GK.rakLengkap(k).label; } catch (e) { }
+      acc[k].label = lab;
+    });
+    return Object.keys(acc).map(function (k) {
+      return {
+        a: acc[k].label, b: (acc[k].q > 0 ? '+' : '') + acc[k].q,
+        warna: acc[k].q >= 0 ? '#3ddc84' : '#ff6b6b'
+      };
+    }).sort(function (x, y) { return Math.abs(parseInt(y.b, 10)) - Math.abs(parseInt(x.b, 10)); }).slice(0, n);
+  }
+  /* dua papan pada dinding, kiri & kanan papan logo */
   function bangunLingkungan(g) {
     /* Dinding & dock mengikuti area rak yang dipakai — kalau tidak, ruang
        terlihat jauh lebih besar dari isinya dan rak jadi kecil di layar. */
@@ -433,8 +533,10 @@
     var H = 5.6;
     var i, k;
 
-    /* ---- warna dasar ruangan: terang, lembut, tidak norak ---- */
-    var DINDING = '#f2f5f9', DINDING2 = '#e4eaf2';
+    /* ---- palet ruangan ----
+       Dinding hitam matte (ruang gudang modern, kontras dengan isi rak).
+       Lantai concrete — abu hangat, sedikit variation antar ubin. */
+    var DINDING = '#15181d', DINDING2 = '#0e1116';
 
     /* ================= DINDING POLOS (2 nada, instanced) ================= */
     var ZH = Math.round(D / 2) + 3;
@@ -506,21 +608,44 @@
 
     /* ================= PAPAN LOGO iNOX (satu titik fokus) ================= */
     var papan = new THREE.Group();
-    papan.add(box(6.0, 6.0, 0.2, '#141b26', 0, 2.7, zBelakang + 0.1));
-    papan.add(box(6.4, 0.12, 0.26, '#2d8fd5', 0, 5.72, zBelakang + 0.1));
-    papan.add(box(6.4, 0.12, 0.26, '#2d8fd5', 0, -0.32, zBelakang + 0.1));
+    /* bingkai putih tipis supaya logo terbaca jelas di dinding hitam */
+    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', 0, 2.9, zBelakang + 0.08));
+    papan.add(box(5.9, 5.9, 0.12, '#1b2430', 0, 2.9, zBelakang + 0.04));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', 0, 5.95, zBelakang + 0.08));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', 0, -0.15, zBelakang + 0.08));
     if (logoTex) {
-      var lg = bidang(logoTex, 5.0, 5.02, 0, 2.75, zBelakang + 0.22);
+      var lg = bidang(logoTex, 5.0, 5.02, 0, 2.92, zBelakang + 0.16);
       papan.add(lg);
     } else {
       var fb = teksPapan('iNOX', 5.0, 2.1, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
-      fb.position.set(0, 3.4, zBelakang + 0.22);
+      fb.position.set(0, 3.5, zBelakang + 0.16);
       papan.add(fb);
     }
-    var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.6, 0.58, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
-    sub.position.set(0, 0.42, zBelakang + 0.21);
+    var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.2, 0.54, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
+    sub.position.set(0, 0.5, zBelakang + 0.15);
     papan.add(sub);
     g.add(papan);
+
+    /* ===== PAPAN RIWAYAT STOK: kiri = per produk, kanan = per rak ===== */
+    var sisiPapan = Math.max(2.4, Math.min(4.2, W * 0.26));
+    var tinggiP = sisiPapan * 0.92;
+    var geser = 3.6 + sisiPapan / 2;
+    [
+      { judul: 'RIWAYAT STOK · PRODUK', x: -geser, data: riwayatProduk(7) },
+      { judul: 'PERGERAKAN · PER RAK', x: geser, data: riwayatRak(7) }
+    ].forEach(function (def) {
+      if (def.x - sisiPapan / 2 < B0.minX - 2.6 || def.x + sisiPapan / 2 > xDinding - 0.4) return;  /* jangan keluar dinding */
+      var p = canvasPapan(512, Math.round(512 * tinggiP / sisiPapan), def.judul);
+      tulisBaris(p, def.data);
+      var tx = new THREE.CanvasTexture(p.cv);
+      tx.needsUpdate = true;
+      var mesh = bidang(tx, sisiPapan, tinggiP, def.x, 2.9, zBelakang + 0.12);
+      g.add(mesh);
+      /* bingkai tipis */
+      g.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', def.x, 2.9, zBelakang + 0.06));
+      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 + tinggiP / 2 + 0.12, zBelakang + 0.1));
+      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 - tinggiP / 2 - 0.12, zBelakang + 0.1));
+    });
 
     /* ================= DOCK (satu, di kanan) ================= */
     var dock = new THREE.Group();
@@ -577,7 +702,8 @@
 
     /* ---- lantai beton terang ---- */
     var tiles = new THREE.BoxGeometry(0.98, 0.2, 0.98);
-    var cols = ['#c9ced4', '#d0d5db', '#c3c8cf', '#d6dade'];
+    /* Concrete: abu hangat, variation halus antar ubin supaya tidak terlihatratu */
+    var cols = ['#b6b3ac', '#bfbcb5', '#adaba4', '#c4c1ba'];
     /* Lantai mengikuti AREA RAK YANG DIPAKAI + margin. Versi lama selalu
        totalW+8 (8 kolom) → kalau baru 5 rak, lantai melebar ke kanan dan
        rak jadi terdorong ke tepi layar. */
@@ -734,6 +860,7 @@
     }
     /* sidik jari rak: dipakai perbarui() untuk tahu apakah layout berubah */
     S.sigRak = D.rak.map(function (r) { return r.id + ':' + r.level_count; }).join('|');
+    S.filterZona = null;   /* zona bisa berubah saat pindah lokasi */
     window.__S3D_OK = true;
   }
 
@@ -810,12 +937,45 @@
         var lv = rs.reduce(function (s, q) { return s + q.level_count; }, 0);
         var d = document.createElement('div');
         d.className = 'lg';
+        d.setAttribute('data-zona', zn.id);
+        d.title = 'Ketuk untuk menyaring zona ini';
         d.innerHTML = '<i style="background:' + zonaWarna(zn.kode, zi) + '"></i>' +
           esc(zn.kode + ' · ' + zn.nama) + '<b>' + rs.length + ' rak / ' + lv + ' L</b>';
         ll.appendChild(d);
       });
     }
     showRak(null);
+  }
+
+  /* ============================================================
+     FILTER ZONA — ketuk legenda untuk menyorot satu zona.
+     Gudang 48 rak tidak mungkin di-scroll satu per satu; menyaring
+     per zona membuat peta jauh lebih cepat dipakai.
+     ============================================================ */
+  function setFilterZona(zonaId) {
+    S.filterZona = (S.filterZona === zonaId) ? null : zonaId;
+    var ada = S.filterZona;
+    Object.keys(S.rak).forEach(function (k) {
+      var n = S.rak[k];
+      var tampil = !ada || n.rak.zona_id === ada;
+      n.group.visible = !!tampil && (!S.onlyFilled ||
+        n.levelBoxes.some(function (m) { return m.userData.qty > 0; }) || k === (S.sel || ''));
+      n.label.visible = !!tampil && S.labels;
+      n.pickProxy && (n.pickProxy.visible = !!tampil);
+    });
+    /* pick proxy disembunyikan supaya rak tersaring tidak bisa diketuk */
+    S.pick.forEach(function (p) {
+      if (!p.userData || p.userData.rakId == null) return;
+      var r = S.D.rak.filter(function (x) { return x.id === p.userData.rakId; })[0];
+      p.visible = !ada || !r || r.zona_id === ada;
+    });
+    var lgd = $('s3dLegend');
+    if (lgd && lgd.children) {
+      Array.prototype.forEach.call(lgd.children, function (el) {
+        if (el.getAttribute) el.style.opacity = (!ada || el.getAttribute('data-zona') === ada) ? '1' : '0.35';
+      });
+    }
+    return S.filterZona;
   }
 
   /* ---------- highlight ---------- */
@@ -1019,7 +1179,8 @@
         }
         html += '<button type="button" class="brg" data-rak="' + rakId + '" data-pid="' + (p.produk_id || '') + '" data-level="' + l + '" data-slot="' + esc(p.slot || '') + '">' +
           '<span class="sku">' + esc(p.sku) + '</span>' +
-          '<span class="nm">' + esc(p.nama) + (p.varian ? ' <i>[' + esc(p.varian) + ']</i>' : '') + '</span>' +
+          '<span class="nm">' + esc(p.nama) + (p.varian ? ' <i>[' + esc(p.varian) + ']</i>' : '') +
+          ' <em class="rw" data-rw="' + (p.produk_id || '') + '">🕘</em></span>' +
           (p.slot ? '<span class="slot">kotak ' + esc(p.slot) + '</span>' : '') +
           '<span class="qt">' + p.qty + '</span>' +
           (qtyTotal > p.qty ? '<span class="tot">total ' + qtyTotal + '</span>' : '') +
@@ -1329,6 +1490,8 @@
       return bangunUlang();
     },
     setJam: function (v) { setJam(v); },
+    filterZona: function (z) { return setFilterZona(z); },
+    filterAktif: function () { return S.filterZona; },
     /* segarkan isi 3D setelah data berubah dari mana pun (menu, scanner, 3D) */
     perbarui: function () { return perbarui(); },
     /* buka 3D lalu kamera fokus ke satu rak (dipakai menu Peta / Laporan) */
@@ -1407,6 +1570,17 @@
         highlight([]); showRak(null);
       });
     }
+    /* ketuk legenda zona → filter zona */
+    var lgd = $('s3dLegend');
+    if (lgd) {
+      lgd.addEventListener('click', function (e) {
+        var el = e.target.closest ? e.target.closest('[data-zona]') : null;
+        if (!el) return;
+        var z = setFilterZona(el.getAttribute('data-zona'));
+        if (z) toast('🎯 Disaring: ' + el.textContent.replace(/\s+/g, ' ').trim());
+        else toast('🎯 Semua zona tampil');
+      });
+    }
     /* ketuk barang di panel isi rak → sorot kubusnya di 3D */
     var body = $('s3dBody');
     if (body) {
@@ -1430,7 +1604,15 @@
           ? { pid: p.pid, level: p.level, slot: p.slot } : null;
         if (window.Scene3DOps && window.Scene3DOps.buka) window.Scene3DOps.buka(aksi, rakId, pilihan);
       });
-      /* 2) ketuk barang → sorot di 3D */
+      /* 2) ketuk ikon 🕘 di baris barang → buka riwayat barang */
+      body.addEventListener('click', function (e) {
+        var rw = e.target.closest ? e.target.closest('[data-rw]') : null;
+        if (!rw) return;
+        e.stopPropagation();
+        if (window.GKAlur) window.GKAlur.riwayatBarang(rw.getAttribute('data-rw'));
+        else toast('Riwayat belum siap');
+      });
+      /* 3) ketuk barang → sorot di 3D */
       body.addEventListener('click', function (e) {
         var t = e.target.closest ? e.target.closest('.brg') : null;
         if (!t) return;

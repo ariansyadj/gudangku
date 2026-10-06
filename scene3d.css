@@ -199,6 +199,11 @@
 .s3d-omstat { font-size: 12px; color: #475569; padding: 8px 2px 2px; }
 .s3d-omstat b { color: #1b4b8f; }
 #s3dBody .brg .omt { font-size: 10px; font-weight: 700; }
+#s3dBody .brg .rw {
+  font-style: normal; cursor: pointer; font-size: 11px; opacity: .55;
+  border-left: 1px solid #cbd5e1; margin-left: 6px; padding-left: 6px;
+}
+#s3dBody .brg .rw:active { opacity: 1; }
 #s3dBody .brg .omt.ok { color: #15803d; }
 #s3dBody .brg .omt.salah { color: #b91c1c; }
 #s3dBody .brg .omt.belum { color: #64748b; }

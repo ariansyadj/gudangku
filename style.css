@@ -617,3 +617,32 @@ button { font-family: inherit; }
   z-index: 390; display: none;
 }
 .cabang-overlay.buka { display: block; }
+
+/* ============================================================
+   ALUR KERJA — dock scan global, undo, kapasitas level
+   ============================================================ */
+.scan-dock {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+  display: flex; gap: 6px; align-items: center;
+  padding: 7px 10px calc(7px + env(safe-area-inset-bottom));
+  background: #0f172a; border-top: 1px solid #1e293b;
+  transform: translateY(110%); transition: transform .22s ease;
+}
+.scan-dock.tampil { transform: translateY(0); }
+.scan-dock-btn {
+  flex: 0 0 auto; width: 38px; height: 38px; border-radius: 10px;
+  background: #2563eb; color: #fff; font-size: 19px; cursor: pointer; border: 0;
+}
+.scan-dock-input {
+  flex: 1 1 auto; min-width: 0; height: 38px; font: inherit; font-size: 15px;
+  padding: 0 12px; border-radius: 10px; border: 1px solid #334155;
+  background: #0b1220; color: #e2e8f0;
+}
+.scan-dock.ada-tujuan .scan-dock-input { border-color: #2563eb; }
+.scan-dock .btn-mini { flex: 0 0 auto; }
+/* dock tidak menutupi navigasi bawah */
+body { padding-bottom: 52px; }
+.s3d-kap {
+  font-size: 11px; color: #64748b; margin-top: 4px;
+}
+.s3d-kap.penuh { color: #b91c1c; font-weight: 700; }
