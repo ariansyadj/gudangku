@@ -1175,6 +1175,7 @@ const GK = (() => {
     }).sort((a, b) => a.label.localeCompare(b.label));
   }
   function rakHapus(id) {
+    backupSimpan('sebelum hapus rak ' + id);
     db.rak = db.rak.filter(r => r.id !== id);
     db.posisi = db.posisi.filter(p => p.rak_id !== id);
     logAksi('rak.hapus', id); save();
@@ -1288,6 +1289,7 @@ const GK = (() => {
   }
   /* impor massal */
   function produkImpor(rows) {
+    backupSimpan('sebelum impor ' + rows.length + ' produk');
     let baru = 0, update = 0, barcodeMasuk = 0, barcodeGagal = 0;
     rows.forEach(r => {
       let p = produkBySku(r.sku);
@@ -1728,6 +1730,7 @@ const GK = (() => {
   function opnameTutup(id) {
     const o = db.opname.find(x => x.id === id);
     if (o) { o.status = 'Selesai'; o.selesai = now(); }
+    backupSimpan('tutup opname ' + (o ? o.kode : id));
     logAksi('opname.tutup', id); save();
   }
 
@@ -1853,13 +1856,90 @@ const GK = (() => {
   }
 
   /* ---------- EKSPOR / IMPOR ---------- */
-  function eksporSemua() { return JSON.stringify(db, null, 2); }
+  /* ---------- EKSPOR / BACKUP ----------
+     CATATAN KEAMANAN: versi lama menulis SELURUH db apa adanya, termasuk
+     tabel users yang berisi pin dalam teks biasa. File backup yang dikirim
+     lewat WhatsApp/email = PIN semua akun ikut bocor.
+     Sekarang pin dibuang secara default. */
+  function eksporSemua(opsi) {
+    const ikutAkun = !!(opsi && opsi.sertaAkun);
+    const salinan = JSON.parse(JSON.stringify(db));
+    if (!ikutAkun && Array.isArray(salinan.users)) {
+      salinan.users = salinan.users.map(u => Object.assign({}, u, { pin: '***' }));
+      salinan.user_aktif_punya_pin = false;
+    }
+    salinan.meta = Object.assign({}, salinan.meta, {
+      backup_dibuat: new Date().toISOString(),
+      pin_termasuk: ikutAkun ? 'YA' : 'TIDAK'
+    });
+    return JSON.stringify(salinan, null, 2);
+  }
+
+  /* ---------- BACKUP OTOMATIS (rotasi 5 salinan) ----------
+     Dipanggil saat perubahan besar (hapus rak, impor produk, reset, tutup
+     opname). Kalau salah langkah,Ori yang masih utuh bisa dipulihkan. */
+  const KUNCI_BACKUP = 'gudangku_backup_v1';
+  const BATAS_BACKUP = 5;
+  function backupDaftar() {
+    let daftar = [];
+    try { daftar = JSON.parse(localStorage.getItem(KUNCI_BACKUP) || '[]'); } catch (e) { daftar = []; }
+    if (!Array.isArray(daftar)) daftar = [];
+    return daftar;
+  }
+  function backupRingkas() {
+    return {
+      rak: db.rak.length, produk: db.produk.length, posisi: db.posisi.length,
+      mutasi: db.mutasi.length, lokasi: db.lokasi.length, zona: db.zona.length,
+      opname_item: db.opname_item.length
+    };
+  }
+  function backupSimpan(catatan) {
+    try {
+      const snap = JSON.stringify(db);
+      const daftar = backupDaftar();
+      const id = 'b' + Date.now().toString(36);
+      daftar.unshift({
+        id: id, waktu: new Date().toISOString(), ukuran: snap.length,
+        catatan: catatan || 'otomatis', ringkas: backupRingkas(), pin: true
+      });
+      /* potong yang paling tua supaya kuota localStorage tidak penuh */
+      while (daftar.length > BATAS_BACKUP) {
+        const lama = daftar.pop();
+        try { localStorage.removeItem('gudangku_backup_' + lama.id); } catch (e) { }
+      }
+      localStorage.setItem('gudangku_backup_' + id, snap);
+      localStorage.setItem(KUNCI_BACKUP, JSON.stringify(daftar));
+      return daftar[0];
+    } catch (e) {
+      return null;   /* kuota penuh / storage diblokir — jangan ganggu alur kerja */
+    }
+  }
+  function backupHapus(id) {
+    const daftar = backupDaftar().filter(b => b.id !== id);
+    try { localStorage.removeItem('gudangku_backup_' + id); } catch (e) { }
+    localStorage.setItem(KUNCI_BACKUP, JSON.stringify(daftar));
+    return daftar;
+  }
+  function backupAmbil(id) {
+    const b = backupDaftar().filter(x => x.id === id)[0];
+    if (!b) return null;
+    const raw = localStorage.getItem('gudangku_backup_' + id);
+    if (!raw) return null;
+    return { meta: b, json: raw };
+  }
+  /* pulihkan:backupTerapkan(json) — dipakai oleh backup maupun impor biasa */
+  function backupTerapkan(json) {
+    const d = JSON.parse(json);
+    for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+    db = d; save(); logAksi('restore', 'pulihkan backup'); return true;
+  }
   function imporSemua(json) {
     const d = JSON.parse(json);
     for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+    backupSimpan('sebelum impor semua');
     db = d; save(); logAksi('impor.semua', 'restore'); return true;
   }
-  function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); }
+  function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); backupSimpan('sebelum reset'); }
 
   /* ---------- EKSPOR JSON 3D ----------
      Scene gudang untuk viewer Three.js (kubus rak + isi per level).
@@ -2028,6 +2108,8 @@ const GK = (() => {
     // util
     eksporSemua, imporSemua, ekspor3D, resetSemua, isiContoh,
     setLokasiAktif, getLokasiAktif, setUser, save,
+    // backup & ekspor
+    backupDaftar, backupSimpan, backupAmbil, backupHapus, backupRingkas, backupTerapkan,
     // pengaturan
     pengaturanAmbil, pengaturanSimpan, kapasitasLevel
   };

@@ -1933,23 +1933,126 @@ function pasangEvent() {
       GK.isiContoh(); segarkanLokasiPill(); toast('Data contoh dimuat'); renderBeranda(); renderRak(); renderProduk();
     }, 'Isi contoh');
   };
-  $('#btnEksporData').onclick = () => {
-    const blob = new Blob([GK.eksporSemua()], { type: 'application/json' });
+
+  /* ---------- BACKUP & RESTORE ----------
+     Hanya Admin. Alasannya bukan sekadar "biar aman": file backup berisi
+     seluruh database — termasuk tabel users. Versi lama menulis PIN apa adanya,
+     jadi file yang dikirim_lewat WhatsApp = PIN semua akun ikut bocar. */
+  window.bolehKelolaBackup = function () {
+    if (!GK.sudahLogin || !GK.sudahLogin()) return false;
+    const r = GK.hakRingkas ? GK.hakRingkas() : null;
+    return !!r && r.peran === 'Admin';
+  };
+
+  window.gambarRiwayatBackup = function () {
+    const wadah = $('#bkRiwayat'); if (!wadah) return;
+    const daftar = GK.backupDaftar ? GK.backupDaftar() : [];
+    if (!daftar.length) { wadah.innerHTML = '<div class="empty">Belum ada backup otomatis.</div>'; return; }
+    wadah.innerHTML = daftar.map(b => {
+      const r = b.ringkas || {};
+      const t = new Date(b.waktu);
+      return `<div class="item">
+        <div class="item-top">
+          <span class="item-judul">${t.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} · ${t.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+          <span class="badge">${Math.round(b.ukuran / 1024)} KB</span>
+        </div>
+        <div class="item-sub">${esc(b.catatan || 'otomatis')} · ${r.rak || 0} rak · ${r.produk || 0} produk · ${r.posisi || 0} posisi</div>
+        <div style="display:flex;gap:6px;margin-top:8px">
+          <button class="btn-mini" onclick="pulihkanBackup('${b.id}')">♻ Pulihkan</button>
+          <button class="btn-mini" style="background:#fee2e2;color:#b91c1c" onclick="hapusBackup('${b.id}')">🗑 Hapus</button>
+        </div>
+      </div>`;
+    }).join('');
+  };
+
+  window.pulihkanBackup = function (id) {
+    const b = GK.backupAmbil ? GK.backupAmbil(id) : null;
+    if (!b) { toast('⚠️ Backup tidak ditemukan'); return; }
+    const r = b.meta.ringkas || {};
+    konfirmasi(
+      'Pulihkan data dari backup?\n\n' +
+      'Waktu: ' + new Date(b.meta.waktu).toLocaleString('id-ID') + '\n' +
+      'Isi: ' + (r.rak || 0) + ' rak · ' + (r.produk || 0) + ' produk · ' + (r.posisi || 0) + ' posisi\n\n' +
+      '⚠️ Data SEKARANG akan diganti. Backup dari data sekarang dibuat otomatis dulu.',
+      'Pulihkan Backup', function () {
+        try {
+          if (GK.backupSimpan) GK.backupSimpan('sebelum pulihkan backup');
+          GK.backupTerapkan(b.json);
+          toast('✅ Data dipulihkan');
+          segarkanLokasiPill(); renderPengaturan(); renderBeranda(); renderRak(); renderProduk();
+          gambarRiwayatBackup();
+          if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
+        } catch (e) { toast('⚠️ Backup rusak / tidak valid'); }
+      }, 'Pulihkan');
+  };
+  window.hapusBackup = function (id) {
+    konfirmasi('Hapus backup ini?', 'Hapus Backup', function () {
+      if (GK.backupHapus) GK.backupHapus(id);
+      gambarRiwayatBackup(); toast('🗑 Backup dihapus');
+    }, 'Hapus');
+  };
+
+  function unduhBackup(ostsertaAkun) {
+    const json = GK.eksporSemua({ sertaAkun: !!ostsertaAkun });
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'gudangku-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    const st = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    a.download = 'gudangku-backup-' + st + '.json';
     a.click();
-    toast('Backup diunduh');
-  };
-  $('#btnImporData').onclick = () => {
-    const t = $('#imporData').value.trim();
-    if (!t) { toast('Tempel JSON dulu'); return; }
-    try { GK.imporSemua(t); toast('Data diimpor'); $('#imporData').value = ''; segarkanLokasiPill(); renderBeranda(); }
-    catch (e) { toast('JSON tidak valid'); }
-  };
-  $('#btnReset').onclick = () => {
-    konfirmasi('HAPUS SEMUA DATA?\n\nSemua lokasi, rak, produk, opname, dan mutasi hilang.\nTidak bisa dibatalkan.', 'Reset Semua Data', function () {
-      GK.resetSemua(); segarkanLokasiPill(); toast('Data direset'); renderBeranda();
+    toast(ostsertaAkun ? '⚠️ Backup diunduh — PIN ikut serta' : '✅ Backup diunduh (tanpa PIN)');
+  }
+
+  const btnEkspor = $('#btnEksporData');
+  if (btnEkspor) {
+    btnEkspor.onclick = function () {
+      const ikut = $('#bkSertaAkun') && $('#bkSertaAkun').checked;
+      if (ikut) {
+        konfirmasi('PIN semua akun AKAN ikut ditulis dalam file backup.\n\nJangan kirim file ini lewat WhatsApp atau email.', 'Sertakan PIN?', function () {
+          unduhBackup(true);
+        }, 'Ya, sertakan');
+        return;
+      }
+      unduhBackup(false);
+    };
+  }
+
+  const btnPulih = $('#btnPulihFile');
+  if (btnPulih) {
+    btnPulih.onclick = function () {
+      const f = $('#bkFile') && $('#bkFile').files && $('#bkFile').files[0];
+      if (!f) { toast('Pilih file .json dulu'); return; }
+      const fr = new FileReader();
+      fr.onload = function () {
+        konfirmasi('Pulihkan data dari file?\n\n⚠️ Data sekarang akan diganti (backup otomatis dibuat dulu).', 'Pulihkan dari File', function () {
+          try {
+            if (GK.backupSimpan) GK.backupSimpan('sebelum pulihkan file');
+            GK.backupTerapkan(String(fr.result));
+            toast('✅ Data dipulihkan dari file');
+            segarkanLokasiPill(); renderPengaturan(); renderBeranda(); renderRak(); renderProduk();
+            gambarRiwayatBackup();
+            if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
+          } catch (e) { toast('⚠️ File bukan backup GudangKu yang valid'); }
+        }, 'Pulihkan');
+      };
+      fr.onerror = function () { toast('⚠️ File tidak bisa dibaca'); };
+      fr.readAsText(f);
+    };
+  }
+
+  const btnBk = $('#btnBackupSekarang');
+  if (btnBk) {
+    btnBk.onclick = function () {
+      const b = GK.backupSimpan ? GK.backupSimpan('manual') : null;
+      if (b) { toast('✅ Backup dibuat (' + Math.round(b.ukuran / 1024) + ' KB)'); gambarRiwayatBackup(); }
+      else toast('⚠️ Gagal membuat backup — penyimpanan penuh?');
+    };
+  }
+
+  const btnReset = $('#btnReset');
+  if (btnReset) btnReset.onclick = () => {
+    konfirmasi('HAPUS SEMUA DATA?\n\nSemua lokasi, rak, produk, opname, dan mutasi hilang.\nBackup otomatis dibuat lebih dulu.', 'Reset Semua Data', function () {
+      GK.resetSemua(); segarkanLokasiPill(); toast('Data direset'); renderBeranda(); gambarRiwayatBackup();
     }, 'Hapus semua');
   };
 }
@@ -3131,6 +3234,20 @@ function togglePin() {
 function renderPengaturan() {
   const u = GK.userAktif();
   const info = $('#setAkunInfo');
+  /* ===== Backup & Restore: hanya Admin =====
+     Isinya disembunyikan total untuk peran lain — bukan sekadar disabled,
+     supaya Staff/Kepala Gudang tidak mengira tombolnya bisa dipakai. */
+  const boleh = (u && u.peran === 'Admin');
+  const bkIsi = $('#bkIsi');
+  if (bkIsi) bkIsi.style.display = boleh ? '' : 'none';
+  const bkAkses = $('#bkInfoAkses');
+  if (bkAkses) {
+    bkAkses.innerHTML = boleh
+      ? 'Anda <b>Admin</b> — bisa mengunduh, memulihkan, dan mereset data.'
+      : '🔒 Backup &amp; Restore hanya untuk <b>Admin</b>.<br>Peran Anda: <b>' +
+        esc((u && u.peran) || '—') + '</b>. Hubungi admin bila perlu backup.';
+  }
+  if (boleh && typeof gambarRiwayatBackup === 'function') gambarRiwayatBackup();
   if (info) {
     if (u) {
       const r = GK.hakRingkas();

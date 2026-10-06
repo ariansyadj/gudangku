@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=97">
-<link rel="stylesheet" href="scene3d.css?v=97">
+<link rel="stylesheet" href="style.css?v=98">
+<link rel="stylesheet" href="scene3d.css?v=98">
 </head>
 <body>
 
@@ -806,15 +806,46 @@
       <hr style="border:0;border-top:1px solid var(--garis);margin:14px 0">
       <div class="info-box" id="setInfoKapasitas"></div>
     </div>
+    <!-- ============ BACKUP & RESTORE (khusus Admin) ============ -->
+    <div class="card" id="cardBackup">
+      <div class="card-head"><h2>💾 Backup & Restore</h2></div>
+      <div id="bkInfoAkses" class="info-box"></div>
+      <div id="bkIsi" style="display:none">
+        <div id="bkRingkas" class="s3d-hint"></div>
+
+        <label>Unduh Backup (JSON)</label>
+        <button class="btn-primary" id="btnEksporData">⬇ Unduh Backup</button>
+        <label style="margin-top:10px">Sertakan PIN akun?</label>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+          <input type="checkbox" id="bkSertaAkun" style="width:auto">
+          <span class="hint" style="margin:0">PIN akan ikut ditulis dalam file</span>
+        </div>
+        <p class="hint" style="margin-top:0">Default: PIN <b>tidak</b> ikut — file aman dikirim/diarsipkan.</p>
+
+        <label>Pulihkan dari File</label>
+        <input type="file" id="bkFile" accept=".json,application/json" class="scan-input">
+        <button class="btn-outline" id="btnPulihFile">⬆ Pulihkan dari File</button>
+
+        <label>Backup Otomatis</label>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+          <input type="checkbox" id="bkAuto" style="width:auto" checked>
+          <span class="hint" style="margin:0">Simpan sebelum hapus rak / impor / reset</span>
+        </div>
+        <button class="btn-outline" id="btnBackupSekarang">💾 Buat Backup Sekarang</button>
+
+        <label>Riwayat Backup <span class="opsional">5 terbaru</span></label>
+        <div id="bkRiwayat" class="list"></div>
+
+        <hr style="border:0;border-top:1px solid var(--garis);margin:14px 0">
+        <button class="btn-danger" id="btnReset">🗑 Reset Semua Data</button>
+        <p class="hint">Reset menghapus semua lokasi, rak, produk, dan riwayat. Backup otomatis
+          dibuat lebih dulu, jadi masih bisa dipulihkan.</p>
+      </div>
+    </div>
     <div class="card">
       <div class="card-head"><h2>Data</h2></div>
       <button class="btn-outline" id="btnIsiContoh">🧪 Isi Data Contoh (KWSN)</button>
-      <button class="btn-outline" id="btnEksporData">⬇ Ekspor Semua Data (JSON)</button>
       <button class="btn-outline" id="btnEkspor3DSet">⬇ Ekspor JSON 3D (Scene)</button>
-      <label>Impor Data (JSON)</label>
-      <textarea id="imporData" rows="3" placeholder="Tempel isi JSON di sini…"></textarea>
-      <button class="btn-outline" id="btnImporData">⬆ Impor</button>
-      <button class="btn-danger" id="btnReset">🗑 Reset Semua Data</button>
     </div>
     <div class="card">
       <div class="card-head"><h2>🔔 Bunyi & Getar</h2></div>
@@ -885,18 +916,18 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=97"></script>
-<script src="xlsx-baca.js?v=97"></script>
-<script src="barcode.js?v=97"></script>
-<script src="suara.js?v=97"></script>
-<script src="qr.js?v=97"></script>
-<script src="store.js?v=97"></script>
-<script src="lib/three.min.js?v=97"></script>
-<script src="lib/OrbitControls.js?v=97"></script>
-<script src="gambar/logo-inox-data.js?v=97"></script>
-<script src="scene3d.js?v=97"></script>
-<script src="scene3d-ops.js?v=97"></script>
-<script src="alur.js?v=97"></script>
-<script src="app.js?v=97"></script>
+<script src="xlsx.js?v=98"></script>
+<script src="xlsx-baca.js?v=98"></script>
+<script src="barcode.js?v=98"></script>
+<script src="suara.js?v=98"></script>
+<script src="qr.js?v=98"></script>
+<script src="store.js?v=98"></script>
+<script src="lib/three.min.js?v=98"></script>
+<script src="lib/OrbitControls.js?v=98"></script>
+<script src="gambar/logo-inox-data.js?v=98"></script>
+<script src="scene3d.js?v=98"></script>
+<script src="scene3d-ops.js?v=98"></script>
+<script src="alur.js?v=98"></script>
+<script src="app.js?v=98"></script>
 </body>
 </html>

@@ -402,6 +402,32 @@ if (!fatal) {
   });
   ok(luar.length === 0, 'tidak ada mesh di luar gudang (' + luar.length + '): ' + luar.slice(0, 5).map((o) => o.x + ',' + o.y + ',' + o.z).join(' | '));
 
+  /* ---------- BACKUP & RESTORE (aman data) ----------
+     Regression yang dijaga di sini (dicek dari kode & index.html):
+     · ekspor TIDAK boleh menulis PIN apa adanya
+     · ada backup otomatis + pemulihan
+     · Backup & Restore hanya untuk Admin
+     · Staf Gudang tetap boleh ubah (pindah rak) tapi tidak boleh hapus */
+  const storeSrc = fs.readFileSync(path.join(DIR, 'store.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+  ok(storeSrc.indexOf("pin: '***'") >= 0, 'ekspor menyensor PIN (users.pin -> ***)');
+  ok(storeSrc.indexOf('function backupSimpan') >= 0, 'backupSimpan() ada');
+  ok(storeSrc.indexOf('function backupAmbil') >= 0, 'backupAmbil() ada');
+  ok(storeSrc.indexOf('function backupTerapkan') >= 0, 'backupTerapkan() ada');
+  ok(storeSrc.indexOf('BATAS_BACKUP = 5') >= 0, 'rotasi backup dibatasi 5 salinan');
+  /* backup otomatis harus dipanggil di perubahan besar */
+  ['rakHapus', 'produkImpor', 'resetSemua', 'opnameTutup'].forEach((fn) => {
+    const i = storeSrc.indexOf('function ' + fn);
+    ok(i >= 0, 'fungsi ' + fn + ' ada');
+    if (i >= 0) ok(storeSrc.slice(i, i + 400).indexOf('backupSimpan') >= 0, fn + ' membuat backup otomatis');
+  });
+  ok(appSrc.indexOf('bolehKelolaBackup') >= 0 || appSrc.indexOf("u.peran === 'Admin'") >= 0,
+    'UI membatasi Backup & Restore ke Admin');
+  ok(appSrc.indexOf("r.peran === 'Admin'") >= 0, 'cek peran memakai hakRingkas()');
+  /* akses peran default: staf boleh ubah, tidak boleh hapus */
+  ok(/'Staf Gudang':\s*\{[^}]*ubah: true[^}]*hapus: false/.test(storeSrc),
+    'Staf Gudang: ubah=true, hapus=false (pindah rak tetap bisa)');
+
   /* ---------- ketuk kanvas -> isi rak (fitur utama) ---------- */
   const cv = S.renderer.domElement;
   ok(!!cv.__gkBind, 'kanvas ter-bind ketuk (pointerdown/up)');
