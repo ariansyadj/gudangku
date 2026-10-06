@@ -1627,9 +1627,15 @@ const GK = (() => {
     db.opname.unshift(o); logAksi('opname.mulai', o.kode); save(); return o;
   }
   function opnameList() { return db.opname; }
-  function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
+  /* level & slot WAJIB ikut menentukan identitas item opname.
+     Satu produk bisa ada di beberapa level; kalau identitasnya cuma
+     (opname, produk, rak) maka setiap level saling menimpa dan angka
+     "sistem" yang ditampilkan jadi ambigu. Data lama tanpa field level
+     tetap bisa dibaca (level kosong dianggap level 0). */
+  function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const lv = Number(level) || 0, sl = slot || '';
     const it = {
-      id: uid(), opname_id, produk_id, rak_id,
+      id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl,
       qty_sistem: Number(qty_sistem), qty_fisik: Number(qty_fisik),
       selisih: Number(qty_fisik) - Number(qty_sistem),
       alasan: alasan || '', waktu: now()
@@ -1640,12 +1646,12 @@ const GK = (() => {
   /* Set/update hitungan satu barang dalam SATU operasi + satu simpan.
      Dipakai mode scan bertambah — supaya cepat kalau di-scan puluhan kali.
      Mengembalikan { item, baru } */
-  function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
-    let it = db.opname_item.find(x =>
-      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+  function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const lv = Number(level) || 0, sl = slot || '';
+    let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
       db.opname_item.push(it);
     }
     it.qty_sistem = Number(qty_sistem);
@@ -1658,12 +1664,12 @@ const GK = (() => {
   }
 
   /* tambah +1 dalam satu operasi (khusus mode scan) */
-  function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan) {
-    let it = db.opname_item.find(x =>
-      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+  function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan, level, slot) {
+    const lv = Number(level) || 0, sl = slot || '';
+    let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
       db.opname_item.push(it);
     }
     it.qty_fisik = Number(it.qty_fisik) + 1;
@@ -1673,6 +1679,13 @@ const GK = (() => {
     it.waktu = now();
     save();
     return { item: it, baru };
+  }
+  /* cari satu item opname dengan identitas lengkap (level + kotak) */
+  function opnameItemCari(opname_id, produk_id, rak_id, level, slot) {
+    const lv = Number(level) || 0, sl = slot || '';
+    return db.opname_item.find(x =>
+      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id &&
+      (Number(x.level) || 0) === lv && (x.slot || '') === sl);
   }
   function opnameItem(opname_id) { return db.opname_item.filter(x => x.opname_id === opname_id); }
   function opnameItemHapus(id) {
@@ -1941,7 +1954,7 @@ const GK = (() => {
     // pindah level (dalam rak)
     pindahLevel, isiRakPerLevel, riwayatPindahLevel,
     // opname
-    opnameMulai, opnameList, opnameItemTambah, opnameItem, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
+    opnameMulai, opnameList, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
     // transfer
     TRF, transferBuat, transferItemTambah, transferItem, transferList, transferAmbil,
     transferTerima, transferBatal, transferRingkas,

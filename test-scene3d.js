@@ -150,6 +150,7 @@ const THREE = {
 };
 
 /* ---------- GK stub (data live, 48 rak standar) ---------- */
+/* ---------- GK stub (data live, 48 rak standar) ---------- */
 const POLA = [
   { nama: 'LCD / Touchscreen', kode: 'A', dari: 1, sampai: 10, level: 5 },
   { nama: 'Battery', kode: 'B', dari: 1, sampai: 10, level: 4 },
@@ -174,12 +175,28 @@ rak.slice(0, 20).forEach((r, i) => {
   dbPosisi.push({ id: 'X' + i, produk_id: pid, rak_id: r.id, level: 1 + (i % r.level_count), slot: i % 3 === 0 ? 'A' : '', qty: 5 + i });
 });
 const GK = {
+  _sesiOpname: [], _itemOpname: [],
   getLokasiAktif: () => 'L1',
   lokasiBoleh: () => lokasi,
   lokasiList: () => lokasi,
   zonaList: (id) => zona.filter(z => z.lokasi_id === id),
   produkList: () => produk,
   rakLengkap: (id) => { const r = rak.find(x => x.id === id); return { rak: r, label: 'KWSN-' + (r ? zona.find(z => z.id === r.zona_id).kode : '?') + '-' + (r ? r.kode : '?') }; },
+  /* opname — PENTING: status sesi di store adalah 'Berjalan' (kapital B).
+     Kalau stub memakai huruf kecil, scene3d tidak akan pernah menemukan sesi
+     dan test tidak menangkap bug kapitalisasi. */
+  opnameList: () => GK._sesiOpname,
+  opnameItem: (id) => GK._itemOpname.filter(x => x.opname_id === id),
+  opnameItemTambahSatu: (oid, pid, rak_id, qty_sistem, alasan, level, slot) => {
+    const lv = Number(level) || 0, sl = slot || '';
+    let it = GK._itemOpname.find(x => x.opname_id === oid && x.produk_id === pid && x.rak_id === rak_id &&
+      (Number(x.level) || 0) === lv && (x.slot || '') === sl);
+    if (!it) { it = { id: 'O' + GK._itemOpname.length, opname_id: oid, produk_id: pid, rak_id, level: lv, slot: sl, qty_sistem: Number(qty_sistem), qty_fisik: 0 }; GK._itemOpname.push(it); }
+    it.qty_fisik += 1; it.qty_sistem = Number(qty_sistem);
+    return { item: it, baru: false };
+  },
+  opnameItemHapus: (ids) => { GK._itemOpname = GK._itemOpname.filter(x => (ids || []).indexOf(x.id) < 0); },
+  opnameMulai: (lokId, cakupan) => { const o = { id: 'OP1', kode: 'OPN-2026-001', lokasi_id: lokId, cakupan, status: 'Berjalan' }; GK._sesiOpname = [o]; return o; },
   petaRak: (id) => {
     const zids = zona.filter(z => z.lokasi_id === id).map(z => z.id);
     return rak.filter(r => zids.includes(r.zona_id)).map(r => {
@@ -482,6 +499,60 @@ if (!fatal) {
   const opsiLT = opsiDari('s3dLT');
   ok(opsiLT.length > 0 && opsiLT.indexOf(opsiLF[0]) === -1,
     'opsi "Ke level" tidak memuat level asal (' + opsiLT.join(',') + ')');
+
+  /* ---------- OPNAME dari 3D ---------- */
+  /* status sesi di store = 'Berjalan' (kapital). Kalau scene3d memakai huruf
+     kecil, sesi tidak pernah ditemukan dan semua test tetap hijau — jadi ini dicek. */
+  fatal = null;
+  ok(GK._sesiOpname.length === 0, 'awal: belum ada sesi opname');
+  sandbox.Scene3DOps.buka('opname', rakIsi.id);
+  ok(!!doc.getElementById('s3dUtama'), 'opname tanpa sesi -> tombol "Mulai Sesi" ditawarkan');
+  ok(/Mulai Sesi/.test(els.modalBody.innerHTML), 'modal menawarkan mulai sesi bercakupan rak');
+  const rakLabel = S.D.rak.filter((r) => r.id === rakIsi.id)[0].kode;
+  ok(els.modalBody.innerHTML.indexOf('Rak ' + rakLabel) >= 0, 'cakupan sesi dicantumkan (' + rakLabel + ')');
+
+  /* mulai sesi -> harus ketemu lagi (uji kapitalisasi 'Berjalan') */
+  doc.getElementById('s3dUtama').onclick();
+  ok(GK._sesiOpname.length === 1, 'sesi opname dibuat dari 3D');
+  ok(GK._sesiOpname[0].cakupan.indexOf('Rak ' + rakLabel) === 0, 'sesi bercakupan rak tsb: ' + GK._sesiOpname[0].cakupan);
+  ok(/Layar Hitung/.test(els.modalBody.innerHTML), 'setelah mulai -> tombol "Layar Hitung" muncul');
+  ok(/opname\.\.\./.test('') || els.modalBody.innerHTML.indexOf('+1') >= 0, 'daftar barang punya tombol +1');
+
+  /* +1 harus tercatat di store yang SAMA dengan yang dibaca menu */
+  const pidOm = String(pid);
+  const perOm = S.D.isi[rakIsi.id] || {};
+  const lvKeys = Object.keys(perOm);
+  const lvOm = Number(lvKeys.filter((l) => (perOm[l] || []).some((p) => String(p.produk_id) === pidOm))[0] || lvKeys[0]) || 0;
+  const sysOm = (function () {
+    const per = S.D.isi[rakIsi.id] || {}; let t = 0;
+    Object.keys(per).forEach((l) => per[l].forEach((p) => { if (String(p.produk_id) === pidOm) t += p.qty; }));
+    return t;
+  })();
+  /* ambil slot produk itu di level tsb (pakai level yang benar-benar ada) */
+  const slOm = ((perOm[lvOm] || []).filter((p) => String(p.produk_id) === pidOm)[0] || {}).slot || '';
+  GK.opnameItemTambahSatu(GK._sesiOpname[0].id, pidOm, rakIsi.id, sysOm, 'Dari 3D', lvOm, slOm);
+  const itOm = GK.opnameItem(GK._sesiOpname[0].id).filter((x) => x.produk_id === pidOm && x.rak_id === rakIsi.id)[0];
+  ok(!!itOm && itOm.qty_fisik === 1 && itOm.qty_sistem === sysOm, '+1 tercatat: fisik ' + (itOm ? itOm.qty_fisik : '-') + '/' + sysOm);
+  ok(itOm && Number(itOm.level) === lvOm && (itOm.slot || '') === slOm,
+    '+1 menyimpan level & kotak (' + (itOm ? itOm.level + '/' + (itOm.slot || '-') : '-') + ' vs ' + lvOm + '/' + slOm + ')');
+  GK.opnameItemTambahSatu(GK._sesiOpname[0].id, pidOm, rakIsi.id, sysOm, 'Dari 3D', lvOm, slOm);
+  const itOm2 = GK.opnameItem(GK._sesiOpname[0].id).filter((x) => x.produk_id === pidOm && x.rak_id === rakIsi.id);
+  ok(itOm2.length === 1 && itOm2[0].qty_fisik === 2,
+    '+1 kedua pada level sama menambah baris yang sama (' + itOm2.length + ' baris, fisik ' + (itOm2[0] ? itOm2[0].qty_fisik : '-') + ')');
+
+  /* scene harus ikut membaca sesi opname */
+  S3.perbarui();
+  ok(!!S.omSesi && S.omSesi.id === GK._sesiOpname[0].id, 'scene membaca sesi opname yang berjalan');
+  ok(S.omItem.length === GK._itemOpname.length, 'scene punya salinan item opname (' + S.omItem.length + ')');
+  const kubOm = S.kub.filter((m) => m.userData.rak === rakIsi.id && String(m.userData.pid) === pidOm)[0];
+  ok(kubOm && kubOm.userData.om === -1, 'kubus barang ditandai selisih (om=' + (kubOm ? kubOm.userData.om : '-') + ')');
+  const kubLain = S.kub.filter((m) => String(m.userData.om) === '0')[0];
+  ok(!!kubLain, 'kubus lain ditandai belum dihitung');
+  S3._showRak(rakIsi.id);
+  ok(els.s3dBody.innerHTML.indexOf('s3dOtomatis') >= 0, 'panel rak menampilkan baris status opname');
+  ok(els.s3dBody.innerHTML.indexOf('omt ') >= 0, 'daftar barang menampilkan badge fisik opname');
+  GK._sesiOpname = []; GK._itemOpname = [];
+  doc.body.innerHTML = '';
   doc.body.innerHTML = '';
 
   /* ---------- sinkron menu -> 3D ---------- */

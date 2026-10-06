@@ -174,7 +174,19 @@
 }
 .s3d-om span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s3d-om b { font-size: 12px; color: #1b4b8f; }
+.s3d-om b i { color: #94a3b8; font-style: normal; font-weight: 400; }
+.s3d-om.ok { background: #f0fdf4; }
+.s3d-om.ok b { color: #15803d; }
+.s3d-om.salah { background: #fef2f2; }
+.s3d-om.salah b { color: #b91c1c; }
 .s3d-om button { padding: 5px 12px; font: inherit; font-size: 12px; font-weight: 700; border-radius: 8px; cursor: pointer; }
+.s3d-omstat { font-size: 12px; color: #475569; padding: 8px 2px 2px; }
+.s3d-omstat b { color: #1b4b8f; }
+#s3dBody .brg .omt { font-size: 10px; font-weight: 700; }
+#s3dBody .brg .omt.ok { color: #15803d; }
+#s3dBody .brg .omt.salah { color: #b91c1c; }
+#s3dBody .brg .omt.belum { color: #64748b; }
+#s3dOtomatis { font-size: 12px; color: #1b4b8f; background: #e8f0fc; border-radius: 8px; padding: 6px 9px; margin-bottom: 7px; }
 
 /* daftar barang di dalam rak — bisa diketuk */
 #s3dBody .brg {

@@ -57,6 +57,7 @@
     ok: false, gagal: null, aktif: false, running: false,
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
+    omSesi: null, omItem: [],
     sel: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
@@ -67,6 +68,27 @@
   var KAT_COL = { SPAREPART: '#f0821e', ACCESORIS: '#63b83a', AKSESORIS: '#63b83a', LCD: '#2f7fd1', BATTERY: '#c94f2e' };
   function zonaWarna(kode, i) { return ZONE_COL[kode] || ZONE_FALLBACK[i % ZONE_FALLBACK.length]; }
   function katWarna(k) { return KAT_COL[k] || '#f0821e'; }
+
+  /* Status opname untuk satu (rak, produk) di scene yang sedang dibangun.
+     1 = cocok, -1 = selisih, 0 = belum dihitung, null = tidak ada sesi.
+     CATATAN: status sesi di store adalah 'Berjalan' (kapital B). */
+  /* slot (kotak) milik satu produk pada level tertentu — untuk mencocokkan opname */
+  function slotProduk(isi, pid) {
+    for (var i = 0; i < isi.length; i++) if (isi[i].produk_id === pid) return isi[i].slot || '';
+    return '';
+  }
+
+  function statusOpname(rakId, pid, lv, sl) {
+    if (!S.omSesi) return null;
+    var l = Number(lv) || 0, s = sl || '', it = null;
+    for (var i = 0; i < S.omItem.length; i++) {
+      var x = S.omItem[i];
+      if (x.rak_id === rakId && x.produk_id === pid &&
+        (Number(x.level) || 0) === l && (x.slot || '') === s) { it = x; break; }
+    }
+    if (!it) return 0;
+    return Number(it.qty_fisik) === Number(it.qty_sistem) ? 1 : -1;
+  }
 
   /* ---------- geometri ---------- */
   var COLS = 8, RX = 1.55, RZ = 0.8, GAPX = 0.42, GAPZ = 1.5, LVL = 0.44;
@@ -624,6 +646,9 @@
       g.add(sign);
     });
 
+    /* ---- opname: warna kubus ikut hasil hitung ---- */
+    muatOpname();
+
     /* ---- rak ---- */
     var zonaIdx = {};
     D.zona.forEach(function (zn, zi) { zonaIdx[zn.id] = zi; });
@@ -675,9 +700,13 @@
           var mx = bx + (RX - 0.34) * ((k2 + 0.5) / n);
           var mc = box((RX - 0.34) / n * 0.82, hh, RZ * 0.62, null, mx, y + 0.03 + hh / 2, 0,
             new THREE.MeshLambertMaterial({ color: katWarna(g.kategori) }));
+          /* bila ada sesi opname berjalan → warna kubus menunjukkan hasil hitung:
+             hijau = cocok, merah = selisih, biru pudih = belum dihitung. */
+          var om = statusOpname(r.id, g.pid, lv, slotProduk(isi, g.pid));
+          if (om !== null) mc.material.color.set(om === 1 ? '#2e9e63' : om === -1 ? '#d64545' : '#5b8def');
           mc.userData = {
             rak: r.id, level: lv, pid: g.pid, sku: g.sku, nama: g.nama,
-            varian: g.varian, qty: g.qty, gabung: g.gabung
+            varian: g.varian, qty: g.qty, gabung: g.gabung, om: om
           };
           levelBoxes.push(mc);
           S.kub.push(mc);
@@ -733,6 +762,19 @@
     /* sidik jari rak: dipakai perbarui() untuk tahu apakah layout berubah */
     S.sigRak = D.rak.map(function (r) { return r.id + ':' + r.level_count; }).join('|');
     window.__S3D_OK = true;
+  }
+
+  /* Ambil sesi opname yang sedang berjalan + semua hitungannya (untuk warna kubus).
+     Status di store = 'Berjalan' (kapital B). Gagal baca = tidak ada sesi. */
+  function muatOpname() {
+    S.omSesi = null; S.omItem = [];
+    try {
+      var list = (GK.opnameList && GK.opnameList()) || [];
+      var s = list.filter(function (o) { return o.status === 'Berjalan'; })[0];
+      if (!s) return;
+      S.omSesi = s;
+      S.omItem = (GK.opnameItem && GK.opnameItem(s.id)) || [];
+    } catch (e) { S.omSesi = null; S.omItem = []; }
   }
 
   /* ============================================================
@@ -890,6 +932,15 @@
     if (g) g.textContent = r.level_count + ' level · ' + jml + ' pcs';
 
     var html = '';
+    /* baris status opname kalau ada sesi berjalan */
+    var sesi = S.omSesi;
+    if (sesi) {
+      var itSesi = S.omItem.filter(function (x) { return x.rak_id === rakId; });
+      var cOk = 0, cSel = 0;
+      itSesi.forEach(function (x) { if (Number(x.qty_fisik) === Number(x.qty_sistem)) cOk++; else cSel++; });
+      html += '<div id="s3dOtomatis">✓ Opname <b>' + esc(sesi.kode) + '</b> berjalan · rak ini: ' +
+        cOk + ' cocok, ' + cSel + ' selisih · ketuk <b>✓ Opname</b> untuk menghitung</div>';
+    }
     /* ringkasan jumlah jenis */
     html += '<div class="s3d-ringkas"><b>' + semua.length + '</b> jenis · <b>' + jml + '</b> pcs</div>';
     /* ===== BARIS AKSI: semua operasi menulis lewat GK.* (satu jalur) ===== */
@@ -922,11 +973,28 @@
           (p.slot ? '<span class="slot">kotak ' + esc(p.slot) + '</span>' : '') +
           '<span class="qt">' + p.qty + '</span>' +
           (qtyTotal > p.qty ? '<span class="tot">total ' + qtyTotal + '</span>' : '') +
+          badgeOpname(rakId, p.produk_id, p.qty, l, p.slot) +
           '</button>';
       });
     }
     html += '<div class="hint" style="margin-top:6px">Ketuk nama barang → disorot di 3D. Ketuk 2× rak → dekati kamera.</div>';
     b.innerHTML = html;
+  }
+
+  /* badge hasil opname di panel daftar barang (hanya saat ada sesi berjalan) */
+  function badgeOpname(rakId, pid, qtyLevel, lv, sl) {
+    if (!S.omSesi) return '';
+    var l = Number(lv) || 0, s2 = sl || '', it = null;
+    for (var i = 0; i < S.omItem.length; i++) {
+      var x = S.omItem[i];
+      if (x.rak_id === rakId && x.produk_id === pid &&
+        (Number(x.level) || 0) === l && (x.slot || '') === s2) { it = x; break; }
+    }
+    if (!it) return '<span class="omt belum">fisik —</span>';
+    var f = Number(it.qty_fisik), s = Number(it.qty_sistem);
+    if (f === s) return '<span class="omt ok">fisik ' + f + ' ✓</span>';
+    var d = f - s;
+    return '<span class="omt salah">fisik ' + f + ' (' + (d > 0 ? '+' : '') + d + ')</span>';
   }
 
   /* ---------- cari SKU ---------- */

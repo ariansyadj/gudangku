@@ -45,8 +45,11 @@
         });
       });
     } else {
+      /* CATATAN: S.D.produk (dari scene3d.bangunData) memakai field `id`,
+         BUKAN `produk_id`. Kalau salah, value dropdown kosong dan user
+         selalu kena pesan "Pilih barang dulu" walau dropdown berisi. */
       (s.D.produk || []).forEach(function (p) {
-        var k = p.produk_id || p.sku;
+        var k = p.id || p.produk_id || p.sku;
         if (seen[k]) return; seen[k] = 1;
         out += '<option value="' + esc(k) + '">' + esc(p.sku + ' · ' + p.nama) + '</option>';
       });
@@ -61,6 +64,15 @@
     });
     return tot;
   }
+  /* qty sistem untuk satu (rak, produk, level, kotak) — sama dengan menu */
+  function qtyPosisi(rakId, pid, lv, sl) {
+    var per = (S().D.isi[rakId] || {});
+    var arr = per[lv] || [];
+    var t = 0;
+    arr.forEach(function (p) { if (p.produk_id === pid && (p.slot || '') === (sl || '')) t += Number(p.qty) || 0; });
+    return t;
+  }
+
   /* level tempat produk berada (unique, urut) */
   function levelProduk(rakId, pid) {
     var s = S(), per = (s.D.isi[rakId] || {}), out = [];
@@ -232,59 +244,123 @@
     }, 60);
   }
 
-  /* ---------- 5. OPNAME (+1 fisik) ---------- */
-  function opname(rakId) {
-    var list = G().opnameList() || [];
-    var aktif = list.filter(function (o) { return o.status === 'jalan' || o.status === 'berjalan' || o.status === 'aktif'; })[0];
-    if (!aktif) {
-      /* modal app tidak bisa tombol inline-HTML onclick → pakai id + handler */
-      window.modal('Opname belum jalan',
-        '<div class="s3d-hint">Belum ada sesi opname yang sedang berjalan.</div>' +
-        '<div style="display:flex;gap:8px;margin-top:10px">' +
-        '<button type="button" class="btn-outline" style="flex:1" id="s3dBatal">Tutup</button>' +
-        '<button type="button" class="btn-primary" style="flex:1" id="s3dOpsi">Buka menu Opname</button></div>');
-      setTimeout(function () {
-        var b = document.getElementById('s3dBatal'), o = document.getElementById('s3dOpsi');
-        if (b) b.onclick = function () { window.tutupModal(); };
-        if (o) o.onclick = function () { window.tutupModal(); if (typeof window.pindahPage === 'function') window.pindahPage('opname'); };
-      }, 40);
-      return;
-    }
-    /* opname: +1 per ketuk, langsung tercatat — jadioperates via GK */
-    var daftar = (S().D.isi[rakId] || {});
-    var sudah = G().opnameItem(aktif.id).filter(function (x) { return x.rak_id === rakId; });
-    var html = '<div class="s3d-hint">Sesi: <b>' + esc(aktif.nama || 'berjalan') + '</b> · ketuk <b>+1</b> untuk menambah hitungan fisik satu per satu.</div>';
-    var seen = {};
-    Object.keys(daftar).forEach(function (lv) {
-      daftar[lv].forEach(function (p) {
-        var k = p.produk_id || p.sku;
-        if (seen[k]) return; seen[k] = 1;
-        var it = sudah.filter(function (x) { return x.produk_id === k; })[0];
-        html += '<div class="s3d-om"><span>' + esc(p.sku + ' · ' + p.nama) + '</span>' +
-          '<b>' + (it ? it.qty_fisik : 0) + '/' + num(qtyDiRak(rakId, k)) + '</b>' +
-          '<button type="button" class="btn-primary s3dPlus1" data-pid="' + esc(k) + '">+1</button></div>';
-      });
-    });
-    html += '<div style="display:flex;gap:8px;margin-top:10px">' +
+  /* ---------- 5. OPNAME ----------
+     Alur 3D = PEMILIH RAK. Layar hitung lengkap tetap milik menu.
+     · ketuk rak di 3D -> "✓ Opname" -> mulai/pakai sesi bercakupan rak itu
+     · +1 di 3D untuk hitung cepat, data IDENTIK dengan yang dilihat menu
+     · tombol "Layar Hitung" membuka menu Opname yang sudah terarah ke rak tsb
+     CATATAN: status sesi di store adalah 'Berjalan' (kapital B). */
+  function sesiOpname() {
+    return (G().opnameList() || []).filter(function (o) { return o.status === 'Berjalan'; })[0] || null;
+  }
+  function tombolTiga(ketiga) {
+    return '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button type="button" class="btn-outline" style="flex:1" id="s3dBatal">Tutup</button>' +
-      '<button type="button" class="btn-primary" style="flex:1" id="s3dOpsi">Buka menu Opname</button></div>';
-    if (!Object.keys(seen).length)
-      html = '<div class="s3d-hint">Rak ini kosong — tidak ada barang untuk diopname.</div>' + html;
-    window.modal('Opname · ' + (aktif.nama || 'berjalan'), html);
+      '<button type="button" class="btn-outline" style="flex:1" id="s3dOpsi">Menu Opname</button>' +
+      '<button type="button" class="btn-primary" style="flex:' + (ketiga ? '2' : '0') + '" id="s3dUtama">' + (ketiga || '') + '</button></div>';
+  }
+  function pasangTiga(aksiUtama) {
     setTimeout(function () {
-      var b = document.getElementById('s3dBatal'), o = document.getElementById('s3dOpsi');
+      var b = document.getElementById('s3dBatal');
+      var o = document.getElementById('s3dOpsi');
+      var u = document.getElementById('s3dUtama');
       if (b) b.onclick = function () { window.tutupModal(); };
       if (o) o.onclick = function () { window.tutupModal(); if (typeof window.pindahPage === 'function') window.pindahPage('opname'); };
+      if (u && aksiUtama) u.onclick = aksiUtama;
+    }, 40);
+  }
+
+  function opname(rakId) {
+    var r = rakInfo(rakId);
+    var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
+    var aktif = sesiOpname();
+
+    /* --- belum ada sesi: tawarkan mulai sesi bercakupan rak ini --- */
+    if (!aktif) {
+      window.modal('Mulai Opname — ' + label,
+        '<div class="s3d-hint">Belum ada sesi opname berjalan. Mulai sesi yang difokuskan ke rak ini; ' +
+        'sesi tetap bisa dilanjutkan di menu Opname dan berlaku untuk seluruh lokasi.</div>' +
+        '<div style="font-size:13px;margin:0 0 6px">Cakupan: <b>Rak ' + esc(label) + '</b></div>' +
+        tombolTiga('Mulai Sesi'));
+      var mulai = function () {
+        var lok = (S().D.lokasi || {}).id || G().getLokasiAktif();
+        var o = G().opnameMulai(lok, 'Rak ' + label, 'Mulai dari 3D');
+        toast('✅ Sesi ' + o.kode + ' dibuat');
+        tampilOpname(rakId, o);
+      };
+      pasangTiga(mulai);
+      return;
+    }
+    tampilOpname(rakId, aktif);
+  }
+
+  function tampilOpname(rakId, sesi) {
+    var per = (S().D.isi[rakId] || {});
+    var semuaItem = G().opnameItem(sesi.id).filter(function (x) { return x.rak_id === rakId; });
+    var r = rakInfo(rakId);
+    var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
+    var ada = false, cocok = 0, selisih = 0;
+    var html = '<div class="s3d-hint">Sesi <b>' + esc(sesi.kode) + '</b> · rak <b>' + esc(label) + '</b><br>' +
+      'Dihitung <b>per level</b> — sama persis dengan layar Hitung di menu. Ketuk <b>+1</b> satu per satu.</div>';
+    /* PENTING: satu baris per (level, kotak) berisi produk — bukan per produk.
+       Ini yang dipakai menu (GK.posisiDiRak); kalau 3D menjumlahkan semua
+       level, angka "cocok/selisih" akan berbeda dari menu. */
+    Object.keys(per).forEach(function (lvs) {
+      per[lvs].forEach(function (p) {
+        var lv = Number(lvs) || 0;
+        var sl = p.slot || '';
+        ada = true;
+        var it = semuaItem.filter(function (x) {
+          return x.produk_id === p.produk_id && (Number(x.level) || 0) === lv && (x.slot || '') === sl;
+        })[0];
+        var sistem = Number(p.qty) || 0;
+        var fisik = it ? Number(it.qty_fisik) : null;
+        var cls = '';
+        if (fisik !== null) { if (fisik === sistem) { cls = ' ok'; cocok++; } else { cls = ' salah'; selisih++; } }
+        html += '<div class="s3d-om' + cls + '"><span><em>L' + lv + (sl ? '/' + esc(sl) : '') + '</em> ' +
+          esc(p.sku) + '</span>' +
+          '<b>' + (fisik === null ? '<i>belum</i>' : fisik + '/' + num(sistem)) + '</b>' +
+          '<button type="button" class="btn-primary s3dPlus1" data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '">+1</button>' +
+          '<button type="button" class="btn-outline s3dReset1" data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '" title="Hitung ulang">↺</button></div>';
+      });
+    });
+    if (!ada) html += '<div class="s3d-hint">Rak ini kosong — tidak ada barang untuk dihitung.</div>';
+    html += '<div class="s3d-omstat">Sudah cocok <b>' + cocok + '</b> · selisih <b>' + selisih + '</b></div>';
+    html += tombolTiga('Layar Hitung');
+    window.modal('Opname · ' + label, html);
+    pasangTiga(function () {
+      window.tutupModal();
+      if (typeof window.bukaHitungRak === 'function') window.bukaHitungRak(sesi.id, rakId);
+      else if (typeof window.pindahPage === 'function') window.pindahPage('opname');
+    });
+    setTimeout(function () {
       Array.prototype.forEach.call(document.querySelectorAll('.s3dPlus1'), function (btn) {
         btn.onclick = function () {
           var pid = btn.getAttribute('data-pid');
-          G().opnameItemTambahSatu(aktif.id, pid, rakId, qtyDiRak(rakId, pid), 'Dari 3D');
+          var lv = Number(btn.getAttribute('data-lv')) || 0, sl = btn.getAttribute('data-sl') || '';
+          var sistem = qtyPosisi(rakId, pid, lv, sl);
+          G().opnameItemTambahSatu(sesi.id, pid, rakId, sistem, 'Dari 3D', lv, sl);
           window.tutupModal();
           toast('✅ +1 dicatat');
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
+          setTimeout(function () { tampilOpname(rakId, sesi); }, 30);
         };
       });
-    }, 40);
+      Array.prototype.forEach.call(document.querySelectorAll('.s3dReset1'), function (btn) {
+        btn.onclick = function () {
+          var pid = btn.getAttribute('data-pid');
+          var lv = Number(btn.getAttribute('data-lv')) || 0, sl = btn.getAttribute('data-sl') || '';
+          G().opnameItemHapus(G().opnameItem(sesi.id).filter(function (x) {
+            return x.produk_id === pid && x.rak_id === rakId &&
+              (Number(x.level) || 0) === lv && (x.slot || '') === sl;
+          }).map(function (x) { return x.id; }));
+          window.tutupModal();
+          toast('↺ Dihitung ulang');
+          if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
+          setTimeout(function () { tampilOpname(rakId, sesi); }, 30);
+        };
+      });
+    }, 45);
   }
 
   /* ---------- 6. NAVIGASI ---------- */
