@@ -22,11 +22,11 @@ mkdir -p /tmp/gk-deploy
 for f in index.html style.css scene3d.css scene3d.js scene3d-ops.js alur.js \
          store.js app.js qr.js suara.js xlsx.js xlsx-baca.js barcode.js \
          README.md PANDUAN-PEMAKAIAN.html PANDUAN-PEMAKAIAN.md KARTU-CEPAT.html KARTU-CEPAT.md \
-         cek-kompatibel.html CATATAN.md; do
+         cek-kompatibel.html CATATAN.md manifest.json sw.js pwa.js; do
   [ -f "$f" ] && cp "$f" /tmp/gk-deploy/
 done
 # folder ikut (three.js, logo) — wajib, tanpa ini 3D tidak akan hidup
-for d in lib gambar; do
+for d in lib gambar ikon; do
   [ -d "$d" ] && mkdir -p "/tmp/gk-deploy/$d" && cp "$d"/* "/tmp/gk-deploy/$d/" 2>/dev/null
 done
 
