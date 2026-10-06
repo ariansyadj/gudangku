@@ -382,6 +382,23 @@
 
   /* InstancedMesh dari daftar posisi — dipakai untuk geometry berulang
      (dinding, atap, marka) supaya hundreds draw call jadi beberapa saja. */
+  /* Batas area rak yang BENAR-BENAR dipakai. Dipakai lantai, dinding, dock,
+     dan framing kamera supaya semuanya konsisten — kalau masing-masing
+     memakai totalW/2 (8 kolom) sementara hanya 5 rak terisi, ruang jadi
+     jauh lebih besar dari isinya dan rak terdorong ke tepi layar. */
+  function batasRak(rak) {
+    var rs = rak || [];
+    if (!rs.length) {
+      return { minX: -totalW / 2 - RX, maxX: totalW / 2 + RX, minZ: -totalD / 2 - RZ, maxZ: totalD / 2 + RZ };
+    }
+    return {
+      minX: Math.min.apply(null, rs.map(function (r) { return r._x; })) - RX,
+      maxX: Math.max.apply(null, rs.map(function (r) { return r._x; })) + RX,
+      minZ: Math.min.apply(null, rs.map(function (r) { return r._z; })) - RZ,
+      maxZ: Math.max.apply(null, rs.map(function (r) { return r._z; })) + RZ
+    };
+  }
+
   function batch(posisi, warna, opsi) {
     if (!posisi.length) return null;
     var im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic(warna, opsi || {}), posisi.length);
@@ -396,214 +413,136 @@
     return im;
   }
 
+  /* ============================================================
+     ENVIRONMENT — MINIMALIS, BERWARNA, AESTETIK
+     Prinsip: gudang harus terbaca sebagai RUANG, bukan dekorasi.
+     · tidak ada atap → cahaya masuk, ruangan terasa lapang & terang
+     · dinding polos 2 nada (bukan_grid kotak-kotak)
+     · warna datang dari ZONA: lantai & pilar memakai warna zona,
+       jadi peta warna = peta gudang (fungsional, bukan hiasan)
+     · satu papan logo sebagai titik fokus
+     · perabot dipangkas drastis (cuma 2 pallet) supaya tidak ramai
+     ============================================================ */
   function bangunLingkungan(g) {
-    var W = totalW, D = totalD;
-    var zBelakang = -Math.round(D / 2) - 3.4;    /* dinding belakang */
-    var xKanan = Math.round(W / 2) + 3.4;        /* dinding kanan */
-    var xKiri = -xKanan;
-    var H = 6.4;
-
-    /* ================= ATAP: rusuk + skylight =================
-       InstancedMesh: 80 mesh → 2 draw call. Atap tidak perlu bayangan. */
-    var atap = new THREE.Group();
+    /* Dinding & dock mengikuti area rak yang dipakai — kalau tidak, ruang
+       terlihat jauh lebih besar dari isinya dan rak jadi kecil di layar. */
+    var B0 = batasRak((S.D && S.D.rak) || []);
+    var W = B0.maxX - B0.minX, D = B0.maxZ - B0.minZ;
+    var zBelakang = -Math.round(D / 2) - 3.2;
+    var xDinding = Math.round(W / 2) + 3.2;
+    var H = 5.6;
     var i, k;
-    var rusuk = [], purlin = [], diag = [];
-    for (i = 0; i <= 6; i++) {
-      var zr = (i / 6 - 0.5) * (D + 4);
-      rusuk.push([0, H, zr, W + 8, 0.18, 0.18]);
-      purlin.push([0, H - 0.5, zr, W + 8, 0.1, 0.1]);
-      for (k = -2; k <= 2; k++) diag.push([k * 3.6, H - 0.25, zr, 1.9, 0.07, 0.07, k % 2 ? 0.42 : -0.42]);
-    }
-    for (i = -4; i <= 4; i++) purlin.push([i * 2.1, H + 0.2, 0, 0.14, 0.14, D + 5]);
-    var mR = batch(rusuk, '#8d99a6'); if (mR) atap.add(mR);
-    var mP = batch(purlin, '#a4b0bd'); if (mP) atap.add(mP);
-    if (diag.length) {
-      var mD = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic('#a4b0bd'), diag.length);
-      var dd = new THREE.Object3D();
-      diag.forEach(function (q, k2) {
-        dd.position.set(q[0], q[1], q[2]); dd.rotation.set(0, 0, q[6] || 0);
-        dd.scale.set(q[3], q[4], q[5]); dd.updateMatrix(); mD.setMatrixAt(k2, dd.matrix);
-      });
-      mD.instanceMatrix.needsUpdate = true; mD.castShadow = false; atap.add(mD);
-    }
-    /* panel skylight — tetap terang, hanya kesan ada atap */
-    for (i = 0; i < 6; i += 2) {
-      var cz = (i / 6 - 0.42) * (D + 4);
-      atap.add(bidang(null, W + 6, 1.9, 0, H + 0.35, cz, -Math.PI / 2, 0,
-        { color: '#ffffff', transparent: true, opacity: 0.16 }));
-    }
-    g.add(atap);
 
-    /* ================= PILLAR BETON ================= */
-    /* pilar beton — JANGAN pernah taruh di x=0.
-       Uji raycast (6 Okt 2026): pilar tengah menutup 61,5% papan logo iNOX
-       dari sudut pandang depan (kamera rendah, orbit dekat).
-       Empat pilar menyamping di kiri/kanan, dua baris (belakang + depan). */
-    var PILAR_X = [-W / 2 + 0.6, -W * 0.42, W * 0.42, W / 2 - 0.6];
-    PILAR_X.forEach(function (px) {
-      [zBelakang + 0.6, D / 2 + 2.4].forEach(function (pz) {
-        g.add(box(0.72, H, 0.72, '#cfd5db', px, H / 2, pz));
-        g.add(box(0.86, 0.16, 0.86, '#f0b400', px, 0.9, pz));
-        g.add(box(0.86, 0.1, 0.86, '#f0b400', px, 1.5, pz));
-      });
-    });
+    /* ---- warna dasar ruangan: terang, lembut, tidak norak ---- */
+    var DINDING = '#f2f5f9', DINDING2 = '#e4eaf2';
 
-    /* ================= CAT & MARKA LANTAI ================= */
-    /* huruf zona besar di lantai */
-    var zonaBesar = new THREE.Group();
+    /* ================= DINDING POLOS (2 nada, instanced) ================= */
+    var ZH = Math.round(D / 2) + 3;
+    var zs = [], zd = [], zb = [];
+    for (i = Math.round(B0.minX - 3); i <= Math.round(B0.maxX + 3); i++)
+      for (k = 0; k < H; k++) (k < 2 ? zb : zd).push([i, k + 0.5, zBelakang, 1, 1, 1]);
+    for (i = Math.round(B0.minZ - 3); i <= Math.round(B0.maxZ + 3); i++)
+      for (k = 0; k < H; k++) (k < 2 ? zb : zs).push([xDinding, k + 0.5, i, 1, 1, 1]);
+    var mB = batch(zb, DINDING2), mD = batch(zd, DINDING);
+    if (mB) g.add(mB); if (mD) g.add(mD);
+    /* dinding kiri & depan dibuat lebih gelap tipis supaya terasa ruang tertutup */
+    var mS = batch(zs, DINDING);
+    if (mS) { mS.castShadow = false; g.add(mS); }
+
+    /* ================= PILAR: warna zona, tipis & bersih ================= */
+    /* Hanya 4 pilar di sudut — tidak pernah di x=0 (menutupi logo). */
+    /* Pilar hanya setinggi rak + sedikit, ramping, di sudut — bukanMenara.
+       (Versi lama H penuh + 0,55 lebar terlihat seperti slab raksasa.) */
+    var aksen = Object.keys(ZONE_COL).map(function (c) { return ZONE_COL[c]; });
+    var tinggiRak = 1.2;
+    (S.D.rak || []).forEach(function (r) { if (r.level_count > tinggiRak) tinggiRak = r.level_count; });
+    var HP = Math.min(H, tinggiRak * LVL + 1.15);
+    var px4 = [-(W / 2 + 2.2), W / 2 + 2.2, -(W / 2 + 2.2), W / 2 + 2.2];
+    var pz4 = [D / 2 + 2.2, D / 2 + 2.2, -D / 2 - 2.2, -D / 2 - 2.2];
+    for (i = 0; i < 4; i++) {
+      var wc = aksen[i % aksen.length] || '#9aa5b0';
+      g.add(box(0.34, HP, 0.34, wc, px4[i], HP / 2, pz4[i]));
+      g.add(box(0.46, 0.08, 0.46, '#ffffff', px4[i], 0.04, pz4[i]));
+    }
+
+    /* ================= ZONA DI LANTAI: warna = peta ================= */
     S.D.zona.forEach(function (zn, zi) {
       var rs = S.D.rak.filter(function (r) { return r.zona_id === zn.id; });
       if (!rs.length) return;
-      var cx = rs.reduce(function (s, r) { return s + r._x; }, 0) / rs.length;
-      var cz = rs.reduce(function (s, r) { return s + r._z; }, 0) / rs.length;
-      var t = teksPapan(zn.kode, 2.6, 2.6, { px: 256, fg: zonaWarna(zn.kode, zi), font: 'Arial Black, Arial, sans-serif', skala: 0.78 });
+      var cx = rs.reduce(function (a, r) { return a + r._x; }, 0) / rs.length;
+      var cz = rs.reduce(function (a, r) { return a + r._z; }, 0) / rs.length;
+      var wc = zonaWarna(zn.kode, zi);
+      /* alas warna lembut di bawah zona */
+      var pad = box(rs.length * (RX + GAPX) * 0.98, 0.05, (RZ + GAPZ) * 0.9, null, cx, 0.03, cz,
+        basic(wc, { transparent: true, opacity: 0.16 }));
+      pad.castShadow = false;
+      g.add(pad);
+      /* garis batas tipis — memisahkan zona dengan tegas, tetapsederhana */
+      var garis = [];
+      var halfW = rs.length * (RX + GAPX) * 0.49, halfD = (RZ + GAPZ) * 0.45;
+      garis.push([cx, 0.06, cz - halfD, halfW * 2, 0.012, 0.06]);
+      garis.push([cx, 0.06, cz + halfD, halfW * 2, 0.012, 0.06]);
+      garis.push([cx - halfW, 0.06, cz, 0.06, 0.012, halfD * 2]);
+      garis.push([cx + halfW, 0.06, cz, 0.06, 0.012, halfD * 2]);
+      var mG = batch(garis, wc);
+      if (mG) { mG.castShadow = false; g.add(mG); }
+      /* huruf zona besar di lantai */
+      var t = teksPapan(zn.kode, 2.2, 2.2, { px: 256, fg: wc, font: 'Arial Black, Arial, sans-serif', skala: 0.72 });
       t.position.set(cx, 0.05, cz);
       t.rotation.set(-Math.PI / 2, 0, 0);
-      zonaBesar.add(t);
+      g.add(t);
     });
-    g.add(zonaBesar);
-    /* walkway putih di sisi kanan + kiri — instanced (28 mesh → 2 draw call) */
-    [-1, 1].forEach(function (s) {
-      var strip = [s * (W / 2 + 1.5), 0.02, 0, 0.14, 0.03, D + 2];
-      g.add(box(strip[3], strip[4], strip[5], basic('#e8eaee'), strip[0], strip[1], strip[2]));
-      var dash = [];
-      for (var q = -6; q <= 6; q += 1.4) dash.push([s * (W / 2 + 1.1), 0.02, q, 0.1, 0.03, 0.7]);
-      var mDash = batch(dash, '#ffffff');
-      if (mDash) g.add(mDash);
-    });
-    /* zona hatched kuning-hitam di dekat pintu loading */
-    for (i = 0; i < 10; i++) {
-      var hx = xKanan - 0.9 - i * 0.32;
-      var hg = box(0.7, 0.03, 3.2, basic(i % 2 ? '#f0b400' : '#2b2b2b'), hx, 0.02, D / 2 - 2.6);
-      hg.rotation.y = 0.6;
-      g.add(hg);
-    }
 
-    /* ================= DINDING: PAPAN LOGO iNOX ================= */
+    /* ================= JALUR (gangway) tipis ================= */
+    var jalan = [];
+    jalan.push([0, 0.015, D / 2 - 0.35, W + 1, 0.02, 0.7]);
+    var rows = Math.ceil(S.D.rak.length / COLS);
+    for (i = 1; i < rows; i++) {
+      var zz = (i - (rows - 1) / 2) * (RZ + GAPZ) - (RZ + GAPZ) / 2;
+      jalan.push([0, 0.015, zz, W + 1, 0.02, 0.55]);
+    }
+    var mJ = batch(jalan, '#f0f3f8');
+    if (mJ) { mJ.castShadow = false; g.add(mJ); }
+
+    /* ================= PAPAN LOGO iNOX (satu titik fokus) ================= */
     var papan = new THREE.Group();
-    papan.add(box(6.4, 6.4, 0.22, '#11151b', 0, 2.9, zBelakang - 0.12));
-    papan.add(box(6.8, 0.14, 0.3, '#1f8fd6', 0, 6.15, zBelakang - 0.12));
-    papan.add(box(6.8, 0.14, 0.3, '#1f8fd6', 0, -0.35, zBelakang - 0.12));
+    papan.add(box(6.0, 6.0, 0.2, '#141b26', 0, 2.7, zBelakang + 0.1));
+    papan.add(box(6.4, 0.12, 0.26, '#2d8fd5', 0, 5.72, zBelakang + 0.1));
+    papan.add(box(6.4, 0.12, 0.26, '#2d8fd5', 0, -0.32, zBelakang + 0.1));
     if (logoTex) {
-      /* WAJIB di depan muka panel (panel tebal 0.22, pusatnya di zBelakang-0.12) */
-      var lg = bidang(logoTex, 5.3, 5.32, 0, 2.95, zBelakang + 0.03);
+      var lg = bidang(logoTex, 5.0, 5.02, 0, 2.75, zBelakang + 0.22);
       papan.add(lg);
     } else {
-      var fb = teksPapan('iNOX', 5.3, 2.2, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
-      fb.position.set(0, 3.6, zBelakang + 0.03);
+      var fb = teksPapan('iNOX', 5.0, 2.1, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
+      fb.position.set(0, 3.4, zBelakang + 0.22);
       papan.add(fb);
     }
-    var sub = teksPapan('GUDANG · SPAREPART & LAYER', 6.0, 0.62, { px: 768, fg: '#9fd0f5', font: 'Arial, sans-serif', skala: 0.42 });
-    sub.position.set(0, 0.45, zBelakang + 0.01);
+    var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.6, 0.58, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
+    sub.position.set(0, 0.42, zBelakang + 0.21);
     papan.add(sub);
     g.add(papan);
 
-    /* papan nama zona di dinding belakang */
-    var bannerZ = new THREE.Group();
-    var totalZ = S.D.zona.length || 1;
-    S.D.zona.forEach(function (zn, zi) {
-      var bx = (-(totalZ - 1) / 2 + zi) * 2.5;
-      bannerZ.add(box(2.2, 0.72, 0.12, basic(zonaWarna(zn.kode, zi), {}), bx, 4.1, zBelakang + 0.08));
-      var t = teksPapan(zn.kode + ' · ' + String(zn.nama).toUpperCase(), 2.1, 0.62, { px: 512, fg: '#ffffff', font: 'Arial, sans-serif', skala: 0.3 });
-      t.position.set(bx, 4.1, zBelakang + 0.15);
-      bannerZ.add(t);
-    });
-    g.add(bannerZ);
-
-    /* ================= JENDELA DI DINDING SAMPING ================= */
-    var jual = new THREE.Group();
-    for (i = 0; i < 5; i++) {
-      var wz = (-2 + i) * (D / 5.4);
-      jual.add(box(0.1, 1.5, 1.9, basic('#dff0ff', { transparent: true, opacity: 0.9 }), xKiri + 0.06, 3.5, wz));
-      jual.add(box(0.14, 1.7, 2.1, '#9aa5b0', xKiri + 0.02, 3.5, wz));
-    }
-    g.add(jual);
-
-    /* ================= PINTU LOADING ================= */
+    /* ================= DOCK (satu, di kanan) ================= */
     var dock = new THREE.Group();
-    dock.add(box(0.3, 4.6, 4.6, '#b9c2cc', xKanan - 0.1, 2.3, D / 2 - 2.6));
-    for (i = 0; i < 11; i++) {
-      dock.add(box(0.16, 0.34, 4.4, basic(i % 2 ? '#cfd6de' : '#e3e8ee'), xKanan - 0.26, 0.5 + i * 0.38, D / 2 - 2.6));
-    }
-    dock.add(box(0.5, 0.3, 5.0, '#f0b400', xKanan - 0.3, 4.8, D / 2 - 2.6));
-    var dsign = teksPapan('DOCK 1', 1.6, 0.5, { px: 384, fg: '#0b1220', bg: '#f0b400', font: 'Arial Black, Arial, sans-serif', skala: 0.5 });
-    dsign.position.set(xKanan - 0.42, 5.3, D / 2 - 2.6);
+    var dw = zonaWarna('B', 1);
+    dock.add(box(0.28, 4.2, 4.2, dw, xDinding - 0.14, 2.1, D / 2 - 2.4));
+    dock.add(box(0.42, 0.26, 4.6, '#ffffff', xDinding - 0.2, 4.32, D / 2 - 2.4));
+    var dsign = teksPapan('DOCK', 1.3, 0.42, { px: 384, fg: '#0b1220', bg: dw, font: 'Arial Black, Arial, sans-serif', skala: 0.46 });
+    dsign.position.set(xDinding - 0.34, 4.72, D / 2 - 2.4);
     dsign.rotation.y = -Math.PI / 2;
     dock.add(dsign);
     g.add(dock);
 
-    /* ================= PROPS / PERABOT GUDANG ================= */
-    var P = new THREE.Group();
-
-    function pallet(x, z, tinggi) {
+    /* ================= 2 PALLET (bukti skala, tidakberagam) ================= */
+    [[-(W / 2 + 1.7), -(D / 2 - 1.6), 3], [(W / 2 + 1.9), (D / 2 - 2.0), 2]].forEach(function (p3) {
       var grp = new THREE.Group();
-      for (i = 0; i < 4; i++) grp.add(box(1.2, 0.05, 0.16, '#c9a26b', 0, 0.02, -0.4 + i * 0.27));
-      for (i = 0; i < 3; i++) grp.add(box(1.2, 0.1, 0.16, '#b8935f', 0, -0.07, -0.4 + i * 0.4));
-      var t = tinggi || 0;
-      for (i = 0; i < t; i++) grp.add(box(1.1, 0.42, 0.95, i % 2 ? '#d9b184' : '#e3c096', 0, 0.26 + i * 0.44, 0));
-      grp.position.set(x, 0, z);
-      grp.rotation.y = R() * 0.5 - 0.25;
-      P.add(grp);
-      return grp;
-    }
-    pallet(-W / 2 - 1.6, -D / 2 + 1.4, 4);
-    pallet(-W / 2 - 2.6, -D / 2 + 1.5, 2);
-    pallet(-W / 2 - 1.7, D / 2 - 2.2, 3);
-    pallet(W / 2 + 1.9, -D / 2 + 2.6, 5);
-    pallet(W / 2 + 2.7, D / 2 - 4.2, 1);
-
-    /* drum / barel */
-    [[-W / 2 - 2.4, D / 2 - 4.4], [-W / 2 - 1.5, D / 2 - 4.9], [W / 2 + 2.2, -D / 2 + 4.6]].forEach(function (p, n) {
-      var d = new THREE.Group();
-      d.add(box(0.62, 0.9, 0.62, n === 1 ? '#2f6fd1' : '#2e9e63', 0, 0.45, 0));
-      d.add(box(0.66, 0.07, 0.66, '#8b95a2', 0, 0.3, 0));
-      d.add(box(0.66, 0.07, 0.66, '#8b95a2', 0, 0.62, 0));
-      d.position.set(p[0], 0, p[1]);
-      P.add(d);
+      for (i = 0; i < 4; i++) grp.add(box(1.1, 0.05, 0.16, '#c9a26b', 0, 0.02, -0.36 + i * 0.24));
+      for (i = 0; i < p3[2]; i++) grp.add(box(1.0, 0.4, 0.86, i % 2 ? '#dcc3a2' : '#e8d3b4', 0, 0.25 + i * 0.42, 0));
+      grp.position.set(p3[0], 0, p3[1]);
+      grp.rotation.y = 0.18;
+      g.add(grp);
     });
 
-    /* kerucut safety */
-    [[-W / 2 - 1.2, 1.4], [-W / 2 - 1.2, 2.2], [W / 2 + 1.1, D / 2 - 1.2]].forEach(function (p) {
-      var c = new THREE.Group();
-      c.add(box(0.36, 0.04, 0.36, '#e2582f', 0, 0.02, 0));
-      c.add(box(0.22, 0.42, 0.22, '#f08a2b', 0, 0.23, 0));
-      c.add(box(0.28, 0.08, 0.28, '#ffffff', 0, 0.24, 0));
-      c.position.set(p[0], 0, p[1]);
-      P.add(c);
-    });
-
-    /* meja pengemasan + kardus */
-    var meja = new THREE.Group();
-    meja.add(box(2.6, 0.1, 1.1, '#c8b08a', 0, 0.86, 0));
-    [[-1.2, -0.45], [1.2, -0.45], [-1.2, 0.45], [1.2, 0.45]].forEach(function (t) {
-      meja.add(box(0.1, 0.86, 0.1, '#9aa5b0', t[0], 0.43, t[1]));
-    });
-    meja.add(box(0.9, 0.32, 0.6, '#e3c096', -0.7, 1.06, 0));
-    meja.add(box(0.7, 0.28, 0.5, '#d9b184', 0.5, 1.04, 0.1));
-    meja.add(box(0.6, 0.7, 0.05, '#33404f', 0.9, 1.25, -0.4));
-    meja.position.set(W / 2 + 2.1, 0, 0.6);
-    meja.rotation.y = -Math.PI / 2 + 0.15;
-    P.add(meja);
-
-    /* hand pallet truck */
-    var jack = new THREE.Group();
-    jack.add(box(0.24, 0.5, 1.5, '#e2582f', 0, 0.25, 0.3));
-    [[-0.28, -0.35], [0.28, -0.35]].forEach(function (t) {
-      jack.add(box(0.16, 0.1, 1.4, '#3d4855', t[0], 0.06, 0.4));
-    });
-    jack.add(box(0.5, 0.09, 0.09, '#3d4855', 0, 0.95, -0.5));
-    jack.position.set(-W / 2 - 1.4, 0, -D / 2 + 3.6);
-    jack.rotation.y = 0.7;
-    P.add(jack);
-
-    /* papan P3K + APAR di dinding */
-    var p3k = new THREE.Group();
-    p3k.add(box(0.14, 0.5, 0.4, '#1a9e5c', xKiri + 0.12, 2.1, D / 2 - 2));
-    p3k.add(box(0.16, 0.12, 0.44, '#e2582f', xKiri + 0.12, 1.6, D / 2 - 2));
-    p3k.add(box(0.2, 0.8, 0.8, '#b9c2cc', xKiri + 0.1, 2.6, D / 2 - 2));
-    g.add(p3k);
-
-    g.add(P);
     return g;
   }
 
@@ -639,10 +578,18 @@
     /* ---- lantai beton terang ---- */
     var tiles = new THREE.BoxGeometry(0.98, 0.2, 0.98);
     var cols = ['#c9ced4', '#d0d5db', '#c3c8cf', '#d6dade'];
-    var buckets = [[], [], [], []], fake = { v: 0 }, w = Math.round(totalW + 8), d = Math.round(totalD + 8);
+    /* Lantai mengikuti AREA RAK YANG DIPAKAI + margin. Versi lama selalu
+       totalW+8 (8 kolom) → kalau baru 5 rak, lantai melebar ke kanan dan
+       rak jadi terdorong ke tepi layar. */
+    var B = batasRak(D.rak);
+    var MARGIN = 2.6;
+    var ox = (B.minX + B.maxX) / 2, oz = (B.minZ + B.maxZ) / 2;
+    var w = Math.max(6, Math.round(B.maxX - B.minX + MARGIN * 2));
+    var d = Math.max(6, Math.round(B.maxZ - B.minZ + MARGIN * 2));
+    var buckets = [[], [], [], []], fake = { v: 0 };
     for (var x = 0; x < w; x++) for (var z = 0; z < d; z++) {
       fake.v = (fake.v * 1103515245 + 12345) % 2147483648;
-      buckets[Math.floor((fake.v % 4000) / 1000)].push([x - w / 2 + 0.5, z - d / 2 + 0.5]);
+      buckets[Math.floor((fake.v % 4000) / 1000)].push([ox + x - w / 2 + 0.5, oz + z - d / 2 + 0.5]);
     }
     var dummy = new THREE.Object3D();
     buckets.forEach(function (arr, ci) {
@@ -679,9 +626,8 @@
         basic(wc, { transparent: true, opacity: 0.16 }));
       pad.castShadow = false;
       g.add(pad);
-      var sign = label(zn.kode + ' · ' + String(zn.nama).toUpperCase(), 512, 72, 4.6, '#ffffff', wc, wc);
-      sign.position.set(cx, 1.15, cz + (RZ + GAPZ) * 0.62);
-      g.add(sign);
+      /* Tidak ada banner zona melayang — penanda sudah ada di lantai (huruf
+         besar + pad + garis batas). Sprite yang dulu scale 4,6 menutupi rak. */
     });
 
     /* ---- opname: warna kubus ikut hasil hitung ---- */
@@ -763,38 +709,8 @@
       S.rak[r.id] = { rak: r, group: node, levelBoxes: levelBoxes, label: lb, H: H, zc: zc };
     });
 
-    /* ---- dinding gudang ----
-       PERFORANSI: dinding sebelumnya ~200 mesh 1x1x1 terpisah → masing-masing
-       jadi 1 draw call. Diganti jadi 2 InstancedMesh (satu per warna) supaya
-       hundreds draw call jadi 2. Batch yang stateless & tidak pernah berubah. */
-    var wall = new THREE.Group();
-    var Hw = 5;
-    var zb = -Math.round(totalD / 2) - 4, xr = Math.round(totalW / 2) + 4;
-    var belts = [];   /* [warna] -> daftar posisi */
-    var push = function (w, x, y, z) { (belts[w] || (belts[w] = [])).push([x, y, z]); };
-    for (var xx = -Math.round(totalW / 2) - 4; xx <= Math.round(totalW / 2) + 4; xx++)
-      for (var yy = 0; yy < Hw; yy++)
-        push((xx + yy) % 2 ? '#dde2e8' : '#d4dae1', xx, yy + 0.5, zb);
-    for (var zq = -Math.round(totalD / 2) - 3; zq <= Math.round(totalD / 2) + 3; zq++)
-      for (var y2 = 0; y2 < Hw; y2++)
-        push(y2 < 2 ? '#c3d6e6' : '#d9dee4', xr, y2 + 0.5, zq);
-    var dummyW = new THREE.Object3D();
-    Object.keys(belts).forEach(function (warna) {
-      var arr = belts[warna];
-      var im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(warna), arr.length);
-      arr.forEach(function (p3, k) {
-        dummyW.position.set(p3[0], p3[1], p3[2]);
-        dummyW.rotation.set(0, 0, 0); dummyW.scale.set(1, 1, 1);
-        dummyW.updateMatrix(); im.setMatrixAt(k, dummyW.matrix);
-      });
-      im.instanceMatrix.needsUpdate = true;
-      im.castShadow = false; im.receiveShadow = true;   /* dinding tidak perlu bayangan */
-      wall.add(im);
-    });
-    /* pita garis SAFETY di dinding */
-    for (var yy3 = 1; yy3 < 2; yy3++)
-      wall.add(box(totalW + 9, 0.18, 0.06, basic('#f2c94c'), 0, yy3 + 0.5, zb + 0.5));
-    S.scene.add(punya(wall));
+    /* Dinding sudah dibangun di bangunLingkungan() dengan gaya minimalis
+       (2 nada, InstancedMesh) — tidak dibuat dua kali di sini. */
 
     /* ---- environment: atap, pilar, cat lantai, papan logo, pintu, props ---- */
     bangunLingkungan(g);
@@ -1170,12 +1086,26 @@
   }
 
   /* ---------- kamera ---------- */
+  /* Framing default: sudut pandang sedikit lebih rendah & lebih dekat
+     supaya gudang terasa "di dalam" dan isi rak terbaca, bukan hanya melihat atap. */
   function fitCam() {
     if (!S.camera) return;
     var a = (window.innerWidth || 390) / (window.innerHeight || 844);
-    var k = a < 1 ? 1.95 : 1.35;
-    S.camera.position.set(totalW * 0.42 * k, totalW * 0.78 * k, totalD * 1.15 * k);
-    if (S.controls) S.controls.target.set(0, 0.9, 0);
+    /* PUSAT & UKURAN dari rak yang benar-benar dipakai — bukan totalW/D.
+       Kalau baru 5 rak, totalW tetap 8 kolom sehingga kamera Excessive jauh
+       dan rak tergeser ke tepi. */
+    var rs = (S.D && S.D.rak) || [];
+    var B = batasRak(rs);
+    var minX = B.minX, maxX = B.maxX, minZ = B.minZ, maxZ = B.maxZ, hs = 0;
+    if (rs.length) hs = Math.max.apply(null, rs.map(function (r) { return r.level_count * LVL + 0.3; }));
+    var cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+    var lebar = Math.max(4, maxX - minX), dalam = Math.max(2.5, maxZ - minZ);
+    var k = a < 1 ? 1.06 : 1.0;
+    /* Jarak mengikuti lebar footprint + margin supaya SEMUA rak muat,
+       dan offset lateral kecil supaya rak tidak terdorong ke tepi layar. */
+    var jauh = Math.max(lebar * 0.80, dalam * 1.1) * k + 5.2;
+    S.camera.position.set(cx + lebar * 0.16 * k, hs * 1.6 + lebar * 0.26 * k + 2.6, cz + jauh);
+    if (S.controls) S.controls.target.set(cx, hs * 0.45 + 0.45, cz);
   }
   function focusRak(rid) {
     var n = S.rak[rid];

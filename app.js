@@ -3024,12 +3024,24 @@ function cobaLogin() {
   toast('Selamat datang, ' + r.user.nama);
 }
 
+/* Setelah login aplikasi langsung dibuka di TAMPILAN 3D — itu "peta" gudang.
+   Kalau belum ada rak/lokasi, 3D tidak ada yang ditampilkan → jatuh ke Beranda. */
 function mulaiSesi() {
   segarkanLokasiPill();
   segarkanBadgeNotif();
   renderBeranda();
   jalankanPengingat();
-  pindahPage('home');
+  pindahPage(adaPetaRak() ? '3d' : 'home');
+}
+/* true kalau ada minimal satu rak di lokasi aktif */
+function adaPetaRak() {
+  try {
+    const lok = GK.getLokasiAktif();
+    if (!lok) return false;
+    const peta = GK.petaRak(lok) || [];
+    if (peta.length) return true;
+    return (GK.lokasiList() || []).some(l => (GK.petaRak(l.id) || []).length > 0);
+  } catch (e) { return false; }
 }
 
 function cobaLogout() {
