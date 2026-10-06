@@ -3532,10 +3532,20 @@ function renderPetaIsi() {
       </div>
       <div class="rak-isi">${isi}${sisa}</div>
       <div class="rak-aksi">
+        <button class="btn-mini" onclick="lihatDi3D('${x.rak.id}')">🏙️ Lihat di 3D</button>
         <button class="btn-mini" style="background:#fee2e2;color:#b91c1c" onclick="hapusRak('${x.rak.id}')">🗑 Hapus rak</button>
       </div>
     </div>`;
   }).join('');
+}
+
+/* Lompat dari menu Peta ke tampilan 3D, kamera fokus ke rak itu.
+   Satu-satunya arah "menu → 3D"; 3D sendiri yang menyinkronkan balik. */
+function lihatDi3D(rakId) {
+  if (typeof Scene3D === 'undefined' || !Scene3D.fokus) { toast('Tampilan 3D belum tersedia'); return; }
+  const lok = $('#petaLokasi') && $('#petaLokasi').value;
+  if (lok && GK.getLokasiAktif() !== lok) GK.setLokasiAktif(lok);
+  Scene3D.fokus(rakId);
 }
 
 function buatRakStandarUI() {

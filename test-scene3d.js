@@ -27,7 +27,14 @@ function mkEl(tag) {
     removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); return c; },
     get childNodes() { return this.children; },
     get firstChild() { return this.children[0] || null; },
-    addEventListener(t, f) { (this._h = this._h || {})[t] = f; }, removeEventListener() {},
+    addEventListener(t, f) {
+      /* simpan SEMUA handler (mirip DOM). Satu event bisa punya banyak listener. */
+      const H = (this._ha = this._ha || {});
+      (H[t] = H[t] || []).push(f);
+      (this._h = this._h || {})[t] = function (ev) {
+        (H[t] || []).forEach((fn) => { try { fn.call(this, ev); } catch (e) { fatal = fatal || e; } });
+      };
+    }, removeEventListener() {},
     closest() { return null; },
     getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 390, height: 844, right: 390, bottom: 844 }),
     setAttribute() {},
@@ -67,6 +74,7 @@ const els = {};
 IDS.forEach(id => { els[id] = mkEl('div'); els[id].id = id; });
 els['s3dCari'].value = '';
 els['s3dJam'].value = '13';
+['modal', 'modalBody', 'modalJudul', 's3dPD', 's3dLF', 's3dLT', 's3dL1', 's3dIL', 's3dXQ', 's3dYa', 's3dBatal'].forEach(id => { if (!els[id]) els[id] = mkEl('div'); });
 const body = mkEl('body');
 const doc = {
   getElementById: id => els[id] || null,
@@ -197,8 +205,46 @@ const win = { Image: FakeImage, LOGO_INOX: 'data:image/png;base64,U1RVTw==', inn
 win.window = win; win.globalThis = win; win.self = win;
 let rafCb = null;
 const ivals = [];
+/* ---------- modal() stub: parses HTML form sungguhan ----------
+   scene3d-ops.js memakai modal()/konfirmasi() milik app. Tanpa stub ini,
+   jalur form operasi tidak pernah dieksekusi di test. */
+function parseForm(html) {
+  Object.keys(els).forEach((id) => {
+    if (/^s3d(PD|LF|LT|L1|IL|XQ|IP|PR|XP|Ya|Batal|Opsi)$/.test(id)) { els[id] = null; }
+  });
+  const tmp = mkEl('div');
+  tmp.innerHTML = html;
+  /* <select> dengan <option> */
+  const selRe = /<select id="([^"]+)">([\s\S]*?)<\/select>/g;
+  let m;
+  while ((m = selRe.exec(html))) {
+    const el = mkEl('select');
+    el.id = m[1];
+    el.options = [];
+    el.value = '';
+    const optRe = /<option value="([^"]*)"/g;
+    let o;
+    while ((o = optRe.exec(m[2]))) el.options.push({ value: o[1] });
+    if (el.options.length) el.value = el.options[0].value;
+    els[m[1]] = el;
+  }
+  const inpRe = /<input id="([^"]+)"[^>]*value="([^"]*)"/g;
+  while ((m = inpRe.exec(html))) { const el = mkEl('input'); el.id = m[1]; el.value = m[2]; els[m[1]] = el; }
+  const btnRe = /<button[^>]*id="([^"]+)"/g;
+  while ((m = btnRe.exec(html))) { const el = mkEl('button'); el.id = m[1]; els[m[1]] = el; }
+}
 const sandbox = Object.assign(win, {
-  THREE, GK, console, setTimeout: () => 0, clearTimeout: () => {}, JSON, Math, Date, Object, Array, String, Number, parseInt, parseFloat, isNaN,
+  THREE, GK, console, JSON, Math, Date, Object, Array, String, Number, parseInt, parseFloat, isNaN,
+  /* modal + tutupModal milik app — dipakai scene3d-ops.js */
+  modal: (judul, html) => { els.modalJudul.textContent = judul; els.modalBody.innerHTML = html; els.modal.classList.add('buka'); parseForm(html); },
+  tutupModal: () => els.modal.classList.remove('buka'),
+  toast: () => {},
+  pindahPage: () => {},
+  /* Jalankan setTimeout SEGERA (sinkron). Stub lama return 0 tanpa memanggil
+     callback → bug ReferenceError di dalam callback tidak pernah ketahuan.
+     Semua timer di app ini singkat (40–60 ms) untuk pasang handler. */
+  setTimeout: (fn, ms) => { try { fn(); } catch (e) { fatal = fatal || e; } return 0; },
+  clearTimeout: () => {},
   requestAnimationFrame: (cb) => { rafCb = cb; return ++frames; },
   setInterval: (fn, ms) => { const id = ivals.length + 1; ivals[id] = { id, fn, ms }; return id; },
   clearInterval: (id) => { if (ivals[id]) ivals[id].dead = true; }
@@ -212,6 +258,7 @@ vm.createContext(sandbox);
 let fatal = null;
 try {
   vm.runInContext(fs.readFileSync(path.join(DIR, 'scene3d.js'), 'utf8'), sandbox, { filename: 'scene3d.js' });
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'scene3d-ops.js'), 'utf8'), sandbox, { filename: 'scene3d-ops.js' });
 } catch (e) { fatal = e; }
 ok(!fatal, 'scene3d.js load tanpa error' + (fatal ? ' → ' + fatal.message : ''));
 
@@ -380,7 +427,80 @@ if (!fatal) {
   S3.bangunUlang();
   ok(S.hit.length === 0, 'kerangka biru hilang setelah rebuild (tidak "lari" di posisi lama)');
 
-  /* ketuk 2x -> kamera mendekat */
+  /* ---------- tombol aksi rak (operasi dari 3D) ---------- */
+  /* rebuild di atas mengosongkan panel → pilih rak lagi dulu */
+  S3._showRak(rakIsi.id);
+  const htmlPanel = els.s3dBody.innerHTML;
+  ['nav-pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'].forEach((a) => {
+    ok(htmlPanel.indexOf('data-aksi="' + a + '"') >= 0, 'tombol aksi tersedia: ' + a);
+  });
+  ok(htmlPanel.indexOf('s3d-aksi') >= 0, 'baris aksi dibungkus .s3d-aksi');
+  ok(typeof sandbox.Scene3DOps === 'object' && typeof sandbox.Scene3DOps.buka === 'function', 'scene3d-ops termuat & punya .buka()');
+  /* klik tombol aksi harus memanggil Scene3DOps.buka(aksi, rakId) */
+  let dipanggil = null;
+  const asli = sandbox.Scene3DOps.buka;
+  sandbox.Scene3DOps.buka = function (a, r) { dipanggil = [a, r]; return asli.call(this, a, r); };
+  let stopDipanggil = false;
+  els.s3dBody._h.click({
+    stopPropagation() { stopDipanggil = true; },
+    target: { closest: (sel) => (sel === '[data-aksi]' ? { getAttribute: (k) => (k === 'data-aksi' ? 'pindah' : 'R1') } : null) }
+  });
+  ok(stopDipanggil, 'klik tombol aksi menghentikan event (tidak trigger sorot barang)');
+  ok(dipanggil && dipanggil[0] === 'pindah' && dipanggil[1] === 'R1', 'klik tombol aksi -> Scene3DOps.buka("pindah", rakId)');
+  sandbox.Scene3DOps.buka = asli;
+
+  /* SEMUA form operasi harus bisa dibuka tanpa error.
+     Stub setTimeout sekarang jalan sinkron, jadi ReferenceError / handler yang
+     gagal attach AKAN ketangkap di sini (dulu lolos karena timer tak pernah dipanggil). */
+  doc.body.innerHTML = '';
+  const butuh = { pindah: 's3dPD', level: 's3dLF', masuk: 's3dIL', keluar: 's3dXQ' };
+  Object.keys(butuh).forEach((aksi) => {
+    fatal = null;
+    const okBuka = sandbox.Scene3DOps.buka(aksi, rakIsi.id);
+    ok(okBuka === true, 'form operasi terbuka: ' + aksi);
+    ok(!!doc.getElementById(butuh[aksi]), 'form ' + aksi + ' punya field ' + butuh[aksi]);
+    ok(!fatal, 'form ' + aksi + ' tanpa error di callback' + (fatal ? ' → ' + fatal.message : ''));
+  });
+  /* "Dari level" hanya boleh berisi level tempat barang benar-benar ada */
+  sandbox.Scene3DOps.buka('level', rakIsi.id);
+  const lvBarang = [];
+  Object.keys(S.D.isi[rakIsi.id] || {}).forEach((l) => {
+    if ((S.D.isi[rakIsi.id][l] || []).some((p) => String(p.produk_id) === String(pid))) lvBarang.push(String(l));
+  });
+  const elLF = doc.getElementById('s3dLF');
+  /* stub: <select> di-set lewat innerHTML, jadi option dibaca dari HTML, bukan el.options */
+  const opsiDari = (id) => {
+    const el = doc.getElementById(id);
+    const h = (el && el.innerHTML) || '';
+    const out = []; let mm; const re = /<option value="([^"]*)"/g;
+    while ((mm = re.exec(h))) out.push(mm[1]);
+    return out;
+  };
+  const opsiLF = opsiDari('s3dLF');
+  ok(opsiLF.join(',') === lvBarang.join(','),
+    'opsi "Dari level" = level yang benar-benar berisi barang (' + opsiLF.join(',') + ' vs ' + lvBarang.join(',') + ')');
+  const opsiLT = opsiDari('s3dLT');
+  ok(opsiLT.length > 0 && opsiLT.indexOf(opsiLF[0]) === -1,
+    'opsi "Ke level" tidak memuat level asal (' + opsiLT.join(',') + ')');
+  doc.body.innerHTML = '';
+
+  /* ---------- sinkron menu -> 3D ---------- */
+  ok(typeof S3.perbarui === 'function', 'API perbarui() ada (dipakai setelah operasi & dari menu)');
+  ok(typeof S3.fokus === 'function', 'API fokus(rakId) ada (menu Peta -> 3D)');
+  /* kamera harus TETAP saat perbarui (tidak melompat) */
+  S.camera.position.set(77, 33, 21);
+  if (S.controls) S.controls.target.set(4, 2, -3);
+  const camX = S.camera.position.x, camY = S.camera.position.y, camZ = S.camera.position.z;
+  const anakAwal = anakScene();
+  const rakAwal = Object.keys(S.rak).length;
+  S3.perbarui();
+  ok(S.camera.position.x === camX && S.camera.position.y === camY && S.camera.position.z === camZ,
+    'perbarui() menjaga posisi kamera');
+  ok(anakScene() === anakAwal, 'perbarui() tidak menumpuk scene (' + anakAwal + ' -> ' + anakScene() + ')');
+  ok(Object.keys(S.rak).length === rakAwal, 'perbarui() menjaga jumlah rak');
+  ok(S.ok === true, 'perbarui() tidak merusak status scene');
+
+  /* ---------- ketuk 2x -> kamera mendekat */
   rayHook = (list) => (list === S.pick ? [{ object: { userData: { rakId: rakIsi.id } } }] : []);
   /* geser kamera jauh dulu supaya perubahan posisi terlihat jelas */
   S.camera.position.set(50, 50, 50);

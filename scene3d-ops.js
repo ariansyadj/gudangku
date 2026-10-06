@@ -1,260 +1,314 @@
 /* ============================================================
-   OPERASI 3D
-   Semua tulisan HANYA lewat fungsi GK.* — tidak ada jalur kedua,
-   jadi hak akses (GK.izin), log, dan mutasi tetap jalan seperti di menu.
+   scene3d-ops.js — OPERASI LANGSUNG DARI TAMPILAN 3D
+   ------------------------------------------------------------
+   Aturan(main):
+   1. Semua tulisan HANYA lewat GK.* — tidak ada jalur kedua,
+      jadi hak akses, log, mutasi, dan opname tetap konsisten dgn menu.
+   2. Memakai modal()/konfirmasi() milik app — tidak inventing UI baru.
+   3. window.confirm() TIDAK dipakai (tidak jalan di iOS WebView).
+   4. Setelah berhasil → Scene3D.perbarui() supaya 3D ikut berubah.
    ============================================================ */
 (function () {
   'use strict';
 
-  var S = (window.Scene3D && window.Scene3D._S) || null;
-  function G() { return window.GK; }
-
-  /* ---------- util ---------- */
+  var S = function () { return (window.Scene3D && window.Scene3D._S) || null; };
+  /* JEB AKAN: store.js memakai `const GK = (() => {...})()` di tingkat skrip →
+     itu hanya binding leksikal GLOBAL, BUKAN properti window. Jadi `window.GK`
+     bisa undefined padahal `GK` plainly ada. Resolve lewat typeof, bukan window.
+     (nama helper sengaja BUKAN GK, supaya tidak menimpa binding itu) */
+  function G() {
+    if (typeof GK !== 'undefined' && GK) return GK;      /* eslint-disable-line no-undef */
+    return window.GK || null;
+  }
+  function adaGK() { return !!G(); }
   function esc(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function toast(p) { if (typeof window.toast === 'function') window.toast(p); }
+  function num(n) { return String(n == null ? 0 : n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
 
-  /* modal bantuan milik scene3d (bukan modal app) supaya tidak bentrok */
-  function modal(judul, html, aksi) {
-    var b = document.getElementById('s3dModal');
-    if (!b) return false;
-    document.getElementById('s3dModalJudul').innerHTML = judul;
-    document.getElementById('s3dModalBody').innerHTML = html;
-    b.classList.add('buka');
-    b._aksi = aksi || null;
-    return true;
+  function rakInfo(rakId) {
+    var s = S(); if (!s || !s.D) return null;
+    return s.D.rak.filter(function (r) { return r.id === rakId; })[0] || null;
   }
-  function tutup() { var b = document.getElementById('s3dModal'); if (b) b.classList.remove('buka'); }
+  function levelCount(rakId) { var r = rakInfo(rakId); return r ? (r.level_count || 1) : 1; }
 
-  /* daftar rak tujuan (selalu menyingkirkan rak asal) */
-  function opsiRak(asalId) {
-    var html = '';
-    var rak = (S.D && S.D.rak) || [];
-    rak.forEach(function (r) {
-      if (r.id === asalId) return;
-      html += '<option value="' + esc(r.id) + '">' + esc(r.kode + ' · ' + (r.label || '')) + '</option>';
-    });
-    return html || '<option value="">— tidak ada rak lain —</option>';
-  }
-  /* daftar produk yang ada di rak ini */
-  function opsiProduk(rakId, rakSaja) {
-    var html = '', per = (S.D.isi[rakId] || {});
-    var seen = {};
-    if (rakSaja) {
+  /* daftar <option> produk. mode 'rak' = hanya yang ada di rak ini */
+  function opsiProduk(rakId, mode) {
+    var s = S(), out = '', seen = {};
+    if (mode === 'rak') {
+      var per = (s.D.isi[rakId] || {});
       Object.keys(per).forEach(function (lv) {
         per[lv].forEach(function (p) {
           var k = p.produk_id || p.sku;
           if (seen[k]) return;
           seen[k] = 1;
-          var tot = 0;
-          Object.keys(per).forEach(function (l2) { per[l2].forEach(function (q) { if ((q.produk_id || q.sku) === k) tot += q.qty; }); });
-          html += '<option value="' + esc(k) + '">' + esc(p.sku + ' · ' + p.nama) + ' (' + tot + ' pcs)</option>';
+          out += '<option value="' + esc(k) + '">' + esc(p.sku + ' · ' + p.nama) + ' (' + num(qtyDiRak(rakId, k)) + ' pcs)</option>';
         });
       });
     } else {
-      (S.D.produk || []).forEach(function (p) {
+      (s.D.produk || []).forEach(function (p) {
         var k = p.produk_id || p.sku;
         if (seen[k]) return; seen[k] = 1;
-        html += '<option value="' + esc(k) + '">' + esc(p.sku + ' · ' + p.nama) + '</option>';
+        out += '<option value="' + esc(k) + '">' + esc(p.sku + ' · ' + p.nama) + '</option>';
       });
     }
-    return html || '<option value="">— belum ada barang —</option>';
+    return out || '<option value="">— belum ada barang —</option>';
   }
-  /* level tempat barang berada */
-  function levelProduk(rakId, pid) {
-    var per = (S.D.isi[rakId] || {}), lv = [];
-    Object.keys(per).forEach(function (l) {
-      if (per[l].some(function (p) { return (p.produk_id || p.sku) === pid; })) lv.push(Number(l));
-    });
-    return lv.sort(function (a, b) { return a - b; });
-  }
-  function opsiLevel(rakId, pid, tanpa) {
-    var lv = levelProduk(rakId, pid), html = '';
-    lv.forEach(function (n) {
-      if (tanpa && tanpa.indexOf(n) >= 0) return;
-      html += '<option value="' + n + '">L' + n + '</option>';
-    });
-    return html || '<option value="">— tidak ada —</option>';
-  }
-  function qtyTersedia(rakId, pid) {
-    var per = (S.D.isi[rakId] || {}), tot = 0;
-    Object.keys(per).forEach(function (l) {
-      per[l].forEach(function (p) { if ((p.produk_id || p.sku) === pid) tot += p.qty; });
+  /* total qty satu produk di seluruh level rak tsb */
+  function qtyDiRak(rakId, pid) {
+    var s = S(), per = (s.D.isi[rakId] || {}), tot = 0;
+    Object.keys(per).forEach(function (lv) {
+      per[lv].forEach(function (p) { if ((p.produk_id || p.sku) === pid) tot += p.qty; });
     });
     return tot;
   }
-
-  /* ---------- busur umum: pilih barang + jumlah ---------- */
-  function formPilihBarang(rakId, judul, duaLevel) {
-    modal(judul,
-      '<label>Barang</label><select id="s3dMP">'+opsiProduk(rakId, true)+'</select>' +
-      '<label>Jumlah</label><input id="s3dMQ" type="number" inputmode="numeric" min="1" value="1">' +
-      (duaLevel ? '<label id="s3dML2Wrap" style="display:none">Ke level</label><select id="s3dML2" style="display:none"></select>' : ''),
-      function (btn) {
-        var pid = document.getElementById('s3dMP').value;
-        var q = Number(document.getElementById('s3dMQ').value) || 1;
-        var l2 = document.getElementById('s3dML2') ? document.getElementById('s3dML2').value : '';
-        if (!pid) { toast('⚠️ Pilih barang dulu'); return false; }
-        return jalankan(btn, function () { return duaLevel(pid, q, l2); });
-      });
+  /* level tempat produk berada (unique, urut) */
+  function levelProduk(rakId, pid) {
+    var s = S(), per = (s.D.isi[rakId] || {}), out = [];
+    Object.keys(per).forEach(function (lv) {
+      if (per[lv].some(function (p) { return (p.produk_id || p.sku) === pid; })) out.push(Number(lv));
+    });
+    return out.sort(function (a, b) { return a - b; });
+  }
+  function opsiLevel(n, tanpa) {
+    var out = '';
+    for (var i = 1; i <= n; i++) {
+      if (tanpa && tanpa.indexOf(i) >= 0) continue;
+      out += '<option value="' + i + '">L' + i + '</option>';
+    }
+    return out || '<option value="">— tidak ada —</option>';
+  }
+  function opsiRak(asalId) {
+    var s = S(), out = '';
+    (s.D.rak || []).forEach(function (r) {
+      if (r.id === asalId) return;
+      out += '<option value="' + esc(r.id) + '">' + esc(r.kode + ' · ' + (r.label || '')) + '</option>';
+    });
+    return out || '<option value="">— tidak ada rak lain —</option>';
   }
 
-  /* ---------- pembungkus: konfirmasi -> jalankan -> segarkan ---------- */
-  function jalankan(tombol, fn) {
-    var label = tombol && tombol.getAttribute ? tombol.getAttribute('data-label') : 'Lakukan';
-    var go = function () {
-      var h = fn();
-      if (h && h.ok === false) { toast('⚠️ ' + (h.pesan || 'Gagal')); return; }
-      tutup();
-      toast('✅ ' + (h && h.pesan ? h.pesan : label));
-      if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
-    };
-    if (typeof window.konfirmasi === 'function') window.konfirmasi(label + '?', 'Konfirmasi', go);
-    else go();
+  /* ---------- kaki modal: satu form generik ---------- */
+  /* rows: [{id,label,html}]  jalankan: fn(values) -> {ok,pesan} | null (stay) */
+  function form(judul, sub, rows, jalankan, labelYa) {
+    var html = (sub ? '<div class="s3d-hint">' + sub + '</div>' : '');
+    rows.forEach(function (r) {
+      html += '<div class="s3d-f"><label>' + esc(r.label) + '</label>' + r.html + '</div>';
+    });
+    html += '<div class="s3d-f"><div style="display:flex;gap:8px;margin-top:6px">' +
+      '<button type="button" class="btn-outline" style="flex:1" id="s3dBatal">Batal</button>' +
+      '<button type="button" class="btn-primary" style="flex:1" id="s3dYa">' + esc(labelYa || 'Simpan') + '</button>' +
+      '</div></div>';
+    window.modal(judul, html);
+    setTimeout(function () {
+      var y = document.getElementById('s3dYa'), b = document.getElementById('s3dBatal');
+      if (b) b.onclick = function () { window.tutupModal(); };
+      if (y) y.onclick = function () {
+        var v = {};
+        rows.forEach(function (r) { var el = document.getElementById(r.id); v[r.id] = el ? el.value : ''; });
+        var h = jalankan(v);
+        if (h === 'tutup') { window.tutupModal(); return; }
+        if (h && h.ok === false) { toast('⚠️ ' + (h.pesan || 'Gagal')); return; }   /* stay + pesan */
+        window.tutupModal();
+        toast('✅ ' + (h && h.pesan ? h.pesan : 'Tersimpan'));
+        if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
+      };
+      if (rows[0] && rows[0].id && rows[0].focus !== false) {
+        var f = document.getElementById(rows[0].id);
+        if (f && f.focus) try { f.focus(); } catch (e) { }
+      }
+    }, 40);
   }
 
   /* ---------- 1. PINDAH RAK ---------- */
   function pindahRak(rakId) {
-    modal('Pindah barang ke rak lain',
-      '<label>Barang</label><select id="s3dPR">'+opsiProduk(rakId, true)+'</select>' +
-      '<label>Jumlah</label><input id="s3dPQ" type="number" inputmode="numeric" min="1" value="1">' +
-      '<label>Ke rak</label><select id="s3dPD">'+opsiRak(rakId)+'</select>' +
-      '<p class="hint">Level & kotak asal dipertahankan. Kurang dari rak asal lalu tambah ke rak tujuan dalam satu langkah.</p>',
-      function () {
-        var pid = document.getElementById('s3dPR').value;
-        var q = Number(document.getElementById('s3dPQ').value) || 0;
-        var dst = document.getElementById('s3dPD').value;
-        if (!pid) { toast('⚠️ Pilih barang dulu'); return; }
-        if (!dst) { toast('⚠️ Rak tujuan belum dipilih'); return; }
-        jalankan(null, function () {
-          var r = G().pindahRak(pid, rakId, dst, q, 'Dari 3D');
-          return r && r.ok ? { pesan: (r.qty + ' pcs → ' + r.ke) } : r;
-        });
-      });
+    var n = levelCount(rakId);
+    form('Pindah barang', 'Level &amp; kotak asal dipertahankan. Kurang dari rak asal lalu tambah ke rak tujuan dalam satu langkah — tidak mungkin selisih.',
+      [
+        { id: 's3dPR', label: 'Barang', html: '<select id="s3dPR">' + opsiProduk(rakId, 'rak') + '</select>' },
+        { id: 's3dPQ', label: 'Jumlah', html: '<input id="s3dPQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
+        { id: 's3dPD', label: 'Ke rak', html: '<select id="s3dPD">' + opsiRak(rakId) + '</select>' }
+      ],
+      function (v) {
+        var q = Number(v.s3dPQ) || 0;
+        if (!v.s3dPR) return { ok: false, pesan: 'Pilih barang dulu' };
+        if (!v.s3dPD) return { ok: false, pesan: 'Pilih rak tujuan' };
+        if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+        var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D');
+        return r && r.ok ? { pesan: r.qty + ' pcs ' + r.dari + ' → ' + r.ke } : r;
+      }, 'Pindahkan');
   }
 
-  /* ---------- 2. PINDAH LEVEL (dalam rak yang sama) ---------- */
+  /* ---------- 2. PINDAH LEVEL ---------- */
   function pindahLevel(rakId) {
-    modal('Pindah level dalam rak',
-      '<label>Barang</label><select id="s3dL1">'+opsiProduk(rakId, true)+'</select>' +
-      '<label>Jumlah</label><input id="s3dLQ" type="number" inputmode="numeric" min="1" value="1">' +
-      '<label>Dari level</label><select id="s3dLF"></select>' +
-      '<label>Ke level</label><select id="s3dLT"></select>',
-      function () {
-        var pid = document.getElementById('s3dL1').value;
-        var q = Number(document.getElementById('s3dLQ').value) || 0;
-        var f = document.getElementById('s3dLF').value, t = document.getElementById('s3dLT').value;
-        if (!pid) { toast('⚠️ Pilih barang dulu'); return; }
-        if (!f || !t || f === t) { toast('⚠️ Level asal dan tujuan harus berbeda'); return; }
-        jalankan(null, function () {
-          var r = G().pindahLevel(pid, rakId, Number(f), Number(t), q, 'Dari 3D');
-          return r && r.ok ? { pesan: (r.qty + ' pcs: L' + f + ' → L' + t) } : r;
-        });
+    var n = levelCount(rakId);
+    form('Pindah level dalam rak', 'Barang tetap di rak yang sama, hanya level yang berubah.',
+      [
+        { id: 's3dL1', label: 'Barang', html: '<select id="s3dL1">' + opsiProduk(rakId, 'rak') + '</select>', focus: false },
+        { id: 's3dLF', label: 'Dari level', html: '<select id="s3dLF"></select>', focus: false },
+        { id: 's3dLT', label: 'Ke level', html: '<select id="s3dLT"></select>', focus: false },
+        { id: 's3dLQ', label: 'Jumlah', html: '<input id="s3dLQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
+      ],
+      function (v) {
+        var q = Number(v.s3dLQ) || 0;
+        if (!v.s3dL1) return { ok: false, pesan: 'Pilih barang dulu' };
+        if (!v.s3dLF || !v.s3dLT || v.s3dLF === v.s3dLT) return { ok: false, pesan: 'Level asal dan tujuan harus berbeda' };
+        if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+        var ada = levelProduk(rakId, v.s3dL1).indexOf(Number(v.s3dLF)) >= 0;
+        if (!ada) return { ok: false, pesan: 'Barang ini tidak ada di level asal itu' };
+        if (qtyDiRak(rakId, v.s3dL1) < q) return { ok: false, pesan: 'Stok tidak cukup' };
+        var r = G().pindahLevel(v.s3dL1, rakId, Number(v.s3dLF), Number(v.s3dLT), q, 'Dari 3D');
+        return r && r.ok ? { pesan: r.qty + ' pcs: L' + v.s3dLF + ' → L' + v.s3dLT } : r;
+      }, 'Pindahkan');
+    /* samakan pilihan level dengan level tempat barang benar-benar ada */
+    setTimeout(function () {
+      var sel = document.getElementById('s3dL1'); if (!sel) return;
+      var f = document.getElementById('s3dLF');
+      var samakan = function () {
+        var lv = levelProduk(rakId, sel.value);
+        var t = document.getElementById('s3dLT');
+        /* "Dari level" = HANYA level tempat barang benar-benar ada (allow-list).
+           Kalau semua level ditampilkan, user bisa pilih level yang kosong lalu
+           GK.pindahLevel gagal — perlu 2 ketuk untuk hal yang harusnya 1. */
+        var asal = lv.map(String);
+        if (f) f.innerHTML = asal.length
+          ? asal.map(function (v) { return '<option value="' + v + '">L' + v + '</option>'; }).join('')
+          : '<option value="">— tidak ada —</option>';
+        var dipakai = f && f.value ? [Number(f.value)] : asal.map(Number);
+        if (t) t.innerHTML = opsiLevel(levelCount(rakId), dipakai);
+      };
+      if (sel.addEventListener) sel.addEventListener('change', samakan);
+      if (f && f.addEventListener) f.addEventListener('change', function () {
+        var t2 = document.getElementById('s3dLT');
+        if (t2) t2.innerHTML = opsiLevel(levelCount(rakId), f.value ? [Number(f.value)] : []);
       });
+      samakan();
+    }, 60);
   }
 
   /* ---------- 3. MASUK ---------- */
   function masuk(rakId) {
-    modal('Barang masuk ke rak',
-      '<label>Barang</label><select id="s3dIP">'+opsiProduk(rakId, false)+'</select>' +
-      '<label>Jumlah</label><input id="s3dIQ" type="number" inputmode="numeric" min="1" value="1">' +
-      '<label>Level</label><select id="s3dIL"></select>',
-      function () {
-        var pid = document.getElementById('s3dIP').value;
-        var q = Number(document.getElementById('s3dIQ').value) || 0;
-        var lv = Number(document.getElementById('s3dIL').value) || 1;
-        if (!pid) { toast('⚠️ Pilih barang dulu'); return; }
-        if (!q) { toast('⚠️ Jumlah harus lebih dari 0'); return; }
-        jalankan(null, function () {
-          var okA = G().izin ? G().izin('ubah', S.D.lokasi && S.D.lokasi.id) : true;
-          if (!okA) return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
-          G().mutasiTambah(pid, rakId, G().TIPE ? G().TIPE.MASUK : 'Masuk', q, '', 'Dari 3D', lv, '');
-          return { pesan: (q + ' pcs masuk ke L' + lv) };
-        });
-      });
-    isiLevelKosong(rakId);
-  }
-  function isiLevelKosong(rakId) {
-    var sel = document.getElementById('s3dIL');
-    if (!sel || !S.D) return;
-    var n = (S.D.rak.filter(function (r) { return r.id === rakId; })[0] || {}).level_count || 1;
-    var h = ''; for (var i = 1; i <= n; i++) h += '<option value="' + i + '">L' + i + '</option>';
-    sel.innerHTML = h;
+    var n = levelCount(rakId);
+    form('Barang masuk', 'Menambah stok ke level yang dipilih.',
+      [
+        { id: 's3dIP', label: 'Barang', html: '<select id="s3dIP">' + opsiProduk(rakId, 'semua') + '</select>' },
+        { id: 's3dIQ', label: 'Jumlah', html: '<input id="s3dIQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
+        { id: 's3dIL', label: 'Level', html: '<select id="s3dIL">' + opsiLevel(n) + '</select>' }
+      ],
+      function (v) {
+        var q = Number(v.s3dIQ) || 0;
+        if (!v.s3dIP) return { ok: false, pesan: 'Pilih barang dulu' };
+        if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+        var s = S();
+        if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
+          return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
+        G().mutasiTambahMasuk(v.s3dIP, rakId, Number(v.s3dIL) || 1, q, 'Dari 3D');
+        return { pesan: q + ' pcs masuk ke L' + (v.s3dIL || 1) };
+      }, 'Tambah');
   }
 
   /* ---------- 4. KELUAR ---------- */
   function keluar(rakId) {
-    modal('Barang keluar dari rak',
-      '<label>Barang</label><select id="s3dXP">'+opsiProduk(rakId, true)+'</select>' +
-      '<label>Jumlah</label><input id="s3dXQ" type="number" inputmode="numeric" min="1" value="1">' +
-      '<label>Sisa di rak</label><b id="s3dXS">—</b>' +
-      '<p class="hint">Level & kotak asal ikut berkurang. Dicatat sebagai mutasi keluar.</p>',
-      function () {
-        var pid = document.getElementById('s3dXP').value;
-        var q = Number(document.getElementById('s3dXQ').value) || 0;
-        if (!pid) { toast('⚠️ Pilih barang dulu'); return; }
-        jalankan(null, function () {
-          var okA = G().izin ? G().izin('ubah', S.D.lokasi && S.D.lokasi.id) : true;
-          if (!okA) return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
-          G().mutasiTambah(pid, rakId, G().TIPE ? G().TIPE.KELUAR : 'Keluar', q, '', 'Dari 3D');
-          return { pesan: (q + ' pcs keluar dari rak') };
-        });
-      });
-    var xp = document.getElementById('s3dXP'), xs = document.getElementById('s3dXS');
-    if (xp && xs) {
-      var tampil = function () { xs.textContent = qtyTersedia(rakId, xp.value) + ' pcs'; };
-      if (xp.addEventListener) xp.addEventListener('change', tampil);
-      tampil();
-    }
+    form('Barang keluar', 'Level & kotak asal ikut berkurang, dicatat sebagai mutasi keluar.',
+      [
+        { id: 's3dXP', label: 'Barang', html: '<select id="s3dXP">' + opsiProduk(rakId, 'rak') + '</select>' },
+        { id: 's3dXQ', label: 'Jumlah', html: '<input id="s3dXQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
+      ],
+      function (v) {
+        var q = Number(v.s3dXQ) || 0;
+        if (!v.s3dXP) return { ok: false, pesan: 'Pilih barang dulu' };
+        if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+        var s = S();
+        if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
+          return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
+        if (qtyDiRak(rakId, v.s3dXP) < q) return { ok: false, pesan: 'Stok tidak cukup' };
+        var r = G().mutasiTambah(v.s3dXP, rakId, G().TIPE.KELUAR, q, '', 'Dari 3D');
+        return r && r.ok === false ? r : { pesan: q + ' pcs keluar dari rak' };
+      }, 'Kurangi');
+    /* batasi jumlah maksimal = sisa di rak, diperbarui saat barang diganti */
+    setTimeout(function () {
+      var sel = document.getElementById('s3dXP'), q = document.getElementById('s3dXQ');
+      if (!sel || !sel.addEventListener) return;
+      var set = function () { if (q) q.max = Math.max(1, qtyDiRak(rakId, sel.value)); };
+      sel.addEventListener('change', set); set();
+    }, 60);
   }
 
-  /* ---------- 5. OPNAME ---------- */
+  /* ---------- 5. OPNAME (+1 fisik) ---------- */
   function opname(rakId) {
     var list = G().opnameList() || [];
-    var aktif = list.filter(function (o) { return o.status === 'jalan' || o.status === 'berjalan'; })[0];
+    var aktif = list.filter(function (o) { return o.status === 'jalan' || o.status === 'berjalan' || o.status === 'aktif'; })[0];
     if (!aktif) {
-      modal('Opname belum jalan',
-        '<p>Belum ada sesi opname yang sedang berjalan. Mulai dulu di menu <b>Opname</b>, lalu buka lagi rak ini.</p>' +
-        '<button type="button" data-aksi="nav-opname">Buka menu Opname</button>',
-        function (btn) {
-          if (btn && btn.getAttribute && btn.getAttribute('data-aksi') === 'nav-opname') {
-            tutup(); if (typeof pindahPage === 'function') pindahPage('opname');
-          }
-        });
+      /* modal app tidak bisa tombol inline-HTML onclick → pakai id + handler */
+      window.modal('Opname belum jalan',
+        '<div class="s3d-hint">Belum ada sesi opname yang sedang berjalan.</div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+        '<button type="button" class="btn-outline" style="flex:1" id="s3dBatal">Tutup</button>' +
+        '<button type="button" class="btn-primary" style="flex:1" id="s3dOpsi">Buka menu Opname</button></div>');
+      setTimeout(function () {
+        var b = document.getElementById('s3dBatal'), o = document.getElementById('s3dOpsi');
+        if (b) b.onclick = function () { window.tutupModal(); };
+        if (o) o.onclick = function () { window.tutupModal(); if (typeof window.pindahPage === 'function') window.pindahPage('opname'); };
+      }, 40);
       return;
     }
-    modal('Opname · ' + (aktif.nama || 'sesi berjalan'),
-      '<p class="hint">Ketuk +1 untuk menambah hitungan fisik satu per satu. Stok sistem ikut ditampilkan.</p>' +
-      '<label>Barang</label><select id="s3dOP">'+opsiProduk(rakId, true)+'</select>',
-      function (btn) {
-        if (btn && btn.classList && btn.classList.contains('s3dPlus1')) {
-          var pid = document.getElementById('s3dOP').value;
-          if (!pid) { toast('⚠️ Pilih barang dulu'); return; }
-          var sys = qtyTersedia(rakId, pid);
-          G().opnameItemTambahSatu(aktif.id, pid, rakId, sys, 'Dari 3D');
+    /* opname: +1 per ketuk, langsung tercatat — jadioperates via GK */
+    var daftar = (S().D.isi[rakId] || {});
+    var sudah = G().opnameItem(aktif.id).filter(function (x) { return x.rak_id === rakId; });
+    var html = '<div class="s3d-hint">Sesi: <b>' + esc(aktif.nama || 'berjalan') + '</b> · ketuk <b>+1</b> untuk menambah hitungan fisik satu per satu.</div>';
+    var seen = {};
+    Object.keys(daftar).forEach(function (lv) {
+      daftar[lv].forEach(function (p) {
+        var k = p.produk_id || p.sku;
+        if (seen[k]) return; seen[k] = 1;
+        var it = sudah.filter(function (x) { return x.produk_id === k; })[0];
+        html += '<div class="s3d-om"><span>' + esc(p.sku + ' · ' + p.nama) + '</span>' +
+          '<b>' + (it ? it.qty_fisik : 0) + '/' + num(qtyDiRak(rakId, k)) + '</b>' +
+          '<button type="button" class="btn-primary s3dPlus1" data-pid="' + esc(k) + '">+1</button></div>';
+      });
+    });
+    html += '<div style="display:flex;gap:8px;margin-top:10px">' +
+      '<button type="button" class="btn-outline" style="flex:1" id="s3dBatal">Tutup</button>' +
+      '<button type="button" class="btn-primary" style="flex:1" id="s3dOpsi">Buka menu Opname</button></div>';
+    if (!Object.keys(seen).length)
+      html = '<div class="s3d-hint">Rak ini kosong — tidak ada barang untuk diopname.</div>' + html;
+    window.modal('Opname · ' + (aktif.nama || 'berjalan'), html);
+    setTimeout(function () {
+      var b = document.getElementById('s3dBatal'), o = document.getElementById('s3dOpsi');
+      if (b) b.onclick = function () { window.tutupModal(); };
+      if (o) o.onclick = function () { window.tutupModal(); if (typeof window.pindahPage === 'function') window.pindahPage('opname'); };
+      Array.prototype.forEach.call(document.querySelectorAll('.s3dPlus1'), function (btn) {
+        btn.onclick = function () {
+          var pid = btn.getAttribute('data-pid');
+          G().opnameItemTambahSatu(aktif.id, pid, rakId, qtyDiRak(rakId, pid), 'Dari 3D');
+          window.tutupModal();
           toast('✅ +1 dicatat');
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
-          return;
-        }
-        tutup();
-        if (typeof pindahPage === 'function') pindahPage('opname');
-      }) &&
-      tambahTombolPlus1();
-  }
-  function tambahTombolPlus1() {
-    var f = document.getElementById('s3dModalFoot');
-    if (!f || f.querySelector('.s3dPlus1')) return;
-    var b = document.createElement('button');
-    b.type = 'button'; b.className = 's3dPlus1 utama'; b.textContent = '+1 fisik';
-    f.appendChild(b);
+        };
+      });
+    }, 40);
   }
 
-  /* ---------- 6. NAVIGASI KE MENU ---------- */
-  function navPeta(rakId) { tutup(); if (typeof pindahPage === 'function') pindahPage('peta'); }
+  /* ---------- 6. NAVIGASI ---------- */
+  function navKe(hal) {
+    window.tutupModal();
+    if (typeof window.pindahPage === 'function') window.pindahPage(hal);
+    return 'tutup';
+  }
 
   var PETA = {
     'pindah': pindahRak, 'level': pindahLevel, 'masuk': masuk,
-    'keluar': keluar, 'opname': opname, 'peta': navPeta
+    'keluar': keluar, 'opname': opname,
+    'peta': function () { return navKe('peta'); },
+    'form-pindah': function () { return navKe('pindah'); },
+    'form-opname': function () { return navKe('opname'); }
   };
 
-  window.Scene3DOps = { buka: function (aksi, rakId) { if (PETA[aksi]) PETA[aksi](rakId); }, tutup: tutup };
+  window.Scene3DOps = {
+    buka: function (aksi, rakId) {
+      var f = PETA[aksi];
+      if (!f) return false;
+      if (typeof window.modal !== 'function' || !adaGK()) return false;
+      f(rakId);
+      return true;
+    }
+  };
 })();

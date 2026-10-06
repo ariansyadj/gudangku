@@ -1124,7 +1124,8 @@
       /* kalau cabang aktif berubah → bangun ulang scene */
       var lok = S.D && S.D.lokasi ? S.D.lokasi.id : null;
       var lokNow = (GK.getLokasiAktif && GK.getLokasiAktif()) || lok;
-      if (!S.ok || !S.root || lokNow !== lok) {
+      if (!S.ok || !S.root || lokNow !== lok || S.pending) {
+        S.pending = false;
         if (!bangunUlang()) return;
       } else {
         doResize();
@@ -1146,8 +1147,17 @@
       return bangunUlang();
     },
     setJam: function (v) { setJam(v); },
+    /* segarkan isi 3D setelah data berubah dari mana pun (menu, scanner, 3D) */
+    perbarui: function () { return perbarui(); },
+    /* buka 3D lalu kamera fokus ke satu rak (dipakai menu Peta / Laporan) */
+    fokus: function (rakId) {
+      API.buka();
+      showRak(rakId);
+      focusRak(rakId);
+      return true;
+    },
     /* untuk uji headless */
-    _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus
+    _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui
   };
   window.Scene3D = API;
 
@@ -1218,6 +1228,17 @@
     /* ketuk barang di panel isi rak → sorot kubusnya di 3D */
     var body = $('s3dBody');
     if (body) {
+      /* 1) tombol aksi rak (pindah/level/masuk/keluar/opname/peta) */
+      body.addEventListener('click', function (e) {
+        var a = e.target.closest ? e.target.closest('[data-aksi]') : null;
+        if (!a) return;
+        var aksi = a.getAttribute('data-aksi');
+        var rakId = a.getAttribute('data-rak') || S.sel;
+        if (!rakId) return;
+        e.stopPropagation();
+        if (window.Scene3DOps && window.Scene3DOps.buka) window.Scene3DOps.buka(aksi, rakId);
+      });
+      /* 2) ketuk barang → sorot di 3D */
       body.addEventListener('click', function (e) {
         var t = e.target.closest ? e.target.closest('.brg') : null;
         if (!t) return;
