@@ -57,7 +57,7 @@
     ok: false, gagal: null, aktif: false, running: false,
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
-    omSesi: null, omItem: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
+    omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
     sel: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
@@ -593,6 +593,23 @@
       t.position.set(cx, 0.05, cz);
       t.rotation.set(-Math.PI / 2, 0, 0);
       g.add(t);
+
+      /* ---- GAUGE PROGRES OPNAME (hanya saat ada sesi berjalan) ----
+         Panjang bar = persentase zone yang sudah dihitung. Warna:
+         hijau = semua cocok, kuning = masih ada belum dihitung, merah = selisih. */
+      var pg = zonaProgres(zn.id);
+      if (pg) {
+        var lebarBar = halfW * 1.6, tinggiBar = 0.22;
+        g.add(box(lebarBar, 0.04, tinggiBar, '#10161f', cx, 0.09, cz + halfD - 0.55));
+        var isiW = Math.max(0.05, lebarBar * pg.persen / 100);
+        var wBar = pg.selisih > 0 ? '#e5484d' : (pg.persen >= 100 ? '#3ddc84' : '#f5b342');
+        g.add(box(isiW, 0.05, tinggiBar * 0.72, wBar, cx - lebarBar / 2 + isiW / 2, 0.12, cz + halfD - 0.55));
+        var lbl = teksPapan(pg.persen + '% · ' + pg.sudah + '/' + pg.total, 1.9, 0.42,
+          { px: 256, fg: '#ffffff', bg: wBar, font: 'Arial, sans-serif', skala: 0.4 });
+        lbl.rotation.set(-Math.PI / 2, 0, 0);
+        lbl.position.set(cx + lebarBar / 2 + 1.3, 0.06, cz + halfD - 0.55);
+        g.add(lbl);
+      }
     });
 
     /* ================= JALUR (gangway) tipis ================= */
@@ -867,14 +884,22 @@
   /* Ambil sesi opname yang sedang berjalan + semua hitungannya (untuk warna kubus).
      Status di store = 'Berjalan' (kapital B). Gagal baca = tidak ada sesi. */
   function muatOpname() {
-    S.omSesi = null; S.omItem = [];
+    S.omSesi = null; S.omItem = []; S.omZona = [];
     try {
       var list = (GK.opnameList && GK.opnameList()) || [];
       var s = list.filter(function (o) { return o.status === 'Berjalan'; })[0];
       if (!s) return;
       S.omSesi = s;
       S.omItem = (GK.opnameItem && GK.opnameItem(s.id)) || [];
-    } catch (e) { S.omSesi = null; S.omItem = []; }
+      /* opnameProgres() mengembalikan {zona:[], total, persen} — scene butuh array */
+      if (GK.opnameProgres) { var pg = GK.opnameProgres(s.id); S.omZona = (pg && pg.zona) || []; }
+    } catch (e) { S.omSesi = null; S.omItem = []; S.omZona = []; }
+  }
+  /* persen progres satu zona (untuk gauge di lantai & legenda) */
+  function zonaProgres(zonaId) {
+    var z = (S.omZona || []).filter(function (x) { return x.zona_id === zonaId; })[0];
+    if (!z || !z.total) return null;
+    return { persen: Math.round(100 * z.sudah / z.total), sudah: z.sudah, total: z.total, cocok: z.cocok, selisih: z.selisih };
   }
 
   /* ============================================================
@@ -939,12 +964,18 @@
         d.className = 'lg';
         d.setAttribute('data-zona', zn.id);
         d.title = 'Ketuk untuk menyaring zona ini';
+        var pg = zonaProgres(zn.id);
+        var ket = rs.length + ' rak / ' + lv + ' L';
+        if (S.omSesi && pg) ket += ' · ✓' + pg.persen + '%';
         d.innerHTML = '<i style="background:' + zonaWarna(zn.kode, zi) + '"></i>' +
-          esc(zn.kode + ' · ' + zn.nama) + '<b>' + rs.length + ' rak / ' + lv + ' L</b>';
+          esc(zn.kode + ' · ' + zn.nama) + '<b>' + ket + '</b>';
         ll.appendChild(d);
       });
     }
-    showRak(null);
+    /* JANGAN showRak(null): hud() jalan setiap build, dan build bisa selesai
+       SETELAH fokus rak (mis. hasil scan) — panel jadi kosong lagi.
+       Tampilkan sesuai rak yang sedang terpilih. */
+    showRak(S.sel);
   }
 
   /* ============================================================
@@ -1491,6 +1522,16 @@
     },
     setJam: function (v) { setJam(v); },
     filterZona: function (z) { return setFilterZona(z); },
+    /* mulai sesi opname bercakupan satu zona, lalu alihkan ke 3D */
+    opnameZona: function (zonaId) {
+      if (!zonaId) return null;
+      var z = (S.D.zona || []).filter(function (x) { return x.id === zonaId; })[0];
+      var o = GK.opnameMulai((S.D.lokasi || {}).id, 'Zona ' + (z ? z.kode + ' · ' + z.nama : zonaId), 'Dari 3D', zonaId);
+      if (S.omSesi) S.omSesi = null;
+      perbarui();
+      return o;
+    },
+    progresZona: function () { return S.omZona || []; },
     filterAktif: function () { return S.filterZona; },
     /* segarkan isi 3D setelah data berubah dari mana pun (menu, scanner, 3D) */
     perbarui: function () { return perbarui(); },

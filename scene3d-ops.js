@@ -396,17 +396,48 @@
 
     /* --- belum ada sesi: tawarkan mulai sesi bercakupan rak ini --- */
     if (!aktif) {
+      var zona = (S().D.zona || []).filter(function (z) {
+        return (S().D.rak || []).some(function (x) { return x.id === rakId && x.zona_id === z.id; });
+      })[0];
       window.modal('Mulai Opname — ' + label,
-        '<div class="s3d-hint">Belum ada sesi opname berjalan. Mulai sesi yang difokuskan ke rak ini; ' +
-        'sesi tetap bisa dilanjutkan di menu Opname dan berlaku untuk seluruh lokasi.</div>' +
-        '<div style="font-size:13px;margin:0 0 6px">Cakupan: <b>Rak ' + esc(label) + '</b></div>' +
-        tombolTiga('Mulai Sesi'));
+        '<div class="s3d-hint">Belum ada sesi opname berjalan. Sesi bisa difokuskan ke satu rak ' +
+        'atau satu zona (lebih cepat untuk opname sebagian gudang), dan tetap bisa dilanjutkan di menu Opname.</div>' +
+        '<div style="font-size:13px;margin:0 0 6px">Cakupan:</div>' +
+        '<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">' +
+        (zona ? '<button type="button" class="btn-mini" data-cak="zona" data-zona="' + esc(zona.id) + '">' +
+          'Zona ' + esc(zona.kode) + '</button>' : '') +
+        '<button type="button" class="btn-mini" data-cak="rak" data-zona="">Rak ini saja</button>' +
+        '<button type="button" class="btn-mini" data-cak="semua" data-zona="">Semua lokasi</button>' +
+        '</div>' + tombolTiga('Mulai Sesi'));
+      var pilih = { cakupan: 'rak', zona: '' };
       var mulai = function () {
         var lok = (S().D.lokasi || {}).id || G().getLokasiAktif();
-        var o = G().opnameMulai(lok, 'Rak ' + label, 'Mulai dari 3D');
-        toast('✅ Sesi ' + o.kode + ' dibuat');
-        tampilOpname(rakId, o);
+        var o, ket;
+        if (pilih.cakupan === 'zona' && pilih.zona) {
+          var z = (S().D.zona || []).filter(function (x) { return x.id === pilih.zona; })[0];
+          ket = 'Zona ' + (z ? z.kode + ' · ' + z.nama : pilih.zona);
+          o = window.Scene3D && Scene3D.opnameZona ? Scene3D.opnameZona(pilih.zona)
+            : G().opnameMulai(lok, ket, 'Mulai dari 3D', pilih.zona);
+        } else if (pilih.cakupan === 'semua') {
+          ket = 'Semua'; o = G().opnameMulai(lok, ket, 'Mulai dari 3D', '');
+        } else {
+          ket = 'Rak ' + label; o = G().opnameMulai(lok, ket, 'Mulai dari 3D', rakId);
+        }
+        toast('✅ Sesi ' + o.kode + ' — ' + ket);
+        setTimeout(function () { tampilOpname(rakId, o); }, 40);
       };
+      setTimeout(function () {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-cak]'), function (b) {
+          b.onclick = function () {
+            pilih.cakupan = b.getAttribute('data-cak');
+            pilih.zona = b.getAttribute('data-zona') || '';
+            Array.prototype.forEach.call(document.querySelectorAll('[data-cak]'), function (x) { x.classList.toggle('aktif', x === b); });
+            var u = document.getElementById('s3dUtama');
+            if (u) u.textContent = 'Mulai: ' + (pilih.cakupan === 'zona' ? 'Zona' : pilih.cakupan === 'semua' ? 'Semua' : 'Rak ini');
+          };
+          if (b.getAttribute('data-cak') === 'rak') b.classList.add('aktif');
+        });
+      }, 45);
       pasangTiga(mulai);
       return;
     }

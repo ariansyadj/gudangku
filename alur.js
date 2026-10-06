@@ -26,10 +26,14 @@
   /* ============================================================
      1. DOCK SCAN GLOBAL
      ============================================================ */
+  /* WAJIB cek id NYATA di index.html — dulu dipakai '#mskProduk',
+     '#trfScan', '#petakanScan' yang tidak pernah ada → dock tidak pernah
+     mengarah ke halaman itu. */
   var SCAN_TARGET = {
-    home: '#scanCepat', scan: '#scanUtama', masuk: '#mskProduk',
-    keluar: '#keluarProduk', pindah: '#pdScanRak', transfer: '#trfScan',
-    opname: '#opnameScanBarang', peta: '#petakanScan', produk: '#pkCari'
+    home: '#scanCepat', scan: '#scanUtama',
+    masuk: '#masukScanRak', keluar: '#keluarScanRak',
+    pindah: '#pdScanRak', opname: '#opnameScanBarang',
+    peta: '#pkScanRak', '3d': '#s3dCari'
   };
   function pasangDock() {
     if (document.getElementById('scanDock')) return;
@@ -56,7 +60,8 @@
     var dock = document.getElementById('scanDock');
     if (!dock) return;
     dock.classList.add('tampil');
-    dock.classList.toggle('ada-tujuan', !!document.querySelector(SCAN_TARGET[halamanAktif()] || ''));
+    var sel = SCAN_TARGET[halamanAktif()] || '';
+    dock.classList.toggle('ada-tujuan', !!(sel && document.querySelector(sel)));
   }
   /* Enter dari scanner diarahkan ke dock, lalu dock meneruskan ke halaman aktif */
   function pasangEnterGlobal() {
@@ -75,16 +80,31 @@
       t.value = '';
     }, true);
   }
+  /* SKU/barcode/nama → produk, lalu fokuskan 3D ke rak-nya */
+  function fokuskanDariSKU(teks) {
+    var g = G(); if (!g) return;
+    var ket = String(teks || '').trim().toLowerCase();
+    if (!ket) return;
+    var prod = (g.produkList() || []).filter(function (p) {
+      return String(p.sku || '').toLowerCase() === ket || String(p.barcode || '') === teks ||
+        String(p.nama || '').toLowerCase().indexOf(ket) >= 0;
+    })[0];
+    if (prod) fokuskanRak(prod.id);
+  }
+
   function kirimScan(teks) {
     var t = String(teks || '').trim();
     if (!t) return;
-    var target = document.querySelector(SCAN_TARGET[halamanAktif()] || '');
+    var sel = SCAN_TARGET[halamanAktif()] || '';
+    var target = sel ? document.querySelector(sel) : null;
     if (target) {
       target.value = t;
       target.dispatchEvent(new Event('input'));
       var btn = target.parentNode && target.parentNode.querySelector('.btn-scan, button');
       if (btn) btn.click();
       target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      /* Di halaman 3D, scan juga harus memindahkan kamera ke rak barang itu. */
+      if (halamanAktif() === '3d') fokuskanDariSKU(t);
       return;
     }
     /* fallback: cari produk di seluruh data lalu buka halaman Cari */
@@ -103,7 +123,48 @@
       var b = document.getElementById('btnScanUtama');
       if (b) b.click();
     }
+    fokuskanRak(prod.id);
   }
+
+  /* Saran #8: hasil scan langsung membawa 3D ke rak barang itu.
+     Hanya kalau halaman 3D sedang aktif — kalau tidak, cukup simpan
+     "rak terakhir hasil scan" supaya 3D bisa langsung ke sana saat dibuka. */
+  var RAK_TERAKHIR = null;
+  function fokuskanRak(produkId) {
+    var g = G(); if (!g) return;
+    /* PREFERRED: rak di lokasi yang sedang aktif. Satu produk bisa ada di
+       beberapa cabang; tanpa prioritas ini kamera melompat ke cabang lain. */
+    var rakIds = [], dipunyai = {};
+    (g.posisiProduk ? g.posisiProduk(produkId) : []).forEach(function (p) {
+      if (!dipunyai[p.rak_id]) { dipunyai[p.rak_id] = 1; rakIds.push(p.rak_id); }
+    });
+    if (!rakIds.length) return;
+    var diLokasiIni = rakIds.filter(function (rid) {
+      var l = g.lokasiDariRak ? g.lokasiDariRak(rid) : null;
+      return !l || l === g.getLokasiAktif();
+    });
+    var id = (diLokasiIni[0] || rakIds[0]);
+    if (window.Scene3D && Scene3D._S && Scene3D._S.rak && !Scene3D._S.rak[id]) {
+      /* rak itu di luar scene yang tampil — cari yang memang sedang ada */
+      var ada = rakIds.filter(function (rid) { return !!Scene3D._S.rak[rid]; });
+      if (!ada.length) return;
+      id = ada[0];
+    }
+    RAK_TERAKHIR = id;
+    if (!(document.querySelector('#page-3d.active') && window.Scene3D && Scene3D.fokus)) return;
+    var terapkan = function () {
+      if (!document.querySelector('#page-3d.active')) return;
+      Scene3D.fokus(id);
+      toast('🎯 3D: ' + (g.rakLengkap ? g.rakLengkap(id).label : id));
+    };
+    terapkan();
+    /* Scene3D baru selesai build setelah logo/gambar dimuat; build() memanggil
+       showRak(null) yang ME-NULL-KAN pilihan. Jadi terapkan sekali lagi
+       setelah scene stabil. */
+    setTimeout(terapkan, 350);
+    setTimeout(terapkan, 900);
+  }
+  function rakTerakhir() { return RAK_TERAKHIR; }
 
   /* ============================================================
      2. UNDO
@@ -169,14 +230,28 @@
      4. KAPASITAS LEVEL
      ============================================================ */
   var KAPASITAS_LEVEL = 120;
+  /* Baca dari store (Pengaturan) kalau tersedia; 0 = batas dimatikan. */
+  function refreshKapasitas() {
+    var g = G();
+    KAPASITAS_LEVEL = g && g.kapasitasLevel ? g.kapasitasLevel() : 120;
+    return KAPASITAS_LEVEL;
+  }
   function isiLevel(rakId, level) {
     var g = G(); if (!g || !rakId || !level) return 0;
     var per = (g.posisiDiRak ? g.posisiDiRak(rakId) : []).filter(function (p) { return Number(p.level) === Number(level); });
     return per.reduce(function (s, p) { return s + (Number(p.qty) || 0); }, 0);
   }
-  function levelPenuh(rakId, level) { return isiLevel(rakId, level) >= KAPASITAS_LEVEL; }
+  /* 0 = batas dimatikan → level tidak pernah dianggap penuh */
+  function levelPenuh(rakId, level) {
+    if (!KAPASITAS_LEVEL) return false;
+    return isiLevel(rakId, level) >= KAPASITAS_LEVEL;
+  }
   function pasangPemantau() {
-    var PASANGAN = [{ rak: '#mskRak', level: '#mskLevel' }, { rak: '#lvRak', level: '#lvTujuan' }];
+    var PASANGAN = [
+    { rak: '#masukRak', level: '#masukLevel' },
+    { rak: '#lvRak', level: '#lvTujuan' },
+    { rak: '#keluarRak', level: null }
+  ];
     setInterval(function () {
       PASANGAN.forEach(function (p) {
         var r = document.querySelector(p.rak), l = document.querySelector(p.level);
@@ -186,8 +261,11 @@
         if (!host) return;
         var tag = host.querySelector('.s3d-kap');
         if (!tag) { tag = document.createElement('div'); tag.className = 's3d-kap'; host.appendChild(tag); }
-        tag.textContent = 'L' + l.value + ' terisi ' + q + '/' + KAPASITAS_LEVEL + (q >= KAPASITAS_LEVEL ? ' — PENUH' : '');
-        tag.className = 's3d-kap' + (q >= KAPASITAS_LEVEL ? ' penuh' : '');
+        var penuh = !!KAPASITAS_LEVEL && q >= KAPASITAS_LEVEL;
+        tag.textContent = KAPASITAS_LEVEL
+          ? 'L' + l.value + ' terisi ' + q + '/' + KAPASITAS_LEVEL + (penuh ? ' — PENUH' : '')
+          : 'L' + l.value + ' terisi ' + q;
+        tag.className = 's3d-kap' + (penuh ? ' penuh' : '');
       });
     }, 1200);
   }
@@ -196,6 +274,7 @@
      BOOT
      ============================================================ */
   function boot() {
+    refreshKapasitas();
     pasangDock();
     pasangEnterGlobal();
     fokuskanDock();
@@ -219,6 +298,9 @@
     riwayatBarang: riwayatBarang,
     isiLevel: isiLevel, levelPenuh: levelPenuh, KAPASITAS_LEVEL: KAPASITAS_LEVEL,
     kirimScan: kirimScan, pasang: boot,
+    rakTerakhir: rakTerakhir, fokuskanRak: fokuskanRak,
+    pingKapasitas: function () { refreshKapasitas(); return KAPASITAS_LEVEL; },
+    kapasitas: function () { return KAPASITAS_LEVEL; },
     jumlahUndo: function () { return undoStack.length; }
   };
 

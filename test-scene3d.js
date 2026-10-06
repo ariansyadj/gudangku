@@ -67,6 +67,7 @@ function mkEl(tag) {
   e.classList.contains = (c) => e.classList._s.has(c);
   return e;
 }
+const dokCak = [];
 const IDS = ['s3dStage', 's3dBoot', 's3dTop', 's3dLokasi', 's3dJam', 's3dJamLabel', 's3dMenu', 's3dStats',
   's3dRak', 's3dLevel', 's3dSku', 's3dPcs', 's3dIsi', 's3dCari', 's3dHits', 's3dClear',
   's3dLegend', 's3dPanel', 's3dDetail', 's3dTitle', 's3dTag', 's3dBody', 's3dCtrls', 'page-3d'];
@@ -80,7 +81,32 @@ const doc = {
   getElementById: id => els[id] || null,
   createElement: t => (t === 'canvas' ? mkCanvas() : mkEl(t)),
   querySelector: s => (s === '.page.active' ? els['page-3d'] : mkEl('div')),
-  querySelectorAll: () => [], addEventListener(t, f) { doc._dom = doc._dom || {}; doc._dom[t] = f; },
+  /* selector matcher sederhana: #id, .class, [attr="v"], dan kombinasi */
+  querySelectorAll: function (sel) {
+    sel = String(sel || '');
+    if (!sel) return [];
+    var attrNilai = /\[([\w-]+)="([^"]*)"\]/.exec(sel);
+    var attrAda = /\[([\w-]+)\]/.exec(sel);
+    var id = /#([\w-]+)/.exec(sel);
+    var cls = /\.([\w-]+)/.exec(sel);
+    var kandidat = Object.keys(els).map(function (k) { return els[k]; })
+      .filter(function (e) { return e && e.className !== undefined; });
+    if (attrNilai || attrAda) {
+      kandidat = dokCak.concat(kandidat);
+      var nama = attrNilai ? attrNilai[1] : attrAda[1];
+      var nilai = attrNilai ? attrNilai[2] : null;
+      return kandidat.filter(function (e) {
+        if (!e.getAttribute) return false;
+        var v = e.getAttribute(nama);
+        if (v === null || v === undefined) return false;
+        return nilai === null ? true : v === nilai;
+      });
+    }
+    if (id) return kandidat.filter(function (e) { return e.id === id[1]; });
+    if (cls) return kandidat.filter(function (e) { return String(e.className).indexOf(cls[1]) >= 0; });
+    return [];
+  },
+  addEventListener(t, f) { doc._dom = doc._dom || {}; doc._dom[t] = f; },
   body, documentElement: mkEl('html'),
   /* app harus berhenti render saat halaman disembunyikan (hemat baterai) */
   hidden: false
@@ -198,7 +224,7 @@ const GK = {
     return { item: it, baru: false };
   },
   opnameItemHapus: (ids) => { GK._itemOpname = GK._itemOpname.filter(x => (ids || []).indexOf(x.id) < 0); },
-  opnameMulai: (lokId, cakupan) => { const o = { id: 'OP1', kode: 'OPN-2026-001', lokasi_id: lokId, cakupan, status: 'Berjalan' }; GK._sesiOpname = [o]; return o; },
+  opnameMulai: (lokId, cakupan, ket, cakupan_id) => { const o = { id: 'OP1', kode: 'OPN-2026-001', lokasi_id: lokId, cakupan, cakupan_id: cakupan_id || '', keterangan: ket || '', status: 'Berjalan' }; GK._sesiOpname = [o]; return o; },
   petaRak: (id) => {
     const zids = zona.filter(z => z.lokasi_id === id).map(z => z.id);
     return rak.filter(r => zids.includes(r.zona_id)).map(r => {
@@ -251,6 +277,19 @@ function parseForm(html) {
   while ((m = inpRe.exec(html))) { const el = mkEl('input'); el.id = m[1]; el.value = m[2]; els[m[1]] = el; }
   const btnRe = /<button[^>]*id="([^"]+)"/g;
   while ((m = btnRe.exec(html))) { const el = mkEl('button'); el.id = m[1]; els[m[1]] = el; }
+  /* tombol ber-atribut (mis. data-cak="zona") → daftarkan agar bisa diuji */
+  const attrRe = /<button([^>]*)data-cak="([^"]+)"([^>]*)>/g;
+  dokCak.length = 0;
+  while ((m = attrRe.exec(html))) {
+    /* WAJIB: salin ke const — kalau closure memakai m langsung,
+       isinya akan berubah di iterasi berikutnya (bug klasik). */
+    const bakuan = m[1], cak = m[2], ekor = m[3];
+    const zona = (/data-zona="([^"]*)"/.exec(bakuan + ekor) || [])[1] || '';
+    const el = mkEl('button');
+    el.className = '';
+    el.getAttribute = (k) => (k === 'data-cak' ? cak : k === 'data-zona' ? zona : '');
+    dokCak.push(el);
+  }
 }
 const sandbox = Object.assign(win, {
   THREE, GK, console, JSON, Math, Date, Object, Array, String, Number, parseInt, parseFloat, isNaN,
@@ -460,6 +499,22 @@ if (!fatal) {
      Dulu tombol "nav-pindah" tidak ada di PETA → klik diam-diam tidak
      melakukan apa pun, dan tidak ada error yang terlihat. */
   ok(Array.isArray(sandbox.Scene3DOps.aksi), 'Scene3DOps.aksi mendaftarkan daftar aksi');
+
+  /* REGRESSION: dock scan harus punya target untuk SETIAP halaman yang punya
+     kolom scan. Dulu dipakai id yang tidak pernah ada di index.html
+     (#mskProduk, #trfScan, #petakanScan) → dock diam-diam tidak mengarah. */
+  const fsIdx = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
+  const alurSrc = fs.readFileSync(path.join(DIR, 'alur.js'), 'utf8');
+  const petaScan = (alurSrc.match(/var SCAN_TARGET = \{[\s\S]*?\};/) || [''])[0];
+  const targets = (petaScan.match(/'#[\w]+'/g) || []).map((x) => x.slice(2, -1));
+  ok(targets.length >= 8, 'SCAN_TARGET punya >= 8 halaman (' + targets.length + ')');
+  targets.forEach((sel) => {
+    const id = sel.replace(/^'#/, '').replace(/'$/, '');   /* "'#x'" -> "x" */
+    ok(fsIdx.indexOf('id="' + id + '"') >= 0, 'target dock ' + sel + ' ada di index.html');
+  });
+  ['#masukRak', '#masukLevel', '#keluarRak', '#lvRak', '#lvTujuan'].forEach((sel) => {
+    ok(fsIdx.indexOf('id="' + sel.slice(1) + '"') >= 0, 'target kapasitas "' + sel + '" ada di index.html');
+  });
   AKSI.forEach((a) => {
     ok(sandbox.Scene3DOps.aksi.indexOf(a) >= 0, 'aksi "' + a + '" terdaftar di Scene3DOps');
   });
@@ -536,12 +591,20 @@ if (!fatal) {
   ok(!!doc.getElementById('s3dUtama'), 'opname tanpa sesi -> tombol "Mulai Sesi" ditawarkan');
   ok(/Mulai Sesi/.test(els.modalBody.innerHTML), 'modal menawarkan mulai sesi bercakupan rak');
   const rakLabel = S.D.rak.filter((r) => r.id === rakIsi.id)[0].kode;
-  ok(els.modalBody.innerHTML.indexOf('Rak ' + rakLabel) >= 0, 'cakupan sesi dicantumkan (' + rakLabel + ')');
-
-  /* mulai sesi -> harus ketemu lagi (uji kapitalisasi 'Berjalan') */
+  /* modal menawarkan 3 cakupan: zona / rak ini / semua lokasi */
+  ok(/data-cak="zona"/.test(els.modalBody.innerHTML), 'opsi cakupan: zona tersedia');
+  ok(/data-cak="rak"/.test(els.modalBody.innerHTML), 'opsi cakupan: rak ini tersedia');
+  ok(/data-cak="semua"/.test(els.modalBody.innerHTML), 'opsi cakupan: semua lokasi tersedia');
+  const btnRak = dokCak.filter((b) => b.getAttribute('data-cak') === 'rak')[0];
+  ok(btnRak && btnRak.classList.contains('aktif'), 'cakupan default = rak ini');
+  /* starting the session must record cakupan + cakupan_id */
+  fatal = null;
+  dokCak.filter((b) => b.getAttribute('data-cak') === 'zona')[0].onclick();
   doc.getElementById('s3dUtama').onclick();
-  ok(GK._sesiOpname.length === 1, 'sesi opname dibuat dari 3D');
-  ok(GK._sesiOpname[0].cakupan.indexOf('Rak ' + rakLabel) === 0, 'sesi bercakupan rak tsb: ' + GK._sesiOpname[0].cakupan);
+
+  ok(GK._sesiOpname.length === 1, 'sesi opname dibuat dari 3D (cakupan zona)');
+  ok(GK._sesiOpname[0].cakupan.indexOf('Zona') === 0 && GK._sesiOpname[0].cakupan_id,
+    'sesi bercakupan zona: ' + GK._sesiOpname[0].cakupan);
   ok(/Layar Hitung/.test(els.modalBody.innerHTML), 'setelah mulai -> tombol "Layar Hitung" muncul');
   ok(/opname\.\.\./.test('') || els.modalBody.innerHTML.indexOf('+1') >= 0, 'daftar barang punya tombol +1');
 

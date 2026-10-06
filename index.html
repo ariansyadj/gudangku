@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=94">
-<link rel="stylesheet" href="scene3d.css?v=94">
+<link rel="stylesheet" href="style.css?v=97">
+<link rel="stylesheet" href="scene3d.css?v=97">
 </head>
 <body>
 
@@ -796,6 +796,17 @@
       <button class="btn-danger" id="btnLogout">🚪 Keluar (Logout)</button>
     </div>
     <div class="card">
+      <div class="card-head"><h2>📐 Aturan Gudang</h2></div>
+      <label>Kapasitas per Level <span class="opsional">pcs</span></label>
+      <input type="number" id="setKapasitasLevel" inputmode="numeric" min="1" step="1">
+      <p class="hint">Level yang sudah mencapai angka ini ditandai <b>PENUH</b> di menu Masuk dan
+        di 3D, dan barang baru tidak bisa masuk ke level tersebut tanpa pindah level dulu.
+        <br>Isi <b>0</b> atau kosong = batas dimatikan (rak jadi setinggi yang bisa).</p>
+      <button class="btn-primary" id="btnSimpanKapasitas">Simpan Kapasitas</button>
+      <hr style="border:0;border-top:1px solid var(--garis);margin:14px 0">
+      <div class="info-box" id="setInfoKapasitas"></div>
+    </div>
+    <div class="card">
       <div class="card-head"><h2>Data</h2></div>
       <button class="btn-outline" id="btnIsiContoh">🧪 Isi Data Contoh (KWSN)</button>
       <button class="btn-outline" id="btnEksporData">⬇ Ekspor Semua Data (JSON)</button>
@@ -874,18 +885,18 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=94"></script>
-<script src="xlsx-baca.js?v=94"></script>
-<script src="barcode.js?v=94"></script>
-<script src="suara.js?v=94"></script>
-<script src="qr.js?v=94"></script>
-<script src="store.js?v=94"></script>
-<script src="lib/three.min.js?v=94"></script>
-<script src="lib/OrbitControls.js?v=94"></script>
-<script src="gambar/logo-inox-data.js?v=94"></script>
-<script src="scene3d.js?v=94"></script>
-<script src="scene3d-ops.js?v=94"></script>
-<script src="alur.js?v=94"></script>
-<script src="app.js?v=94"></script>
+<script src="xlsx.js?v=97"></script>
+<script src="xlsx-baca.js?v=97"></script>
+<script src="barcode.js?v=97"></script>
+<script src="suara.js?v=97"></script>
+<script src="qr.js?v=97"></script>
+<script src="store.js?v=97"></script>
+<script src="lib/three.min.js?v=97"></script>
+<script src="lib/OrbitControls.js?v=97"></script>
+<script src="gambar/logo-inox-data.js?v=97"></script>
+<script src="scene3d.js?v=97"></script>
+<script src="scene3d-ops.js?v=97"></script>
+<script src="alur.js?v=97"></script>
+<script src="app.js?v=97"></script>
 </body>
 </html>

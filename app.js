@@ -450,7 +450,7 @@ function renderOpname() {
             <div class="item-judul">${esc(o.kode)}</div>
             <span class="badge badge-kuning">Berjalan</span>
           </div>
-          <div class="item-sub">${esc(lok ? lok.kode + ' · ' + lok.nama : '?')} · ${jml} item dihitung</div>
+          <div class="item-sub">${esc(lok ? lok.kode + ' · ' + lok.nama : '?')} · ${esc(o.cakupan || 'Semua')} · ${jml} item dihitung</div>
           <button class="btn-mini" style="margin-top:8px" onclick="bukaKerjaOpname('${o.id}')">▶ Lanjut Hitung</button>
           <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="tutupOpname('${o.id}')">✓ Tutup Sesi</button>
         </div>`;
@@ -475,13 +475,23 @@ function renderOpname() {
     : '<div class="empty">Belum ada sesi selesai.</div>';
 }
 
-function mulaiOpname() {
+function mulaiOpname(zonaId, rakId) {
   const lokId = GK.getLokasiAktif() || (GK.lokasiList()[0] || {}).id;
   if (!lokId) { toast('Buat lokasi dulu di Master Rak'); return; }
-  const o = GK.opnameMulai(lokId, 'Semua', '');
-  toast('Sesi ' + o.kode + ' dibuat');
+  let cakupan = 'Semua', cakupanId = '';
+  if (rakId) {
+    const r = (GK.rakList() || []).find(x => x.id === rakId);
+    const lab = r ? (GK.rakLengkap(rakId).label + ' · ' + r.kode) : rakId;
+    cakupan = 'Rak ' + lab; cakupanId = rakId;
+  } else if (zonaId) {
+    const z = (GK.zonaList(lokId) || []).find(x => x.id === zonaId);
+    cakupan = 'Zona ' + (z ? z.kode + ' · ' + z.nama : zonaId); cakupanId = zonaId;
+  }
+  const o = GK.opnameMulai(lokId, cakupan, '', cakupanId);
+  toast('Sesi ' + o.kode + ' dibuat — ' + cakupan);
   bukaKerjaOpname(o.id);
   renderOpname();
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
 }
 
 function bukaKerjaOpname(id) {
@@ -3129,6 +3139,41 @@ function renderPengaturan() {
       info.innerHTML = 'Belum masuk.';
     }
   }
+  const kap = $('#setKapasitasLevel');
+  if (kap) kap.value = GK.kapasitasLevel ? GK.kapasitasLevel() : 120;
+  const infoK = $('#setInfoKapasitas');
+  if (infoK) {
+    const n = GK.kapasitasLevel ? GK.kapasitasLevel() : 120;
+    const lok = GK.getLokasiAktif();
+    let terisiPenuh = 0, totalRak = 0;
+    if (lok) {
+      (GK.petaRak(lok) || []).forEach(r => {
+        totalRak++;
+        const per = GK.posisiDiRak(r.rak.id);
+        for (let lv = 1; lv <= (r.rak.level_count || 1); lv++) {
+          const q = per.filter(p => Number(p.level) === lv).reduce((s, p) => s + Number(p.qty), 0);
+          if (q >= n) terisiPenuh++;
+        }
+      });
+    }
+    infoK.innerHTML = n > 0
+      ? `Batas: <b>${n} pcs</b> per level.<br>Saat ini <b>${terisiPenuh}</b> level sudah penuh dari ${totalRak} rak.`
+      : 'Batas dimatikan — semua level dianggap tidak penuh.';
+  }
+}
+
+function simpanKapasitasLevel() {
+  const el = $('#setKapasitasLevel');
+  if (!el) return;
+  let n = Number(el.value);
+  if (!isFinite(n) || n < 0) { toast('Isi angka >= 0'); return; }
+  n = Math.round(n);
+  if (!GK.pengaturanSimpan) { toast('⚠️ Pengaturan belum tersedia'); return; }
+  GK.pengaturanSimpan('kapasitas_level', n);
+  toast(n > 0 ? `✅ Kapasitas level = ${n} pcs` : '✅ Batas kapasitas dimatikan');
+  renderPengaturan();
+  if (window.GKAlur) window.GKAlur.pingKapasitas();
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
 }
 
 function gantiPinSaya() {
@@ -3155,6 +3200,7 @@ function pasangEventLogin() {
   if ($('#btnPilihUser')) $('#btnPilihUser').onclick = tampilkanDaftarUser;
   if ($('#btnLogout')) $('#btnLogout').onclick = cobaLogout;
   if ($('#btnGantiPin')) $('#btnGantiPin').onclick = gantiPinSaya;
+  if ($('#btnSimpanKapasitas')) $('#btnSimpanKapasitas').onclick = simpanKapasitasLevel;
   pasangSuara();
 }
 

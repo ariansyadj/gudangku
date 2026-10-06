@@ -1617,11 +1617,15 @@ const GK = (() => {
     const r = db.mutasi.filter(m => m.tipe === 'Pindah Rak');
     return limit ? r.slice(0, limit) : r;
   }
-  function opnameMulai(lokasi_id, cakupan, keterangan) {
+  /* cakupan: 'Semua' | 'Zona A' | 'Rak KWSN-B-B1'
+     Disimpan juga zona_id / rak_id supaya progres per zona bisa dihitung
+     tanpa parsesi teks cakupan. */
+  function opnameMulai(lokasi_id, cakupan, keterangan, cakupanId) {
     const n = db.opname.filter(o => o.lokasi_id === lokasi_id).length + 1;
     const o = {
       id: uid(), kode: `OPN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
-      lokasi_id, cakupan: cakupan || 'Semua', keterangan: keterangan || '',
+      lokasi_id, cakupan: cakupan || 'Semua', cakupan_id: cakupanId || '',
+      keterangan: keterangan || '',
       status: 'Berjalan', mulai: now(), selesai: null, oleh: db.meta.user || 'admin'
     };
     db.opname.unshift(o); logAksi('opname.mulai', o.kode); save(); return o;
@@ -1686,6 +1690,34 @@ const GK = (() => {
     return db.opname_item.find(x =>
       x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id &&
       (Number(x.level) || 0) === lv && (x.slot || '') === sl);
+  }
+
+  /* ---------- PROGRES OPNAME PER ZONA ----------
+     Untuk menampilkan gauge di 3D: berapa item sudah dihitung, berapa yang
+     cocok, berapa yang selisih — dikelompokkan per zona. Sumbernya tetap
+     satu: opname_item + posisi, jadi tidak mungkin melenceng dari menu. */
+  function opnameProgres(opname_id, lokasi_id) {
+    const items = opnameItem(opname_id);
+    const per = {};                      /* {zona_id: {total, sudah, cocok, selisih}} */
+    const peta = petaRak(lokasi_id || (db.meta.lokasi_aktif));
+    (peta || []).forEach(pr => {
+      const zonaId = pr.rak.zona_id;
+      const g = per[zonaId] || (per[zonaId] = { zona_id: zonaId, label: pr.label, total: 0, sudah: 0, cocok: 0, selisih: 0 });
+      const pos = db.posisi.filter(p => p.rak_id === pr.rak.id && Number(p.qty) > 0);
+      pos.forEach(p => {
+        /* satu item per (produk, level, kotak) */
+        const rec = items.find(it => it.rak_id === pr.rak.id && it.produk_id === p.produk_id &&
+          (Number(it.level) || 0) === (Number(p.level) || 0) && (it.slot || '') === (p.slot || ''));
+        g.total++;
+        if (!rec) return;
+        g.sudah++;
+        if (Number(rec.qty_fisik) === Number(rec.qty_sistem)) g.cocok++; else g.selisih++;
+      });
+    });
+    const daftar = Object.keys(per).map(k => per[k]);
+    const tot = daftar.reduce((s, x) => ({ total: s.total + x.total, sudah: s.sudah + x.sudah, cocok: s.cocok + x.cocok, selisih: s.selisih + x.selisih }),
+      { total: 0, sudah: 0, cocok: 0, selisih: 0 });
+    return { zona: daftar, total: tot, persen: tot.total ? Math.round(100 * tot.sudah / tot.total) : 0 };
   }
   function opnameItem(opname_id) { return db.opname_item.filter(x => x.opname_id === opname_id); }
   function opnameItemHapus(id) {
@@ -1885,6 +1917,24 @@ const GK = (() => {
     return hasil;
   }
 
+  /* ---------- PENGATURAN ---------- */
+  /* Kapasitas level dipakai untuk menandai level "penuh" sebelum masuk.
+     Sebelumnya ambangnya tetap 120 di kode — tidak bisa diubah pengguna. */
+  function pengaturanAmbil(kunci, bawaan) {
+    const m = db.meta.setelan || {};
+    return (m[kunci] === undefined || m[kunci] === null || m[kunci] === '') ? bawaan : m[kunci];
+  }
+  function pengaturanSimpan(kunci, nilai) {
+    db.meta.setelan = db.meta.setelan || {};
+    db.meta.setelan[kunci] = nilai;
+    save();
+    return nilai;
+  }
+  function kapasitasLevel() {
+    const n = Number(pengaturanAmbil('kapasitas_level', 120));
+    return (isFinite(n) && n > 0) ? Math.round(n) : 120;
+  }
+
   function setLokasiAktif(id) { db.meta.lokasi_aktif = id; save(); }
   function getLokasiAktif() {
     // pastikan selalu mengembalikan id yang valid
@@ -1954,7 +2004,7 @@ const GK = (() => {
     // pindah level (dalam rak)
     pindahLevel, isiRakPerLevel, riwayatPindahLevel,
     // opname
-    opnameMulai, opnameList, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
+    opnameMulai, opnameList, opnameProgres, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
     // transfer
     TRF, transferBuat, transferItemTambah, transferItem, transferList, transferAmbil,
     transferTerima, transferBatal, transferRingkas,
@@ -1977,6 +2027,8 @@ const GK = (() => {
     imporTerpadu, imporTerpaduPratinjau,
     // util
     eksporSemua, imporSemua, ekspor3D, resetSemua, isiContoh,
-    setLokasiAktif, getLokasiAktif, setUser, save
+    setLokasiAktif, getLokasiAktif, setUser, save,
+    // pengaturan
+    pengaturanAmbil, pengaturanSimpan, kapasitasLevel
   };
 })();
