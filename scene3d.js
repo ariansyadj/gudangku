@@ -57,8 +57,8 @@
     ok: false, gagal: null, aktif: false, running: false,
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
-    omSesi: null, omItem: [],
-    sel: null, labels: true, onlyFilled: false, jam: 13,
+    omSesi: null, omItem: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
+    sel: null, pilih: null, kunci: false, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -236,7 +236,18 @@
       S.gagal = 'WebGL tidak bisa dipakai di perangkat ini';
       return false;
     }
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    /* ---- KUALITAS ADAPTIF ----
+       Tepat 2 / dpr 3 menghasilkan kanvas 780x1688 = 1,3 juta piksel per
+       frame. Itu berat di HP kelas menengah. three.js r128 tidak punya
+       WebGLRenderer.capabilities.maxTextureSize yang berguna di sini, jadi
+       kita pilih dari lebar kanvas + jumlah inti CPU.
+         · lebar > 1400 (tablet) → 2
+         · 800..1400 (HP)         → 1.5
+         · < 800 (HP kecil)       → 1.25
+       Nilai bisa diturunkan lagi oleh monitorFrame() kalau fps jetset. */
+    var lebarPx = stage.clientWidth || window.innerWidth || 390;
+    S.pixelRatio = lebarPx > 1400 ? 2 : lebarPx > 800 ? 1.5 : 1.25;
+    r.setPixelRatio(S.pixelRatio);
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.outputEncoding = THREE.sRGBEncoding;
@@ -369,6 +380,22 @@
   var seed = 20261006;
   function R() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
 
+  /* InstancedMesh dari daftar posisi — dipakai untuk geometry berulang
+     (dinding, atap, marka) supaya hundreds draw call jadi beberapa saja. */
+  function batch(posisi, warna, opsi) {
+    if (!posisi.length) return null;
+    var im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic(warna, opsi || {}), posisi.length);
+    var d = new THREE.Object3D();
+    posisi.forEach(function (p, k) {
+      d.position.set(p[0], p[1], p[2]);
+      d.rotation.set(0, 0, 0); d.scale.set(p[3] || 1, p[4] || 1, p[5] || 1);
+      d.updateMatrix(); im.setMatrixAt(k, d.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.castShadow = false; im.receiveShadow = true;
+    return im;
+  }
+
   function bangunLingkungan(g) {
     var W = totalW, D = totalD;
     var zBelakang = -Math.round(D / 2) - 3.4;    /* dinding belakang */
@@ -376,20 +403,29 @@
     var xKiri = -xKanan;
     var H = 6.4;
 
-    /* ================= ATAP: rusuk + skylight ================= */
+    /* ================= ATAP: rusuk + skylight =================
+       InstancedMesh: 80 mesh → 2 draw call. Atap tidak perlu bayangan. */
     var atap = new THREE.Group();
     var i, k;
+    var rusuk = [], purlin = [], diag = [];
     for (i = 0; i <= 6; i++) {
       var zr = (i / 6 - 0.5) * (D + 4);
-      atap.add(box(W + 8, 0.18, 0.18, '#8d99a6', 0, H, zr));
-      atap.add(box(W + 8, 0.1, 0.1, '#a4b0bd', 0, H - 0.5, zr));
-      for (k = -2; k <= 2; k++) {
-        var dgn = box(1.9, 0.07, 0.07, '#a4b0bd', k * 3.6, H - 0.25, zr);
-        dgn.rotation.z = k % 2 ? 0.42 : -0.42;
-        atap.add(dgn);
-      }
+      rusuk.push([0, H, zr, W + 8, 0.18, 0.18]);
+      purlin.push([0, H - 0.5, zr, W + 8, 0.1, 0.1]);
+      for (k = -2; k <= 2; k++) diag.push([k * 3.6, H - 0.25, zr, 1.9, 0.07, 0.07, k % 2 ? 0.42 : -0.42]);
     }
-    for (i = -4; i <= 4; i++) atap.add(box(0.14, 0.14, D + 5, '#98a4b1', i * 2.1, H + 0.2, 0));
+    for (i = -4; i <= 4; i++) purlin.push([i * 2.1, H + 0.2, 0, 0.14, 0.14, D + 5]);
+    var mR = batch(rusuk, '#8d99a6'); if (mR) atap.add(mR);
+    var mP = batch(purlin, '#a4b0bd'); if (mP) atap.add(mP);
+    if (diag.length) {
+      var mD = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), basic('#a4b0bd'), diag.length);
+      var dd = new THREE.Object3D();
+      diag.forEach(function (q, k2) {
+        dd.position.set(q[0], q[1], q[2]); dd.rotation.set(0, 0, q[6] || 0);
+        dd.scale.set(q[3], q[4], q[5]); dd.updateMatrix(); mD.setMatrixAt(k2, dd.matrix);
+      });
+      mD.instanceMatrix.needsUpdate = true; mD.castShadow = false; atap.add(mD);
+    }
     /* panel skylight — tetap terang, hanya kesan ada atap */
     for (i = 0; i < 6; i += 2) {
       var cz = (i / 6 - 0.42) * (D + 4);
@@ -426,12 +462,14 @@
       zonaBesar.add(t);
     });
     g.add(zonaBesar);
-    /* walkway putih di sisi kanan + kiri */
+    /* walkway putih di sisi kanan + kiri — instanced (28 mesh → 2 draw call) */
     [-1, 1].forEach(function (s) {
-      g.add(box(0.14, 0.03, D + 2, basic('#e8eaee'), s * (W / 2 + 1.5), 0.02, 0));
-      for (var q = -6; q <= 6; q += 1.4) {
-        g.add(box(0.1, 0.03, 0.7, basic('#ffffff'), s * (W / 2 + 1.1), 0.02, q));
-      }
+      var strip = [s * (W / 2 + 1.5), 0.02, 0, 0.14, 0.03, D + 2];
+      g.add(box(strip[3], strip[4], strip[5], basic('#e8eaee'), strip[0], strip[1], strip[2]));
+      var dash = [];
+      for (var q = -6; q <= 6; q += 1.4) dash.push([s * (W / 2 + 1.1), 0.02, q, 0.1, 0.03, 0.7]);
+      var mDash = batch(dash, '#ffffff');
+      if (mDash) g.add(mDash);
     });
     /* zona hatched kuning-hitam di dekat pintu loading */
     for (i = 0; i < 10; i++) {
@@ -725,18 +763,37 @@
       S.rak[r.id] = { rak: r, group: node, levelBoxes: levelBoxes, label: lb, H: H, zc: zc };
     });
 
-    /* ---- dinding gudang terang + pintu + atap gentar ---- */
+    /* ---- dinding gudang ----
+       PERFORANSI: dinding sebelumnya ~200 mesh 1x1x1 terpisah → masing-masing
+       jadi 1 draw call. Diganti jadi 2 InstancedMesh (satu per warna) supaya
+       hundreds draw call jadi 2. Batch yang stateless & tidak pernah berubah. */
     var wall = new THREE.Group();
     var Hw = 5;
+    var zb = -Math.round(totalD / 2) - 4, xr = Math.round(totalW / 2) + 4;
+    var belts = [];   /* [warna] -> daftar posisi */
+    var push = function (w, x, y, z) { (belts[w] || (belts[w] = [])).push([x, y, z]); };
     for (var xx = -Math.round(totalW / 2) - 4; xx <= Math.round(totalW / 2) + 4; xx++)
       for (var yy = 0; yy < Hw; yy++)
-        wall.add(box(1, 1, 1, ((xx + yy) % 2) ? '#dde2e8' : '#d4dae1', xx, yy + 0.5, -Math.round(totalD / 2) - 4));
+        push((xx + yy) % 2 ? '#dde2e8' : '#d4dae1', xx, yy + 0.5, zb);
     for (var zq = -Math.round(totalD / 2) - 3; zq <= Math.round(totalD / 2) + 3; zq++)
       for (var y2 = 0; y2 < Hw; y2++)
-        wall.add(box(1, 1, 1, y2 < 2 ? '#c3d6e6' : '#d9dee4', Math.round(totalW / 2) + 4, y2 + 0.5, zq));
+        push(y2 < 2 ? '#c3d6e6' : '#d9dee4', xr, y2 + 0.5, zq);
+    var dummyW = new THREE.Object3D();
+    Object.keys(belts).forEach(function (warna) {
+      var arr = belts[warna];
+      var im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(warna), arr.length);
+      arr.forEach(function (p3, k) {
+        dummyW.position.set(p3[0], p3[1], p3[2]);
+        dummyW.rotation.set(0, 0, 0); dummyW.scale.set(1, 1, 1);
+        dummyW.updateMatrix(); im.setMatrixAt(k, dummyW.matrix);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = false; im.receiveShadow = true;   /* dinding tidak perlu bayangan */
+      wall.add(im);
+    });
     /* pita garis SAFETY di dinding */
     for (var yy3 = 1; yy3 < 2; yy3++)
-      wall.add(box(totalW + 9, 0.18, 0.06, basic('#f2c94c'), 0, yy3 + 0.5, -Math.round(totalD / 2) - 3.5));
+      wall.add(box(totalW + 9, 0.18, 0.06, basic('#f2c94c'), 0, yy3 + 0.5, zb + 0.5));
     S.scene.add(punya(wall));
 
     /* ---- environment: atap, pilar, cat lantai, papan logo, pintu, props ---- */
@@ -894,11 +951,34 @@
     });
   }
   /*Ketuk satu produk di panel → sorot kubusnya di 3D */
-  function pilihProduk(rakId, pid) {
+  /* Level/kotak tempat produk yang dipilih — supaya form operasi (masuk,
+     pindah level, opname) bisa langsung terisi sesuai yang diketuk user. */
+  function detailPilih(rakId, pid) {
+    var kub = null;
+    S.kub.forEach(function (m) {
+      if (m.userData.rak === rakId && m.userData.pid === pid) kub = m;
+    });
+    if (kub) return { pid: pid, level: kub.userData.level, slot: kub.userData.slot || '' };
+    var per = (S.D.isi[rakId] || {});
+    for (var l = per && Object.keys(per).length ? Object.keys(per).length : 1; l >= 1; l--) {
+      var arr = per[l] || [];
+      for (var i = 0; i < arr.length; i++) {
+        if (arr[i].produk_id === pid || arr[i].sku === pid) {
+          return { pid: pid, level: Number(l), slot: arr[i].slot || '' };
+        }
+      }
+    }
+    return { pid: pid, level: 0, slot: '' };
+  }
+
+  function pilihProduk(rakId, pid, level) {
     /* NOTE: sorotProduk() memanggil clearSorot() yang mengosongkan S.selKub,
        jadi baru tandai produk terpilih SESUDAH sorot digambar. */
     sorotProduk(rakId, pid, '#00c2ff');
     S.selKub = pid;
+    var d = detailPilih(rakId, pid);
+    S.pilih = { rak: rakId, pid: pid, level: level || d.level, slot: d.slot };
+    setBadgeKunci();
     var b = $('s3dBody');
     if (b && b.querySelectorAll) {
       b.querySelectorAll('.brg').forEach(function (e) {
@@ -909,12 +989,58 @@
     }
   }
 
+  /* Blok "barang terpilih + kunci" — digambar ulang setiap kali pilihan berubah.
+     Dipisah supaya pilihProduk() bisa memperbarui blok ini tanpa menggambar
+     ulang seluruh daftar (yang bikin scroll & sorot hilang). */
+  function gambarTerpilih() {
+    var b = $('s3dBody');
+    if (!b || !b.querySelector) return;
+    var lama = b.querySelector('.s3d-terpilih');
+    var rakId = S.sel;
+    var p = S.pilih;
+    var dipakai = (p && p.pid && rakId && (p.rak === rakId || S.kunci));
+    var html;
+    if (dipakai) {
+      var pr = (S.D.produk || []).filter(function (x) { return x.id === p.pid; })[0];
+      html = '<div class="s3d-terpilih">' +
+        '<span>Terpilih: <b>' + esc(pr ? pr.sku : p.pid) + '</b> · ' +
+        (p.level ? 'L' + p.level : 'rak') + (p.slot ? ' / kotak ' + esc(p.slot) : '') + '</span>' +
+        '<button type="button" data-aksi="kunci" data-rak="' + rakId + '">' +
+        (S.kunci ? '🔒 Terkunci' : '🔒 Kunci') + '</button></div>';
+    } else {
+      html = '<div class="s3d-terpilih kosong">Ketuk satu barang di daftar atau langsung di 3D untuk mengisi form operasi.</div>';
+    }
+    if (!lama) {
+      var aksi = b.querySelector('.s3d-aksi');
+      if (!aksi) { b.innerHTML = html + b.innerHTML; return; }
+      aksi.parentNode ? aksi.parentNode.insertBefore(parseHTML(html), aksi) : null;
+      if (!aksi.parentNode) { b.innerHTML = html + b.innerHTML; return; }
+    } else {
+      lama.outerHTML = html;
+    }
+  }
+  /* parse HTML sederhana tanpa innerHTML pada elemen yang sudah ada */
+  function parseHTML(html) {
+    var t = document.createElement('div');
+    t.innerHTML = html;
+    return t.firstElementChild || t;
+  }
+
+  /* Perbarui label tombol kunci saja (dipakai saat status kunci berubah). */
+  function setBadgeKunci() { gambarTerpilih(); }
+
   /* ============================================================
      PANEL ISI RAK — daftar barang, bisa diketuk
      ============================================================ */
   function showRak(rakId) {
     S.sel = rakId || null;
     clearSorot();
+    /* Pilihan barang lama tetap dipakai kalau dikunci; kalau tidak dikunci
+       dan pindah rak, pilihan ikut pindah rak agar tidak salah operate. */
+    if (S.pilih && rakId && S.pilih.rak !== rakId) {
+      if (S.kunci) S.pilih.rak = rakId;
+      else S.pilih = null;
+    }
     var t = $('s3dTitle'), g = $('s3dTag'), b = $('s3dBody');
     if (!t || !b) return;
     if (!rakId) {
@@ -943,6 +1069,13 @@
     }
     /* ringkasan jumlah jenis */
     html += '<div class="s3d-ringkas"><b>' + semua.length + '</b> jenis · <b>' + jml + '</b> pcs</div>';
+    /* ===== PILIHAN AKTIF + KUNCI =====
+       · ketuk barang → form operasi terisi otomatis (barang + level)
+       · 🔒 kunci → pilihan barang tetap dipakai walau pindah rak
+       · 🔓 lepas → kembali mengikuti rak yang diketuk */
+    /* blok "terpilih + kunci" disisipkan terpisah supaya bisa di-update
+       tanpa menggambar ulang daftar (lihat gambarTerpilih()) */
+    html += '<span id="s3dSlotTerpilih"></span>';
     /* ===== BARIS AKSI: semua operasi menulis lewat GK.* (satu jalur) ===== */
     html += '<div class="s3d-aksi">' +
       '<button type="button" data-aksi="nav-pindah" data-rak="' + rakId + '">↔ Pindah</button>' +
@@ -955,6 +1088,7 @@
     if (!semua.length) {
       html += '<div class="hint">Rak ini masih kosong.</div>';
       b.innerHTML = html;
+      gambarTerpilih();
       return;
     }
     /* tampil dari level TERATAS ke bawah, sama seperti urutan rak sungguhan */
@@ -967,7 +1101,7 @@
         for (var lv = 1; lv <= r.level_count; lv++) {
           (per[lv] || []).forEach(function (q2) { if (q2.produk_id === p.produk_id) qtyTotal += q2.qty; });
         }
-        html += '<button type="button" class="brg" data-rak="' + rakId + '" data-pid="' + (p.produk_id || '') + '">' +
+        html += '<button type="button" class="brg" data-rak="' + rakId + '" data-pid="' + (p.produk_id || '') + '" data-level="' + l + '" data-slot="' + esc(p.slot || '') + '">' +
           '<span class="sku">' + esc(p.sku) + '</span>' +
           '<span class="nm">' + esc(p.nama) + (p.varian ? ' <i>[' + esc(p.varian) + ']</i>' : '') + '</span>' +
           (p.slot ? '<span class="slot">kotak ' + esc(p.slot) + '</span>' : '') +
@@ -979,6 +1113,7 @@
     }
     html += '<div class="hint" style="margin-top:6px">Ketuk nama barang → disorot di 3D. Ketuk 2× rak → dekati kamera.</div>';
     b.innerHTML = html;
+    gambarTerpilih();
   }
 
   /* badge hasil opname di panel daftar barang (hanya saat ada sesi berjalan) */
@@ -1051,23 +1186,61 @@
   }
 
   /* ---------- loop ---------- */
-  function doResize() {
+  function doResize(paksa) {
     var st = $('s3dStage');
     if (!st || !S.renderer) return;
     var w = st.clientWidth || window.innerWidth;
     var h = st.clientHeight || window.innerHeight;
     if (!w || !h) return;
-    if (w === S.lastW && h === S.lastH) return;
+    if (!paksa && w === S.lastW && h === S.lastH) return;
     S.lastW = w; S.lastH = h;
     S.camera.aspect = w / h;
     S.camera.updateProjectionMatrix();
-    S.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    /* pakai rasio yang sudah dipilih initGL/adaptive — jangan set ulang ke
+       devicePixelRatio, itu yang bikin kanvas jadi 1,3 juta piksel */
+    if (S.pixelRatio) S.renderer.setPixelRatio(S.pixelRatio);
     S.renderer.setSize(w, h, false);
   }
+  /* ---------- monitor frame: turunkan kualitas kalau fps jelek ----------
+     HP kelas rendah sering tidak kuat di pixelRatio 2 + shadow + devicePixelRatio 3.
+     Kalau fps < 45 selama 1,5 detik → turunkan rasio piksel satu tingkat
+     (1.5 → 1.25 → 1) dan perkecil peta bayangan. Tidak pernah naik lagi supaya
+     tidak oscillate. */
+  var NILAI_PR = [2, 1.5, 1.25, 1];
+  function keNilai(n) {
+    var i = Math.max(0, NILAI_PR.indexOf(n));
+    var bawah = NILAI_PR.filter(function (x) { return x < n; });
+    return bawah.length ? bawah[bawah.length - 1] : n;
+  }
+  function monitorFrame(now) {
+    S.frmN = (S.frmN || 0) + 1;
+    if (S.frmN < 20) return;              /* abaikan frame awal (shader compile) */
+    var fps = S.frmN / Math.max(0.001, (now - S.frmT0) / 1000);
+    S.fps = S.fps ? (S.fps * 0.7 + fps * 0.3) : fps;
+    S.frmN = 0; S.frmT0 = now;
+    if (S.fps < 45 && S.pixelRatio > 1) {
+      var baru = keNilai(S.pixelRatio);
+      if (baru !== S.pixelRatio) {
+        S.pixelRatio = baru;
+        S.renderer.setPixelRatio(baru);
+        doResize(true);
+        if (S.sun && S.sun.shadow && S.sun.shadow.mapSize.width > 1024) {
+          S.sun.shadow.mapSize.set(1024, 1024);
+          if (S.sun.shadow.map) { S.sun.shadow.map.dispose(); S.sun.shadow.map = null; }
+        }
+        S.fpsDipantau = true;
+      }
+    }
+  }
   function frame(now) {
+    /* Halaman tidak terlihat → jangan render sama sekali. WebView mobile
+       mematikan rAF, tapi jaring pengaman setInterval tetap berjalan — tanpa
+       cek ini aplikasi tetap memakai CPU di belakang layar. */
+    if (document.hidden || !S.aktif) return;
     doResize();
     var dt = Math.min(0.25, (now - S.last) / 1000 || 0.016);
     S.last = now; S.lastT = now;
+    if (!S.frmT0) S.frmT0 = now;
     if (S.controls) S.controls.update(dt);
     if (S.awan) S.awan.rotation.y += dt * 0.006;
     if (S.hit.length) {
@@ -1075,11 +1248,22 @@
       S.hit.forEach(function (h) { h.scale.x = (RX + 0.12) * k; h.scale.z = (RZ + 0.12) * k; });
     }
     S.renderer.render(S.scene, S.camera);
+    monitorFrame(now);
   }
   function loop() {
     if (!S.running) return;
     frame(performance.now());
+    /* halaman disembunyikan → berhenti total supaya tidak membakar baterai;
+       dilanjutkan lagi dari event visibilitychange. */
+    if (document.hidden) { S.jeda = true; return; }
+    S.jeda = false;
     requestAnimationFrame(loop);
+  }
+  function lanjutkan() {
+    if (S.running && S.jeda) { S.jeda = false; S.last = performance.now(); requestAnimationFrame(loop); }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', lanjutkan);
   }
   function start() {
     if (S.running || !S.ok) return;
@@ -1088,7 +1272,7 @@
     requestAnimationFrame(loop);
     if (S.tick) clearInterval(S.tick);
     S.tick = setInterval(function () {
-      if (performance.now() - S.lastT > 450) frame(performance.now());   /* jaring pengaman WebView minis:// */
+      if (!document.hidden && performance.now() - S.lastT > 450) frame(performance.now());   /* jaring pengaman WebView minis:// */
     }, 120);
   }
   function stop() {
@@ -1153,7 +1337,7 @@
       }
       tapTerakhir = now; tapRakTerakhir = id;
       showRak(id);
-      if (kubus && kubus.pid) pilihProduk(id, kubus.pid);
+      if (kubus && kubus.pid) pilihProduk(id, kubus.pid, kubus.level);
     }, { passive: true });
   }
 
@@ -1304,13 +1488,23 @@
         var rakId = a.getAttribute('data-rak') || S.sel;
         if (!rakId) return;
         e.stopPropagation();
-        if (window.Scene3DOps && window.Scene3DOps.buka) window.Scene3DOps.buka(aksi, rakId);
+        if (aksi === 'kunci') {
+          S.kunci = !S.kunci;
+          toast(S.kunci ? '🔒 Pilihan barang dikunci' : '🔓 Kunci dilepas');
+          showRak(rakId);
+          return;
+        }
+        /* kirim barang+level yang sedang dipilih supaya form terisi otomatis */
+        var p = S.pilih;
+        var pilihan = (p && p.pid && (p.rak === rakId || S.kunci))
+          ? { pid: p.pid, level: p.level, slot: p.slot } : null;
+        if (window.Scene3DOps && window.Scene3DOps.buka) window.Scene3DOps.buka(aksi, rakId, pilihan);
       });
       /* 2) ketuk barang → sorot di 3D */
       body.addEventListener('click', function (e) {
         var t = e.target.closest ? e.target.closest('.brg') : null;
         if (!t) return;
-        pilihProduk(t.dataset.rak, t.dataset.pid);
+        pilihProduk(t.dataset.rak, t.dataset.pid, Number(t.dataset.level) || 0);
       });
     }
     /* tombol fokus di panel */

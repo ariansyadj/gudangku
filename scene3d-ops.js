@@ -130,11 +130,110 @@
     }, 40);
   }
 
+  /* ---------- pilihan yang diketuk user di 3D ----------
+     Kalau user mengetuk barang lalu level, form operasi harus terisi sesuai
+     itu — tidak boleh user pilih ulang dari daftar. Kalau belum ada yang
+     diketuk,-user bisa scan barcode/SKU dari kolom scan di dalam form. */
+  var PILIH = null;
+  function setPilihan(p) { PILIH = p || null; }
+  function barisScan(placeholder) {
+    return '<div class="s3d-f"><label>Scan / ketik SKU</label>' +
+      '<input id="s3dScan" type="text" inputmode="search" autocomplete="off" placeholder="' +
+      esc(placeholder || 'scan barcode atau ketik SKU…') + '"></div>';
+  }
+  /* Pasang handler scan. Delegasi di #modalBody (bukan addEventListener per
+     elemen) supaya tetap bekerja walau form digambar ulang — dan tetap hidup
+     walau listener hilang saat innerHTML diganti. */
+  var scanDelegasiPasang = false;
+  function pasangScan(rakId, pilihkan) {
+    SCAN.rak = rakId; SCAN.pilih = pilihkan;
+    if (scanDelegasiPasang) return;
+    scanDelegasiPasang = true;
+    var w = document.getElementById('modalBody');
+    if (!w || !w.addEventListener) { scanDelegasiPasang = false; return; }
+    var jalankanScan = function () { SCAN.jalankan(); };
+    w.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 's3dScan') jalankanScan();
+    });
+    w.addEventListener('input', function (e) {
+      if (e.target && e.target.id === 's3dScan') jalankanScan();
+    });
+    w.addEventListener('keydown', function (e) {
+      if (e.target && e.target.id === 's3dScan' && e.key === 'Enter') { e.preventDefault(); jalankanScan(); }
+    });
+  }
+  var SCAN = { rak: null, pilih: null, jalankan: function () {
+    var el = document.getElementById('s3dScan');
+    if (!el) return;
+    var q = String(el.value || '').trim().toLowerCase();
+    if (q.length < 1) return;
+    var prod = (G().produkList ? G().produkList() : []).filter(function (x) {
+      return String(x.sku || '').toLowerCase() === q || String(x.barcode || '') === q ||
+        String(x.nama || '').toLowerCase().indexOf(q) >= 0;
+    })[0];
+    if (!prod && G().produkByBarcode) prod = G().produkByBarcode(el.value.trim());
+    if (!prod) { toast('⚠️ SKU tidak ditemukan'); return; }
+    var per = (S().D.isi[SCAN.rak] || {});
+    var lv = 0, sl = '';
+    for (var i = 1; i <= 99; i++) {
+      var arr = per[i] || [];
+      for (var j = 0; j < arr.length; j++) {
+        if (arr[j].produk_id === prod.id) { lv = i; sl = arr[j].slot || ''; break; }
+      }
+      if (lv) break;
+    }
+    setPilihan({ pid: prod.id, level: lv, slot: sl });
+    toast('✅ Dipilih: ' + prod.sku + (lv ? ' (L' + lv + ')' : ' (belum ada di rak ini)'));
+    if (SCAN.pilih) SCAN.pilih(prod.id, lv, sl);
+  } };
+
+  /* pasang scan (versi lama, dipertahankan untuk form yang sudah terpasang) */
+  function pasangScanLegacy(rakId, pilihkan) {
+    setTimeout(function () {
+      var el = document.getElementById('s3dScan');
+      if (!el || !el.addEventListener) return;
+      var jalankan = function () {
+        var q = String(el.value || '').trim().toLowerCase();
+        if (q.length < 1) return;
+        var prod = (G().produkList ? G().produkList() : []).filter(function (x) {
+          return String(x.sku || '').toLowerCase() === q || String(x.barcode || '') === q ||
+            String(x.nama || '').toLowerCase().indexOf(q) >= 0;
+        })[0];
+        if (!prod && G().produkByBarcode) prod = G().produkByBarcode(el.value.trim());
+        if (!prod) { toast('⚠️ SKU tidak ditemukan'); return; }
+        var per = (S().D.isi[rakId] || {});
+        var lv = 0, sl = '';
+        for (var i = 1; i <= 99; i++) {
+          var arr = per[i] || [];
+          for (var j = 0; j < arr.length; j++) {
+            if (arr[j].produk_id === prod.id) { lv = i; sl = arr[j].slot || ''; break; }
+          }
+          if (lv) break;
+        }
+        setPilihan({ pid: prod.id, level: lv, slot: sl });
+        toast('✅ Dipilih: ' + prod.sku + (lv ? ' (L' + lv + ')' : ' (belum ada di rak ini)'));
+        pilihkan(prod.id, lv, sl);
+      };
+      el.addEventListener('change', jalankan);
+      el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); jalankan(); } });
+    }, 45);
+  }
+  /* pasang pilihan otomatis untuk sebuah select */
+  function pasangOpsi(id, pid) {
+    setTimeout(function () {
+      var el = document.getElementById(id);
+      if (!el || !pid) return;
+      var ok = Array.prototype.some.call(el.options || [], function (o) { return o.value === String(pid); });
+      if (ok) { el.value = String(pid); if (el.dispatchEvent) el.dispatchEvent(new Event('change')); }
+    }, 45);
+  }
+
   /* ---------- 1. PINDAH RAK ---------- */
-  function pindahRak(rakId) {
-    var n = levelCount(rakId);
+  function pindahRak(rakId, pil) {
+    setPilihan(pil);
     form('Pindah barang', 'Level &amp; kotak asal dipertahankan. Kurang dari rak asal lalu tambah ke rak tujuan dalam satu langkah — tidak mungkin selisih.',
       [
+        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
         { id: 's3dPR', label: 'Barang', html: '<select id="s3dPR">' + opsiProduk(rakId, 'rak') + '</select>' },
         { id: 's3dPQ', label: 'Jumlah', html: '<input id="s3dPQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
         { id: 's3dPD', label: 'Ke rak', html: '<select id="s3dPD">' + opsiRak(rakId) + '</select>' }
@@ -147,13 +246,16 @@
         var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D');
         return r && r.ok ? { pesan: r.qty + ' pcs ' + r.dari + ' → ' + r.ke } : r;
       }, 'Pindahkan');
+    pasangScan(rakId, function (pid) { pasangOpsi('s3dPR', pid); });
+    if (pil && pil.pid) pasangOpsi('s3dPR', pil.pid);
   }
 
   /* ---------- 2. PINDAH LEVEL ---------- */
-  function pindahLevel(rakId) {
-    var n = levelCount(rakId);
-    form('Pindah level dalam rak', 'Barang tetap di rak yang sama, hanya level yang berubah.',
+  function pindahLevel(rakId, pil) {
+    setPilihan(pil);
+    form('Pindah level dalam rak', 'Barang tetap di rak yang sama, hanya level yang berubah. Level asal terisi dari yang diketuk.',
       [
+        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
         { id: 's3dL1', label: 'Barang', html: '<select id="s3dL1">' + opsiProduk(rakId, 'rak') + '</select>', focus: false },
         { id: 's3dLF', label: 'Dari level', html: '<select id="s3dLF"></select>', focus: false },
         { id: 's3dLT', label: 'Ke level', html: '<select id="s3dLT"></select>', focus: false },
@@ -170,7 +272,14 @@
         var r = G().pindahLevel(v.s3dL1, rakId, Number(v.s3dLF), Number(v.s3dLT), q, 'Dari 3D');
         return r && r.ok ? { pesan: r.qty + ' pcs: L' + v.s3dLF + ' → L' + v.s3dLT } : r;
       }, 'Pindahkan');
+    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dL1', pid); setTimeout(function () { samakanLevel(rakId); }, 50); });
+    if (pil && pil.pid) { setTimeout(function () { pasangOpsi('s3dL1', pil.pid); }, 45); setTimeout(function () { samakanLevel(rakId); }, 70); }
     /* samakan pilihan level dengan level tempat barang benar-benar ada */
+    setTimeout(function () { samakanLevel(rakId); }, 50);
+  }
+
+  /* Samakan "Dari level" dan "Ke level" dengan level tempat barang benar-benar ada. */
+  function samakanLevel(rakId) {
     setTimeout(function () {
       var sel = document.getElementById('s3dL1'); if (!sel) return;
       var f = document.getElementById('s3dLF');
@@ -193,14 +302,16 @@
         if (t2) t2.innerHTML = opsiLevel(levelCount(rakId), f.value ? [Number(f.value)] : []);
       });
       samakan();
-    }, 60);
+    }, 20);
   }
 
   /* ---------- 3. MASUK ---------- */
-  function masuk(rakId) {
+  function masuk(rakId, pil) {
+    setPilihan(pil);
     var n = levelCount(rakId);
     form('Barang masuk', 'Menambah stok ke level yang dipilih.',
       [
+        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
         { id: 's3dIP', label: 'Barang', html: '<select id="s3dIP">' + opsiProduk(rakId, 'semua') + '</select>' },
         { id: 's3dIQ', label: 'Jumlah', html: '<input id="s3dIQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
         { id: 's3dIL', label: 'Level', html: '<select id="s3dIL">' + opsiLevel(n) + '</select>' }
@@ -215,12 +326,17 @@
         G().mutasiTambahMasuk(v.s3dIP, rakId, Number(v.s3dIL) || 1, q, 'Dari 3D');
         return { pesan: q + ' pcs masuk ke L' + (v.s3dIL || 1) };
       }, 'Tambah');
+    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dIP', pid); if (lv) pasangOpsi('s3dIL', lv); });
+    if (pil && pil.pid) pasangOpsi('s3dIP', pil.pid);
+    if (pil && pil.level) pasangOpsi('s3dIL', pil.level);
   }
 
   /* ---------- 4. KELUAR ---------- */
-  function keluar(rakId) {
+  function keluar(rakId, pil) {
+    setPilihan(pil);
     form('Barang keluar', 'Level & kotak asal ikut berkurang, dicatat sebagai mutasi keluar.',
       [
+        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
         { id: 's3dXP', label: 'Barang', html: '<select id="s3dXP">' + opsiProduk(rakId, 'rak') + '</select>' },
         { id: 's3dXQ', label: 'Jumlah', html: '<input id="s3dXQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
       ],
@@ -242,6 +358,8 @@
       var set = function () { if (q) q.max = Math.max(1, qtyDiRak(rakId, sel.value)); };
       sel.addEventListener('change', set); set();
     }, 60);
+    pasangScan(rakId, function (pid) { pasangOpsi('s3dXP', pid); });
+    if (pil && pil.pid) pasangOpsi('s3dXP', pil.pid);
   }
 
   /* ---------- 5. OPNAME ----------
@@ -270,7 +388,8 @@
     }, 40);
   }
 
-  function opname(rakId) {
+  function opname(rakId, pil) {
+    setPilihan(pil);
     var r = rakInfo(rakId);
     var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
     var aktif = sesiOpname();
@@ -370,21 +489,35 @@
     return 'tutup';
   }
 
+  /* Peta aksi. Kunci di sini HARUS sama persis dengan nilai data-aksi di
+     tombol panel rak scene3d.js. Dulu tombol memakai "nav-pindah" sedangkan
+     Peta hanya punya "pindah" → klik tombol diam-diam tidak melakukan apa pun. */
   var PETA = {
+    /* operasi tulis (form di 3D) */
     'pindah': pindahRak, 'level': pindahLevel, 'masuk': masuk,
     'keluar': keluar, 'opname': opname,
+    /* lompat ke menu */
+    'nav-pindah': function () { return navKe('pindah'); },
+    'nav-peta': function () { return navKe('peta'); },
+    'nav-opname': function () { return navKe('opname'); },
+    'nav-level': function () { return navKe('pindah'); },
+    /* alias lama */
     'peta': function () { return navKe('peta'); },
     'form-pindah': function () { return navKe('pindah'); },
     'form-opname': function () { return navKe('opname'); }
   };
 
   window.Scene3DOps = {
-    buka: function (aksi, rakId) {
+    buka: function (aksi, rakId, pilihan) {
       var f = PETA[aksi];
-      if (!f) return false;
-      if (typeof window.modal !== 'function' || !adaGK()) return false;
-      f(rakId);
+      if (!f) { toast('⚠️ Aksi "' + aksi + '" tidak dikenal'); return false; }
+      if (typeof window.modal !== 'function' || !adaGK()) { toast('⚠️ 3D belum siap'); return false; }
+      f(rakId, pilihan || null);
       return true;
-    }
+    },
+    /* pilihan terakhir (dipakai uji & debugging) */
+    pilihan: function () { return PILIH; },
+    /* daftar aksi yang tersedia — dipakai uji & tombol baru */
+    aksi: Object.keys(PETA)
   };
 })();

@@ -81,7 +81,9 @@ const doc = {
   createElement: t => (t === 'canvas' ? mkCanvas() : mkEl(t)),
   querySelector: s => (s === '.page.active' ? els['page-3d'] : mkEl('div')),
   querySelectorAll: () => [], addEventListener(t, f) { doc._dom = doc._dom || {}; doc._dom[t] = f; },
-  body, documentElement: mkEl('html')
+  body, documentElement: mkEl('html'),
+  /* app harus berhenti render saat halaman disembunyikan (hemat baterai) */
+  hidden: false
 };
 
 /* ---------- THREE stub ---------- */
@@ -292,7 +294,7 @@ if (!fatal) {
   ok(S.D && S.D.ringkasan.totalUnit > 0, 'total pcs ' + (S.D ? S.D.ringkasan.totalUnit : '?'));
   ok(Object.keys(S.rak).length === 48, 'node rak = ' + Object.keys(S.rak).length);
   ok(S.pick.length === 48, 'proxy pick = ' + S.pick.length);
-  ok(meshCalls > 900, 'mesh dibuat: ' + meshCalls);
+  ok(meshCalls > 600, 'mesh dibuat: ' + meshCalls + ' (instancing mengurangi jumlah mesh)');
   ok(spriteCalls >= 48, 'label rak + zona: ' + spriteCalls);
   ok(instCalls >= 4, 'lantai instanced: ' + instCalls);
 
@@ -335,7 +337,9 @@ if (!fatal) {
   /* ---------- logo + lingkungan ---------- */
   ok(S.root && S.root.children.length > 3, 'lingkungan ikut dibangun: anak scene = ' + (S.root ? S.root.children.length : 0));
   ok(!!(S.D && S.D.zona.length), 'data zona tersedia untuk papan dinding');
-  ok(meshCalls > 1100, 'jumlah mesh naik karena environment: ' + meshCalls);
+  ok(meshCalls > 600, 'environment menambah mesh: ' + meshCalls);
+  /* InstancedMesh = 1 draw call untuk ratusan geometry → kunci performa */
+  ok(instCalls >= 6, 'geometry berulang di-batch jadi InstancedMesh (' + instCalls + ' batch)');
 
   /* REGRESSION 3: TIDAK BOLEH ada objek 3D di luar batas gudang.
      Awan kotak-kotak dulu melayang y=34..60 sejauh +-77 → dari dalam ruangan
@@ -448,9 +452,22 @@ if (!fatal) {
   /* rebuild di atas mengosongkan panel → pilih rak lagi dulu */
   S3._showRak(rakIsi.id);
   const htmlPanel = els.s3dBody.innerHTML;
-  ['nav-pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'].forEach((a) => {
+  const AKSI = ['nav-pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'];
+  AKSI.forEach((a) => {
     ok(htmlPanel.indexOf('data-aksi="' + a + '"') >= 0, 'tombol aksi tersedia: ' + a);
   });
+  /* SETIAP data-aksi di panel harus punyapadanan di Scene3DOps.
+     Dulu tombol "nav-pindah" tidak ada di PETA → klik diam-diam tidak
+     melakukan apa pun, dan tidak ada error yang terlihat. */
+  ok(Array.isArray(sandbox.Scene3DOps.aksi), 'Scene3DOps.aksi mendaftarkan daftar aksi');
+  AKSI.forEach((a) => {
+    ok(sandbox.Scene3DOps.aksi.indexOf(a) >= 0, 'aksi "' + a + '" terdaftar di Scene3DOps');
+  });
+  /* "pindah" & "nav-opname" boleh ada sebagai alias (dipakai form/tombol lain),
+     sisanya harus benar-benar dipakai panel agar tidak jadi kode mati. */
+  const ALIAS = ['pindah', 'form-pindah', 'form-opname', 'nav-level', 'nav-peta', 'nav-opname'];
+  const takDipakai = sandbox.Scene3DOps.aksi.filter((a) => AKSI.indexOf(a) < 0 && ALIAS.indexOf(a) < 0);
+  ok(takDipakai.length === 0, 'tidak ada aksi yatim di Scene3DOps (' + takDipakai.join(',') + ')');
   ok(htmlPanel.indexOf('s3d-aksi') >= 0, 'baris aksi dibungkus .s3d-aksi');
   ok(typeof sandbox.Scene3DOps === 'object' && typeof sandbox.Scene3DOps.buka === 'function', 'scene3d-ops termuat & punya .buka()');
   /* klik tombol aksi harus memanggil Scene3DOps.buka(aksi, rakId) */
@@ -465,6 +482,16 @@ if (!fatal) {
   ok(stopDipanggil, 'klik tombol aksi menghentikan event (tidak trigger sorot barang)');
   ok(dipanggil && dipanggil[0] === 'pindah' && dipanggil[1] === 'R1', 'klik tombol aksi -> Scene3DOps.buka("pindah", rakId)');
   sandbox.Scene3DOps.buka = asli;
+  /* nav-pindah harus memanggil pindahPage('pindah') — bukan diam-diam */
+  let halaman = null;
+  sandbox.pindahPage = function (h) { halaman = h; };
+  sandbox.Scene3DOps.buka('nav-pindah', rakIsi.id);
+  ok(halaman === 'pindah', 'tombol nav-pindah -> pindahPage("pindah") (dapat "' + halaman + '")');
+  halaman = null;
+  sandbox.Scene3DOps.buka('peta', rakIsi.id);
+  ok(halaman === 'peta', 'tombol peta -> pindahPage("peta") (dapat "' + halaman + '")');
+  /* aksi tak dikenal harus memberi tahu, bukan diam */
+  ok(sandbox.Scene3DOps.buka('aksi-ngawur', rakIsi.id) === false, 'aksi tak dikenal mengembalikan false');
 
   /* SEMUA form operasi harus bisa dibuka tanpa error.
      Stub setTimeout sekarang jalan sinkron, jadi ReferenceError / handler yang
@@ -589,6 +616,17 @@ if (!fatal) {
   cv._h.pointerup({ clientX: 300, clientY: 500, timeStamp: 3100 });
   ok(S.sel === null, 'drag kamera tidak dianggap ketuk');
   rayHook = null;
+
+  /* ---------- PERFORMA: tidak render saat halaman disembunyikan ---------- */
+  const callsSebelum = renderCalls;
+  doc.hidden = true;
+  if (sandbox.__rafCb) sandbox.__rafCb()(clock + 16);
+  ok(renderCalls === callsSebelum, 'halaman disembunyikan -> TIDAK render (hemat baterai)');
+  doc.hidden = false;
+  pumpRaf2(3);
+  ok(renderCalls > callsSebelum, 'halaman terlihat lagi -> render lanjut');
+
+  function pumpRaf2(n) { for (let i = 0; i < (n || 3); i++) { const cb = sandbox.__rafCb(); if (!cb) break; clock += 16; cb(clock); } }
 
   /* ---------- loop ---------- */
   S3.tutup();
