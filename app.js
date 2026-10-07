@@ -2562,23 +2562,33 @@ function renderIsiRakPindah() {
     return;
   }
 
-  el.innerHTML = pos.map(p => {
-    const prod = GK.produkList().find(x => x.id === p.produk_id);
+  /* satu produk bisa ada di beberapa level → satukan jadi SATU baris.
+     Dulu baris per posisi, tapi pdKeranjang di-key produk_id, jadi satu produk
+     di 2 level jadi 2 baris yang berbagi 1 nilai → checkbox & jumlah ngaco.
+     Level tetap ditampilkan; pindahRak ambil dari level terendah. */
+  const baris = [];
+  pos.forEach(p => {
+    const b = baris.find(x => x.produk_id === p.produk_id);
+    const lv = Number(p.level) || 1;
+    if (b) { b.qty += Number(p.qty) || 0; if (b.lv.indexOf(lv) < 0) b.lv.push(lv); }
+    else baris.push({ produk_id: p.produk_id, qty: Number(p.qty) || 0, lv: [lv] });
+  });
+
+  el.innerHTML = baris.map(b => {
+    const prod = GK.produkList().find(x => x.id === b.produk_id);
     if (!prod) return '';
     const cek = pdKeranjang[prod.id] !== undefined;
-    const qtyVal = cek ? pdKeranjang[prod.id] : p.qty;
-    /* produk sama bisa ada di beberapa level → sebutkan, supaya tidak tertukar */
-    const lain = pos.filter(o => o.produk_id === p.produk_id && Number(o.level) !== Number(p.level))
-      .map(o => Number(o.level)).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    const qtyVal = cek ? pdKeranjang[prod.id] : b.qty;
+    const lv = b.lv.slice().sort((x, y) => x - y).map(n => 'L' + n).join(', ');
     return `<div class="pindah-row ${cek ? 'terpilih' : ''}">
-      <input type="checkbox" data-prod="${prod.id}" data-max="${p.qty}" class="pd-cek" ${cek ? 'checked' : ''}>
+      <input type="checkbox" data-prod="${prod.id}" data-max="${b.qty}" class="pd-cek" ${cek ? 'checked' : ''}>
       <div class="info">
         <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
-        <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span> tersedia: <b>${p.qty}</b> pcs
-          · <b>L${p.level}</b>${p.slot ? ' / kotak ' + esc(p.slot) : ''}${lain.length ? ' · juga di L' + lain.join(', L') : ''}</div>
+        <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span> tersedia: <b>${b.qty}</b> pcs
+          · <b>${lv}</b></div>
       </div>
-      <input type="number" inputmode="numeric" value="${qtyVal}" min="1" max="${p.qty}"
-             data-prod="${prod.id}" class="pd-qty">
+      <input type="number" inputmode="numeric" value="${qtyVal}" min="1" max="${b.qty}"
+             data-prod="${prod.id}" data-max="${b.qty}" class="pd-qty">
     </div>`;
   }).join('');
 
