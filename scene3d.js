@@ -1231,17 +1231,16 @@
       var tot = arr.reduce(function (s, p) { return s + p.qty; }, 0);
       html += '<div class="lv"><em>L' + l + '</em> · ' + (tot ? tot + ' pcs' : '<i>kosong</i>') + '</div>';
       arr.forEach(function (p) {
-        var qtyTotal = 0;
-        for (var lv = 1; lv <= r.level_count; lv++) {
-          (per[lv] || []).forEach(function (q2) { if (q2.produk_id === p.produk_id) qtyTotal += q2.qty; });
-        }
+        /* CATATAN: jangan tampilkan "total rak" di tiap baris. Satu produk yang
+           ada di 2 level akan menampilkan ANGKA YANG SAMA pada dua baris
+           (L1 7 pcs total 19 / L2 12 pcs total 19) → terbaca duplikat.
+           quantity per level sudah terpisah; total sudah ada di header. */
         html += '<button type="button" class="brg" data-rak="' + rakId + '" data-pid="' + (p.produk_id || '') + '" data-level="' + l + '" data-slot="' + esc(p.slot || '') + '">' +
           '<span class="sku">' + esc(p.sku) + '</span>' +
           '<span class="nm">' + esc(p.nama) + (p.varian ? ' <i>[' + esc(p.varian) + ']</i>' : '') +
           ' <em class="rw" data-rw="' + (p.produk_id || '') + '">🕘</em></span>' +
           (p.slot ? '<span class="slot">kotak ' + esc(p.slot) + '</span>' : '') +
           '<span class="qt">' + p.qty + '</span>' +
-          (qtyTotal > p.qty ? '<span class="tot">total ' + qtyTotal + '</span>' : '') +
           badgeOpname(rakId, p.produk_id, p.qty, l, p.slot) +
           '</button>';
       });

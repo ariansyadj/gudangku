@@ -152,9 +152,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 #s3dBody .s3d-aksi button:active { background: #1b4b8f; color: #fff; }
-#s3dBody .brg .tot {
-  grid-area: slot; font-size: 10px; color: #64748b;
-}
 
 /* ===== pilihan aktif + kunci di panel rak ===== */
 #s3dBody .s3d-terpilih {
