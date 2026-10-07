@@ -2567,11 +2567,15 @@ function renderIsiRakPindah() {
     if (!prod) return '';
     const cek = pdKeranjang[prod.id] !== undefined;
     const qtyVal = cek ? pdKeranjang[prod.id] : p.qty;
+    /* produk sama bisa ada di beberapa level → sebutkan, supaya tidak tertukar */
+    const lain = pos.filter(o => o.produk_id === p.produk_id && Number(o.level) !== Number(p.level))
+      .map(o => Number(o.level)).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
     return `<div class="pindah-row ${cek ? 'terpilih' : ''}">
       <input type="checkbox" data-prod="${prod.id}" data-max="${p.qty}" class="pd-cek" ${cek ? 'checked' : ''}>
       <div class="info">
         <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
-        <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span> tersedia: <b>${p.qty}</b> pcs</div>
+        <div class="item-sub"><span class="item-sku">${esc(prod.sku)}</span> tersedia: <b>${p.qty}</b> pcs
+          · <b>L${p.level}</b>${p.slot ? ' / kotak ' + esc(p.slot) : ''}${lain.length ? ' · juga di L' + lain.join(', L') : ''}</div>
       </div>
       <input type="number" inputmode="numeric" value="${qtyVal}" min="1" max="${p.qty}"
              data-prod="${prod.id}" class="pd-qty">
@@ -2704,11 +2708,16 @@ function renderIsiLevel() {
           ${kt.slot ? `<div class="kotak-label">📦 Kotak ${esc(kt.slot)} <span class="jml">${kt.total} pcs</span></div>` : ''}
           ${kt.isi.map(x => {
             const dipilih = lvTerpilih && lvTerpilih.produk_id === x.produk_id && Number(lvTerpilih.level) === l.level && (lvTerpilih.slot || '') === (x.slot || '');
+            /* produk yang sama bisa ada di beberapa level → sebutkan level lain
+               supaya tidak tertukar saat memilih */
+            const lain = perLevel.filter(o => o.level !== l.level &&
+              o.isi.some(y => y.produk_id === x.produk_id)).map(o => o.level).sort((a, b) => a - b);
             return `<div class="lv-item" style="${dipilih ? 'background:#e8f0fc;border-radius:6px;padding-left:6px' : ''}">
               <div class="nm">${esc(x.produk.nama)}${x.produk.varian ? ' — ' + esc(x.produk.varian) : ''}
                 <div class="item-sub" style="margin-top:2px"><span class="item-sku">${esc(x.produk.sku)}</span></div>
               </div>
-              <span class="qt">${x.qty} pcs</span>
+              <span class="qt">${x.qty} pcs<div class="item-sub" style="margin-top:2px">
+                <b>L${l.level}</b>${lain.length ? ' · juga di L' + lain.join(', L') : ''}</div></span>
               <button class="btn-mini" onclick="pilihLevel('${x.produk_id}',${l.level},${x.qty},'${esc(x.slot || '')}')">Pilih</button>
             </div>`;
           }).join('')}
