@@ -112,6 +112,18 @@ function isiPilihanLokasi(sel, terpilih) {
     ? list.map(l => `<option value="${l.id}">${esc(l.kode)} · ${esc(l.nama)}</option>`).join('')
     : '<option value="">— belum ada lokasi —</option>';
   if (jaga && list.some(l => l.id === jaga)) sel.value = jaga;
+  /* Dua cabang bisa punya nama & kode sama persis. Kalau begitu tidak ada
+     yang bisa membedakan di dropdown — tambahkan penanda jumlah rak, biar
+     orang tidak mengimpor ke cabang yang salah. */
+  const sama = sel.options.length > 1 &&
+    Array.from(sel.options).every(o => o.textContent.trim() === sel.options[0].textContent.trim());
+  if (sama) {
+    Array.from(sel.options).forEach((o, i) => {
+      const l = list[i];
+      const n = (GK.rakBolehLokasi ? GK.rakBolehLokasi(l.id) : []).length;
+      o.textContent += ` (${n} rak)`;
+    });
+  }
 }
 /* semua rak untuk LOKASI AKTIF saja (terkunci per cabang).
    Untuk lokasi tertentu, pakai rakLokasi(lokasi_id). */
@@ -1360,6 +1372,10 @@ function gambarQR(el, teks) {
 
 /* ---------- PRODUK ---------- */
 function renderProduk() {
+  /* dropdown cabang untuk impor data sistem. Pakai LOKASI AKTIF sebagai
+     pilihan, dan tampilkanstatusnya supaya user tahu ke mana data masuk. */
+  isiPilihanLokasi($('#isLokasi'), GK.getLokasiAktif());
+  segarkanInfoLokasiSistem();
   $('#jmlProduk').textContent = GK.produkList().length;
   const kata = ($('#cariProduk').value || '').trim();
   const list = kata ? GK.produkCari(kata) : GK.produkList();
@@ -2211,16 +2227,31 @@ function pasangEvent() {
   $('#cariProduk').addEventListener('input', renderProduk);
   if ($('#btnImporPratinjau')) $('#btnImporPratinjau').onclick = imporPratinjauUI;
   if ($('#btnImporJalankan')) $('#btnImporJalankan').onclick = imporJalankanUI;
+  /* produk-saja: boleh dari file CSV/Excel, TIDAK perlu pilih cabang */
+  if ($('#btnImpPilihFile')) $('#btnImpPilihFile').onclick = () => $('#impFile').click();
+  if ($('#impFile')) $('#impFile').onchange = () =>
+    pasangPembacaFile('#impFile', '#imporTeks', '#impNamaFile', imporPratinjauUI);
 
   // laporan
   $('#btnEksporSelisih').onclick = eksporSelisih;
   if ($('#btnCekKonsistensi')) $('#btnCekKonsistensi').onclick = renderKonsistensi;
 
   // bandingkan iNOX
-  if ($('#btnBdPratinjau')) $('#btnBdPratinjau').onclick = pratinjauStokSistem;
-  if ($('#btnBdImpor')) $('#btnBdImpor').onclick = imporStokSistemUI;
+  if ($('#btnBdPratinjau')) $('#btnBdPratinjau').onclick = () => pratinjauStokSistem('bd');
+  if ($('#btnBdImpor')) $('#btnBdImpor').onclick = () => imporStokSistemUI('bd');
   if ($('#btnBdPilihFile')) $('#btnBdPilihFile').onclick = () => $('#bdFile').click();
   if ($('#bdFile')) $('#bdFile').onchange = tanganiFileStok;
+  /* data sistem di menu Produk — form sama, prefix id berbeda */
+  if ($('#btnIsPratinjau')) $('#btnIsPratinjau').onclick = () => pratinjauStokSistem('is');
+  if ($('#btnIsImpor')) $('#btnIsImpor').onclick = () => imporStokSistemUI('is');
+  if ($('#btnIsPilihFile')) $('#btnIsPilihFile').onclick = () => $('#isFile').click();
+  if ($('#isFile')) $('#isFile').onchange = () =>
+    pasangPembacaFile('#isFile', '#isTeks', '#isNamaFile', () => pratinjauStokSistem('is'));
+  if ($('#isLokasi')) $('#isLokasi').addEventListener('change', function () {
+    /* pratinjau lama milik cabang lain bisa menyesatkan — perjelas */
+    if ($('#isTeks').value.trim()) pratinjauStokSistem('is');
+    else segarkanInfoLokasiSistem();
+  });
   if ($('#btnBdBandingkan')) $('#btnBdBandingkan').onclick = jalankanBandingkan;
   if ($('#btnBdHapus')) $('#btnBdHapus').onclick = hapusStokSistemUI;
   if ($('#bdLokasi')) $('#bdLokasi').addEventListener('change', () => {
@@ -3808,43 +3839,16 @@ function renderStokSistemInfo() {
 
 /* Baca file CSV/XLSX yang dipilih pengguna, lalu isi textarea
      dan langsung tampilkan pratinjau. */
-  async function tanganiFileStok(ev) {
-    const file = ev.target.files && ev.target.files[0];
-    if (!file) return;
-    const info = $('#bdNamaFile');
-    const tampil = (warna, teks) => {
-      if (!info) return;
-      info.style.display = 'block';
-      info.style.color = warna;
-      info.innerHTML = teks;
-    };
 
-    if (typeof XLSXBaca === 'undefined') {
-      tampil('#b91c1c', '❌ Pembaca file tidak termuat. Muat ulang halaman.');
-      return;
-    }
 
-    tampil('#64748b', `⏳ Membaca <b>${esc(file.name)}</b> (${(file.size / 1024).toFixed(1)} KB)…`);
-
-    try {
-      const hasil = await XLSXBaca.bacaFile(file);
-      $('#bdTeks').value = hasil.teks;
-      const jml = hasil.baris ? hasil.baris.length : hasil.teks.split('\n').filter(l => l.trim()).length;
-      tampil('#15803d',
-        `✅ <b>${esc(file.name)}</b> — ${jml} baris terbaca (${hasil.jenis.toUpperCase()}).<br>` +
-        `<span style="font-size:12px">Diisi ke kotak di atas. Pratinjau otomatis di bawah.</span>`);
-      pratinjauStokSistem();
-    } catch (e) {
-      tampil('#b91c1c', `❌ Gagal membaca <b>${esc(file.name)}</b><br>${esc(e.message)}`);
-    } finally {
-      ev.target.value = ''; // supaya file yang sama bisa dipilih lagi
-    }
-  }
-
-  function pratinjauStokSistem() {
-    const teks = $('#bdTeks').value;
-  const el = $('#bdHasilImpor');
-  if (!teks.trim()) { toast('Tempel data dulu'); return; }
+  function pratinjauStokSistem(pfx) {
+    pfx = pfx || 'bd';
+    const teks = $('#' + pfx + 'Teks').value;
+  const el = $('#' + pfx + 'HasilImpor');
+  const lokId = $('#' + pfx + 'Lokasi').value;
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  if (!lokId) { toast('⚠️ Pilih cabang dulu'); if (el) el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ Cabang belum dipilih — data sistem harus milik satu cabang.</div></div>`; return; }
+  if (!teks.trim()) { toast('Tempel data atau pilih file dulu'); return; }
   const r = GK.imporTerpaduPratinjau(teks);
   if (!r.ok) { toast('⚠️ ' + r.pesan); el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ ${esc(r.pesan)}</div></div>`; return; }
 
@@ -3852,8 +3856,12 @@ function renderStokSistemInfo() {
   el.innerHTML = `
     <div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
       <div class="item-top">
-        <div class="item-judul">Pratinjau Impor</div>
+        <div class="item-judul">Pratinjau Impor Stok</div>
         <span class="badge badge-biru">${r.jumlah} produk</span>
+      </div>
+      <div class="item-sub" style="background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;padding:7px;margin-bottom:6px">
+        🏪 Masuk ke cabang: <b>${esc(lok ? lok.kode + ' · ' + lok.nama : '?')}</b>
+        — stok lama cabang ini akan <b>diganti</b>, cabang lain tidak tersentuh.
       </div>
       <div class="item-sub">
         Kolom — SKU: <b>${esc(nm(r.kolom.sku))}</b> ·
@@ -3893,34 +3901,108 @@ function renderStokSistemInfo() {
     </table>`;
 }
 
-function imporStokSistemUI() {
-  const teks = $('#bdTeks').value;
-  const lokId = $('#bdLokasi').value;
-  if (!teks.trim()) { toast('Tempel data dulu'); return; }
-  if (!lokId) { toast('Pilih lokasi dulu'); return; }
+/* Baca file CSV/Excel lalu isi ke textarea. Satu helper untuk semua form
+   impor supaya tidak ada dua implementasi yang bisa berbeda.
+   sesudahBaca dipanggil setelah teks terisi (biasanya pratinjau). */
+  async function pasangPembacaFile(inputFile, targetTeks, infoEl, setelahBaca) {
+    const file = $(inputFile).files && $(inputFile).files[0];
+    if (!file) return;
+    const tampil = (warna, teks) => {
+      const el = $(infoEl);
+      if (!el) return;
+      el.style.display = 'block';
+      el.style.color = warna;
+      el.innerHTML = teks;
+    };
 
-  const pra = GK.stokSistemPratinjau(teks);
+    if (typeof XLSXBaca === 'undefined') {
+      tampil('#b91c1c', '❌ Pembaca file tidak termuat. Muat ulang halaman.');
+      return;
+    }
+    tampil('#64748b', `⏳ Membaca <b>${esc(file.name)}</b> (${(file.size / 1024).toFixed(1)} KB)…`);
+
+    try {
+      const hasil = await XLSXBaca.bacaFile(file);
+      $(targetTeks).value = hasil.teks;
+      const jml = hasil.baris ? hasil.baris.length : hasil.teks.split('\n').filter(l => l.trim()).length;
+      tampil('#15803d',
+        `✅ <b>${esc(file.name)}</b> — ${jml} baris terbaca (${esc(String(hasil.jenis || '').toUpperCase())}).<br>` +
+        `<span style="font-size:12px">Isi ke kotak di atas. Pratinjau dibuat otomatis.</span>`);
+      if (setelahBaca) setelahBaca();
+    } catch (e) {
+      tampil('#b91c1c', `❌ Gagal membaca <b>${esc(file.name)}</b><br>${esc(e.message)}`);
+    } finally {
+      $(inputFile).value = '';   // supaya file yang sama bisa dipilih lagi
+    }
+  }
+
+  async function tanganiFileStok(ev) {
+    return pasangPembacaFile('#bdFile', '#bdTeks', '#bdNamaFile', function () {
+      pratinjauStokSistem('bd');
+    });
+  }
+
+  /* Tampilkan cabang tujuan + stok sistem yang sudah tersimpan di sana.
+   Supaya sebelum impor user tahu data lama cabang mana yang akan diganti. */
+function segarkanInfoLokasiSistem() {
+  const el = $('#isInfoLokasi');
+  if (!el) return;
+  const sel = $('#isLokasi');
+  const lokId = sel ? sel.value : '';
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  if (!lok) { el.innerHTML = '<b style="color:#b91c1c">Belum ada cabang.</b> Buat dulu di menu 🗄️ Master Rak → Lokasi.'; return; }
+  const simpan = GK.stokSistemList(lokId);
+  const aktif = GK.getLokasiAktif() === lokId;
+  el.innerHTML = `Data akan masuk ke <b>${esc(lok.kode)} · ${esc(lok.nama)}</b>` +
+    (aktif ? ' <span class="badge badge-hijau">lokasi aktif</span>' : ' <span class="badge">bukan lokasi aktif</span>') +
+    (simpan.length
+      ? `<br>⚠️ Sudah ada <b>${simpan.length}</b> baris stok sistem untuk cabang ini — akan <b>DIGANTI</b>.`
+      : '<br>Belum ada stok sistem tersimpan untuk cabang ini.');
+}
+
+/* Impor stok sistem. `pfx` = awalan id elemen, supaya form yang sama
+   dipakai di dua tempat tanpa menyalin logika:
+     'bd' → kartu di menu Banding
+     'is' → kartu "Impor Data Sistem" di menu Produk
+   Satu-satunya bedanya: di Produk,KLASING cabang wajib & jelas ditampilkan. */
+function imporStokSistemUI(pfx) {
+  pfx = pfx || 'bd';
+  const teks = $('#' + pfx + 'Teks').value;
+  const lokId = $('#' + pfx + 'Lokasi').value;
+  if (!lokId) { toast('⚠️ Pilih cabang dulu — impor data sistem selalu milik satu cabang'); return; }
+  if (!teks.trim()) { toast('Tempel data atau pilih file dulu'); return; }
+
+  /* PAKAI imporTerpaduPratinjau (bukan stokSistemPratinjau): yang ini
+     menghitung produkBaru/produkAda. Versi lama tidak punya field itu
+     sehingga konfirmasi menulis "undefined produk baru". */
+  const pra = GK.imporTerpaduPratinjau(teks);
   if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
 
   const lok = GK.lokasiList().find(l => l.id === lokId);
+  /* konfirmasi WAJIB menyebut cabang — ini yang paling sering salah
+     kalau user tidak sengaja melihat dropdown mana yang aktif */
 
   const lanjut = function () {
-    konfirmasi(`Impor data iNOX untuk ${lok ? lok.kode : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk lokasi ini akan DIGANTI.`,
-      'Impor Stok iNOX', function () {
+    /* sebut nama cabang di JUDUL dialog juga, bukan cuma di isi — supaya
+       saat konfirmasi muncul user langsung tahu ini untuk cabang mana */
+    konfirmasi(`Impor data iNOX untuk ${lok ? lok.kode + ' · ' + lok.nama : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk ${lok ? lok.kode : 'cabang ini'} akan DIGANTI.`,
+      'Impor Stok iNOX → ' + (lok ? lok.kode : '?'), function () {
         const r = GK.imporTerpadu(teks, lokId, 'iNOX');
         if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
-        $('#bdHasilImpor').innerHTML = `
+        $('#' + pfx + 'HasilImpor').innerHTML = `
           <div class="item" style="background:#dcfce7;border-color:#86efac">
-            <div class="item-top"><div class="item-judul">✅ Impor selesai</div></div>
+            <div class="item-top"><div class="item-judul">✅ Impor selesai — ${esc(lok ? lok.kode : '?')}</div></div>
             <div class="item-sub">
               <b>${r.masuk}</b> produk · <b>${r.jumlahUnit.toLocaleString('id-ID')}</b> unit<br>
               ${r.produkBaru ? `<b>${r.produkBaru}</b> produk baru ditambahkan ke master<br>` : ''}
               Batch: <code>${esc(r.batch)}</code>
             </div>
           </div>`;
-        toast(`✅ ${r.masuk} produk · ${r.produkBaru} baru`);
-        $('#bdTeks').value = '';
+        toast(`✅ ${r.masuk} produk untuk ${lok ? lok.kode : '?'} · ${r.produkBaru} baru`);
+        $('#' + pfx + 'Teks').value = '';
         renderBanding();
+        segarkanLokasiPill();
+        if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
       }, 'Impor');
   };
 

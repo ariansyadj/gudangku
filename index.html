@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=107">
-<link rel="stylesheet" href="scene3d.css?v=107">
+<link rel="stylesheet" href="style.css?v=109">
+<link rel="stylesheet" href="scene3d.css?v=109">
 </head>
 <body>
 
@@ -681,20 +681,67 @@
       <button class="btn-primary" id="btnProdukTambah">Tambah Produk</button>
     </div>
     <div class="card">
-      <div class="card-head"><h2>📥 Impor Massal</h2></div>
+      <div class="card-head"><h2>📥 Impor Produk Saja</h2></div>
       <p class="hint" style="margin-top:0">
-        Tempel data dari Excel (copy kolom lalu paste). Kolom dikenali otomatis.
+        Isi <b>master produk</b> saja (SKU, nama, varian, kategori) —
+        <b>tidak menyentuh stok</b> dan <b>tidak perlu pilih cabang</b>,
+        karena produk berlaku untuk semua cabang.
         SKU yang sudah ada akan <b>diperbarui</b>, bukan digandakan.
       </p>
-      <a href="#" onclick="pindahPage('banding');return false" class="btn-outline"
-         style="display:block;text-align:center;text-decoration:none;margin-bottom:12px">
-        📊 Punya data dari iNOX? Impor sekaligus dengan stoknya →
-      </a>
-      <label>Tempel Data (CSV / Excel)</label>
-      <textarea id="imporTeks" rows="6" placeholder="SKU;Produk;Varian;Kategori&#10;INX1033-6;Battery iPhone 13;LF PP;SPAREPART"></textarea>
+
+      <input type="file" id="impFile" accept=".csv,.xlsx,.txt,.tsv" style="display:none">
+      <button class="btn-primary" id="btnImpPilihFile"
+              style="width:100%;margin-bottom:6px">📂 Pilih File CSV / Excel</button>
+      <div id="impNamaFile" class="hint" style="margin:0 0 8px;display:none"></div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+        <span style="font-size:12px;color:#94a3b8">atau tempel teks</span>
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+      </div>
+
+      <label>Data Produk (CSV / Excel)</label>
+      <textarea id="imporTeks" rows="5" placeholder="SKU;Produk;Varian;Kategori&#10;INX1033-6;Battery iPhone 13;LF PP;SPAREPART"></textarea>
       <button class="btn-outline" id="btnImporPratinjau">👁 Pratinjau</button>
       <button class="btn-primary" id="btnImporJalankan">📥 Impor Sekarang</button>
       <div id="imporHasil" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>🏪 Impor Data Sistem (per Cabang)</h2></div>
+      <p class="hint" style="margin-top:0">
+        Impor <b>angka stok resmi</b> milik <b>satu cabang</b>. Data stok
+        cabang lain <b>tidak tersentuh</b>. Produk yang belum dikenal
+        otomatis ditambahkan ke master.
+      </p>
+      <div class="info-box" style="background:#fef3c7;border:1px solid #fcd34d;margin-bottom:10px">
+        ⚠️ Pilih cabang dulu. Data stok lama untuk cabang ini akan <b>DIGANTI</b>,
+        bukan digabung. GudangKu tidak mengubah data sistem asal.
+      </div>
+      <label>Lokasi / Cabang <span class="opsional">wajib</span></label>
+      <select id="isLokasi"></select>
+      <div id="isInfoLokasi" class="hint" style="margin:4px 0 10px"></div>
+
+      <input type="file" id="isFile" accept=".csv,.xlsx,.txt,.tsv" style="display:none">
+      <button class="btn-primary" id="btnIsPilihFile"
+              style="width:100%;margin-bottom:6px">📂 Pilih File CSV / Excel</button>
+      <div id="isNamaFile" class="hint" style="margin:0 0 8px;display:none"></div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+        <span style="font-size:12px;color:#94a3b8">atau tempel teks</span>
+        <div style="flex:1;height:1px;background:#e2e8f0"></div>
+      </div>
+
+      <textarea id="isTeks" rows="5" placeholder="No;SKU;Produk;Varian;Kategori;Stok (Pc)&#10;1;INX1033-6;Battery iPhone 13;LF PP;SPAREPART;75"></textarea>
+      <button class="btn-outline" id="btnIsPratinjau">👁 Pratinjau</button>
+      <button class="btn-primary" id="btnIsImpor">📥 Impor untuk Cabang Ini</button>
+      <div id="isHasilImpor" style="margin-top:12px"></div>
+
+      <a href="#" onclick="pindahPage('banding');return false" class="btn-outline"
+         style="display:block;text-align:center;text-decoration:none;margin-top:12px">
+        📊 Bandingkan stok sistem dengan hasil hitung fisik →
+      </a>
     </div>
 
     <div class="card">
@@ -935,19 +982,19 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=107"></script>
-<script src="xlsx-baca.js?v=107"></script>
-<script src="barcode.js?v=107"></script>
-<script src="suara.js?v=107"></script>
-<script src="qr.js?v=107"></script>
-<script src="store.js?v=107"></script>
-<script src="lib/three.min.js?v=107"></script>
-<script src="lib/OrbitControls.js?v=107"></script>
-<script src="gambar/logo-inox-data.js?v=107"></script>
-<script src="scene3d.js?v=107"></script>
-<script src="scene3d-ops.js?v=107"></script>
-<script src="alur.js?v=107"></script>
-<script src="pwa.js?v=107"></script>
-<script src="app.js?v=107"></script>
+<script src="xlsx.js?v=109"></script>
+<script src="xlsx-baca.js?v=109"></script>
+<script src="barcode.js?v=109"></script>
+<script src="suara.js?v=109"></script>
+<script src="qr.js?v=109"></script>
+<script src="store.js?v=109"></script>
+<script src="lib/three.min.js?v=109"></script>
+<script src="lib/OrbitControls.js?v=109"></script>
+<script src="gambar/logo-inox-data.js?v=109"></script>
+<script src="scene3d.js?v=109"></script>
+<script src="scene3d-ops.js?v=109"></script>
+<script src="alur.js?v=109"></script>
+<script src="pwa.js?v=109"></script>
+<script src="app.js?v=109"></script>
 </body>
 </html>
