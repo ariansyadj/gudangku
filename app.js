@@ -444,13 +444,26 @@ function opnameCari(rakId, pid, lv, sl, sesiId) {
     Number(x.level) === Number(lv || 0) && (x.slot || '') === (sl || '')) || null;
 }
 
+/* level yang sedang dihitung user. '' = semua level (otomatis pilih yang
+   belum penuh). Angka = hanya level itu yang boleh disentuh.
+   Sumber: #opnameLevel di menu, #s3dOmLevel di 3D (lihat opnameLevelAktif). */
+function opnameLevelAktif() {
+  const el = document.getElementById('opnameLevel') || document.getElementById('s3dOmLevel');
+  const v = el ? el.value : '';
+  return (v === '' || v === null || v === undefined) ? '' : Number(v);
+}
+
 /* posisi yang dipakai untuk satu produk di rak tsb.
    Kalau produk ada di >1 level/kotak → yang BELUM PENUH dulu
    (level terendah). Ini yang membuat scan "otomatis terhitung"
    benar: user tidak perlu memilih level, sistem memakai slot
-   yang memang masih kurang. */
-function opnamePilihPosisi(rakId, pid, sesiId) {
-  const pos = GK.posisiDiRak(rakId).filter(p => p.produk_id === pid && Number(p.qty) > 0);
+   yang memang masih kurang.
+   Kalau levelDipilih diisi, HANYA posisi di level itu yang dipertimbangkan. */
+function opnamePilihPosisi(rakId, pid, sesiId, levelDipilih) {
+  let pos = GK.posisiDiRak(rakId).filter(p => p.produk_id === pid && Number(p.qty) > 0);
+  if (levelDipilih !== '' && levelDipilih !== null && levelDipilih !== undefined) {
+    pos = pos.filter(p => Number(p.level) === Number(levelDipilih));
+  }
   if (!pos.length) return null;
   const urut = pos.slice().sort((a, b) =>
     Number(a.level) - Number(b.level) || String(a.slot || '').localeCompare(String(b.slot || '')));
@@ -464,7 +477,10 @@ function opnamePilihPosisi(rakId, pid, sesiId) {
 }
 
 /* +1 satu barang (mode scan). lv/sl opsional — kalau tidak diberi,
-   dipakai posisi yang belum penuh. Mengembalikan {item, baru, sistem, pos}. */
+   dipakai posisi yang belum penuh. Mengembalikan {item, baru, sistem, pos}.
+   Kalau level BENAR-BENAR dipilih user (bukan auto) dan produk tidak ada di
+   level itu → `tidakAdaDiLevel: true` dan TIDAK ada rekaman yang dibuat.
+   Menulis rekaman "tidak terdaftar" justru mengarang data. */
 function opnameTambah(rakId, pid, lv, sl, sesiId) {
   const id = sesiId || opnameTerpilih;
   if (!id) { toast('⚠️ Belum ada sesi opname'); return null; }
@@ -473,7 +489,15 @@ function opnameTambah(rakId, pid, lv, sl, sesiId) {
     ? GK.posisiDiRak(rakId).find(p => p.produk_id === pid &&
         Number(p.level) === Number(lv) && (p.slot || '') === (sl || ''))
     : null;
-  if (!pos) pos = opnamePilihPosisi(rakId, pid, id);
+  if (!pos && adaLevel) {
+    /* Barang bisa ada di KOTAK pada level itu (slot ≠ ''). Coba lagi di
+       level yang sama; kalau memang tidak ada → laporkan, jangan karang. */
+    pos = opnamePilihPosisi(rakId, pid, id, lv);
+    if (!pos) {
+      return { item: null, baru: false, sistem: 0, pos: null, adaDiRak: false, tidakAdaDiLevel: true };
+    }
+  }
+  if (!pos) pos = opnamePilihPosisi(rakId, pid, id, '');
   const adaDiRak = !!pos;
   const p = pos || { level: 0, slot: '' };
   const r = GK.opnameItemTambahSatu(
@@ -493,6 +517,43 @@ function opnameSet(rakId, pid, lv, sl, fisik, sesiId) {
   const r = GK.opnameItemSet(id, pid, rakId, sistem, Number(fisik) || 0, '',
     Number(lv) || 0, sl || '');
   return { item: r.item, sistem };
+}
+
+/* Isi dropdown level sesuai rak yang dipilih.
+   Ada level kosong pun tetap ditampilkan (kadang level sengaja dikosongkan
+   lalu sedang diisi) — user butuh tahu bisa memilihnya. */
+function isiPilihanLevelOpname() {
+  const sel = $('#opnameLevel');
+  if (!sel) return;
+  const rak_id = $('#opnameRak').value;
+  const lvPilih = opnameLevelAktif();
+  const rak = rak_id ? GK.rakLengkap(rak_id).rak : null;
+  const n = rak ? (Number(rak.level_count) || 1) : 1;
+  let out = '<option value="">Semua level (otomatis)</option>';
+  for (let i = 1; i <= n; i++) {
+    const isi = GK.posisiDiRak(rak_id).filter(p => Number(p.level) === i && Number(p.qty) > 0)
+      .reduce((s, p) => s + Number(p.qty), 0);
+    out += `<option value="${i}">Level ${i}${isi ? ` · ${isi} pcs` : ' · kosong'}</option>`;
+  }
+  sel.innerHTML = out;
+  /* pertahankan pilihan user kalau level itu masih ada */
+  if (lvPilih !== '' && lvPilih <= n) sel.value = String(lvPilih);
+}
+
+/* saat level diganti: daftar + ringkasan ikut berubah */
+function gantiLevelOpname() {
+  const lv = opnameLevelAktif();
+  const hint = $('#hintLevelOpname');
+  if (hint) {
+    hint.innerText = lv === ''
+      ? 'Kosongkan untuk menghitung semua level — scan otomatis ke level yang belum penuh.'
+      : `Hanya L${lv} yang dihitung. Scan barang yang tidak ada di L${lv} akan dilewati, ` +
+        'bukan dicatat sebagai barang asing.';
+  }
+  renderHitung();
+  tampilkanRingkasOpname();
+  const inp = $('#opnameScanBarang');
+  if (inp) inp.focus();
 }
 
 /* ---------- OPNAME ---------- */
@@ -596,6 +657,8 @@ function bukaKerjaOpname(id) {
   if (rSesi && Array.from($('#opnameRak').options).some(x => x.value === rSesi.id)) {
     $('#opnameRak').value = rSesi.id;
   }
+  isiPilihanLevelOpname();
+  gantiLevelOpname();
   renderHitung();
   setTimeout(() => { const el = $('#opnameScanBarang'); if (el) el.focus(); }, 300);
 }
@@ -614,11 +677,26 @@ function siapkanOpnameUntukScan() {
   return true;
 }
 
+/* posisi yang tampil di layar Hitung. Kalau user memilih satu level,
+   layar hanya menunjukkan level itu — supaya yang dihitung dan yang
+   terlihat selalu sama (tidak ada baris tersembunyi yang tak pernah diisi). */
+function opnamePosisiTampil(rakId) {
+  const pos = GK.posisiDiRak(rakId).filter(p => Number(p.qty) > 0);
+  const lv = opnameLevelAktif();
+  return lv === '' ? pos : pos.filter(p => Number(p.level) === lv);
+}
+
 function renderHitung() {
   const rak_id = $('#opnameRak').value;
   if (!rak_id) { $('#opnameDaftar').innerHTML = '<div class="empty">Pilih rak dulu.</div>'; return; }
-  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
-  if (!pos.length) { $('#opnameDaftar').innerHTML = '<div class="empty">Rak ini kosong.</div>'; return; }
+  const lvPilih = opnameLevelAktif();
+  const pos = opnamePosisiTampil(rak_id);
+  if (!pos.length) {
+    $('#opnameDaftar').innerHTML = lvPilih === ''
+      ? '<div class="empty">Rak ini kosong.</div>'
+      : `<div class="empty">Tidak ada barang di <b>L${lvPilih}</b> rak ini.<br>Pilih level lain.</div>`;
+    return;
+  }
 
   const sudah = GK.opnameItem(opnameTerpilih).filter(x => x.rak_id === rak_id);
   /* dikelompokkan per level (L1 paling bawah) lalu per kotak, persis seperti
@@ -637,7 +715,7 @@ function renderHitung() {
       s + perLevel[lv][sl].reduce((t, p) => t + Number(p.qty), 0), 0);
     const sudahLv = sudah.filter(s => (Number(s.level) || 0) === lv).length;
     const jmlLv = Object.keys(perLevel[lv]).reduce((s, sl) => s + perLevel[lv][sl].length, 0);
-    html += `<div class="lv-kepala ${sudahLv === jmlLv ? 'lengkap' : ''}">
+    html += `<div class="lv-kepala ${sudahLv === jmlLv ? 'lengkap' : ''}" data-lv="${lv}">
       <b>L${lv}</b> · ${jmlLv} item · ${totalLv} pcs
       <span class="lv-kepala-status">${sudahLv}/${jmlLv} dihitung</span>
     </div>`;
@@ -750,10 +828,14 @@ function tampilkanRingkasOpname() {
   if (!el || !opnameTerpilih) return;
   const semua = GK.opnameItem(opnameTerpilih);
   const rak_id = $('#opnameRak').value;
-  const diRak = semua.filter(x => x.rak_id === rak_id);
+  const lvPilih = opnameLevelAktif();
+  /* saat satu level dipilih, ringkasan hanya boleh menghitung level itu —
+     kalau tidak, angka "1 dari 2" padahal yang di layar cuma 1 baris. */
+  const diRak = semua.filter(x => x.rak_id === rak_id &&
+    (lvPilih === '' || (Number(x.level) || 0) === lvPilih));
   const cocok = diRak.filter(x => x.selisih === 0).length;
   const beda = diRak.filter(x => x.selisih !== 0).length;
-  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  const pos = opnamePosisiTampil(rak_id);
   const totalSistem = pos.length;
 
   /* rincian per level supaya staff tahu mana yang belum selesai */
@@ -815,12 +897,25 @@ function scanBarangOpname() {
     return;
   }
 
-  const pos = opnamePilihPosisi(rak_id, prod.id);
+  const lvDipilih = opnameLevelAktif();
+  const pos = opnamePilihPosisi(rak_id, prod.id, opnameTerpilih, lvDipilih);
   const adaDiRak = !!pos;
+
+  /* User memilih level tertentu (mis. L2) tapi produk ini tidak ada di sana.
+     Jangan buat rekaman apa pun — itu akan mengarang data. Cukup tanya. */
+  if (lvDipilih !== '' && !adaDiRak) {
+    const punya = GK.posisiDiRak(rak_id).filter(x => x.produk_id === prod.id && Number(x.qty) > 0)
+      .map(x => Number(x.level))
+      .filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    inp.value = '';
+    toast(`⚠️ ${prod.varian || prod.nama} tidak ada di L${lvDipilih}` + (punya.length ? ' — ada di L' + punya.join(', L') : ''));
+    inp.focus();
+    return;
+  }
 
   // === MODE TAMBAH: scan otomatis +1, tanpa ketik jumlah ===
   if (modeOpname() === 'tambah') {
-    const r = opnameTambah(rak_id, prod.id);
+    const r = opnameTambah(rak_id, prod.id, lvDipilih === '' ? null : lvDipilih, '');
     const sistem = r.sistem;
     const fisikBaru = Number(r.item.qty_fisik);
     const lv = r.pos.level, sl = r.pos.slot || '';
@@ -1029,10 +1124,12 @@ function simpanHitung() {
 function segarkanKepalaLevel() {
   const rak_id = $('#opnameRak').value;
   if (!rak_id || !opnameTerpilih) return;
-  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  const pos = opnamePosisiTampil(rak_id);
   const sudah = GK.opnameItem(opnameTerpilih).filter(x => x.rak_id === rak_id);
   $$('#opnameDaftar .lv-kepala').forEach(kep => {
-    const lv = parseInt((kep.textContent.match(/^L(\d+)/) || [])[1], 10);
+    /* baca level dari data-lv, BUKAN dari teks: teks diawali baris baru
+       dan spasi template, jadi /^L(\d+)/ tidak pernah cocok. */
+    const lv = Number(kep.getAttribute('data-lv'));
     if (isNaN(lv)) return;
     const punyaLv = pos.filter(p => (Number(p.level) || 0) === lv);
     const jml = punyaLv.length;
@@ -2017,7 +2114,13 @@ function pasangEvent() {
      argumen pertama, jadi zonaId berisi PointerEvent → sesi tersimpan dengan
      cakupan "Zona [object PointerEvent]" dan tidak terikat zona/rak mana pun. */
   $('#btnMulaiOpname').onclick = function () { mulaiOpname(); };
-  $('#opnameRak').addEventListener('change', renderHitung);
+  /* rak berubah → pilihan level dibangun ulang, jumlah level tiap rak berbeda.
+     Kalau tidak, user bisa memilih level yang tidak ada di rak itu. */
+  $('#opnameRak').addEventListener('change', function () {
+    isiPilihanLevelOpname();
+    renderHitung();
+  });
+  if ($('#opnameLevel')) $('#opnameLevel').addEventListener('change', gantiLevelOpname);
   if ($('#opnameScanBarang')) {
     $('#opnameScanBarang').addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); scanBarangOpname(); }

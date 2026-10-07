@@ -483,6 +483,15 @@
      sama dengan menu), jadi angka 3D dan menu tidak mungkin beda. */
   function modeOm() { return OM_MODE; }
   var OM_MODE = 'tambah';
+  var OM_LEVEL = '';     /* '' = semua level; angka = hanya level itu */
+
+  /* level yang dihitung di modal ini — WAJIB sinkron dengan menu, jadi
+     pakai helper yang sama (mencari #opnameLevel / #s3dOmLevel). */
+  function levelOm() {
+    var el = document.getElementById('s3dOmLevel');
+    var v = el ? el.value : OM_LEVEL;
+    return (v === '' || v === null || v === undefined) ? '' : Number(v);
+  }
 
   function tampilOpname(rakId, sesi) {
     var per = (S().D.isi[rakId] || {});
@@ -491,6 +500,7 @@
     var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
     var ada = false, cocok = 0, selisih = 0;
     var mode = modeOm();
+    var lvPilih = levelOm();
 
     var html = '<div class="s3d-hint">Sesi <b>' + esc(sesi.kode) + '</b> · rak <b>' + esc(label) + '</b> · ' +
       'dihitung <b>per level</b>, sama persis dengan layar Hitung di menu.</div>';
@@ -511,10 +521,23 @@
         'otomatis masuk ke level yang belum penuh.</div>';
     }
 
+    /* pemilih level — sama seperti menu, jadi angka di 3D dan menu sinkron */
+    var lvOpsi = '<option value="">Semua level (otomatis)</option>';
+    for (var iL = 1; iL <= levelCount(rakId); iL++) {
+      lvOpsi += '<option value="' + iL + '"' + (lvPilih === iL ? ' selected' : '') + '>Level ' + iL + '</option>';
+    }
+    html += '<div class="s3d-f"><label>Level yang dihitung</label>' +
+      '<select id="s3dOmLevel">' + lvOpsi + '</select>' +
+      '<div class="s3d-hint" style="margin:6px 0 0">' + (lvPilih === ''
+        ? 'Kosongkan untuk semua level — scan otomatis ke level yang belum penuh.'
+        : 'Hanya <b>L' + lvPilih + '</b> yang dihitung. Barang di level lain tidak ikut tersentuh.') +
+      '</div></div>';
+
     /* PENTING: satu baris per (level, kotak) berisi produk — bukan per produk.
        Ini yang dipakai menu (GK.posisiDiRak); kalau 3D menjumlahkan semua
        level, angka "cocok/selisih" akan berbeda dari menu. */
     var lvs = Object.keys(per).map(Number).sort(function (a, b) { return a - b; });
+    if (lvPilih !== '') lvs = lvs.filter(function (x) { return x === lvPilih; });
     lvs.forEach(function (lv) {
       var isi = per[lv] || [];
       if (!isi.length) return;
@@ -561,6 +584,11 @@
       Array.prototype.forEach.call(document.querySelectorAll('input[name="modeOm3d"]'), function (r) {
         r.onchange = function () { OM_MODE = r.value; tampilOpname(rakId, sesi); };
       });
+      /* ganti level → simpan, lalu gambar ulang (daftar ikut terfilter) */
+      var slev = document.getElementById('s3dOmLevel');
+      if (slev) {
+        slev.onchange = function () { OM_LEVEL = slev.value; tampilOpname(rakId, sesi); };
+      }
 
       /* — metode SCAN: kolom scan di modal ini — */
       var si = document.getElementById('s3dOmScan'), sb = document.getElementById('s3dOmScanBtn');
@@ -575,7 +603,19 @@
           })[0] || h[0];
         }
         if (!prod) { toast('⚠️ "' + t + '" tidak dikenali'); si.value = ''; return; }
-        var res = window.opnameTambah ? window.opnameTambah(rakId, prod.id, null, '', sesi.id) : null;
+        /* cek KEHADIRAN DI LEVEL, bukan posisi Persis — barang bisa ada
+           di kotak (slot) pada level itu, dan tetap harus dihitung. */
+        var lvKunci = levelOm();
+        if (lvKunci !== '' && levelProduk(rakId, prod.id).indexOf(lvKunci) < 0) {
+          var ada = levelProduk(rakId, prod.id);
+          toast('⚠️ ' + (prod.varian || prod.nama) + ' tidak ada di L' + lvKunci +
+            (ada.length ? ' — ada di L' + ada.join(', L') : ''));
+          si.value = '';
+          return;
+        }
+        var res = window.opnameTambah
+          ? window.opnameTambah(rakId, prod.id, lvKunci === '' ? null : lvKunci, '', sesi.id)
+          : null;
         if (!res) { G().opnameItemTambahSatu(sesi.id, prod.id, rakId, qtyDiRak(rakId, prod.id), 'Dari 3D'); }
         else if (!res.adaDiRak) {
           /* barang tidak terdaftar di rak ini — tetap dicatat sebagai kejujuran */

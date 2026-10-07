@@ -111,7 +111,24 @@ ok(r2 !== null && ITEM.length === 1, 'sesi eksplisit dipakai walau opnameTerpili
 sandbox.opnameTerpilih = null;
 ok(sandbox.opnameTambah('r1', 'p1') === null, 'tanpa sesi -> null (tidak crash)');
 
-/* ---------- 6. REGRESSION: gantiModeOpname sebagai Event listener ---------- */
+/* ---------- 6. LEVEL SPESIFIK (pilihan user) ---------- */
+sandbox.opnameTerpilih = 'SES1';
+setPosisi([POSI('p1', 'r1', 1, '', 7), POSI('p1', 'r1', 2, '', 12)]);
+sandbox.opnameTambah('r1', 'p1', 2, '');
+ok(ITEM.length === 1 && Number(ITEM[0].level) === 2, 'level dipilih dipatuhi (L2), bukan auto-pick L1');
+setPosisi([POSI('p1', 'r1', 1, 'A', 5)]);
+sandbox.opnameTambah('r1', 'p1', 1, '');
+ok(ITEM.length === 1 && ITEM[0].slot === 'A',
+  'barang di kotak pada level terpilih tetap terhitung (slot ' + ITEM[0].slot + ')');
+setPosisi([POSI('p1', 'r1', 1, '', 7)]);
+const tolak = sandbox.opnameTambah('r1', 'p1', 3, '');
+ok(tolak && tolak.tidakAdaDiLevel === true, 'barang tidak ada di level pilihan -> ditolak');
+ok(ITEM.length === 0, 'barang ditolak TIDAK membuat rekaman apa pun (' + ITEM.length + ')');
+setPosisi([POSI('p1', 'r1', 1, '', 7), POSI('p1', 'r1', 2, '', 12)]);
+ok(sandbox.opnamePilihPosisi('r1', 'p1', 'SES1', 2).level === 2, 'opnamePilihPosisi hormati level=2');
+ok(sandbox.opnamePilihPosisi('r1', 'p1', 'SES1', '').level === 1, 'tanpa level -> tetap auto (terendah)');
+
+/* ---------- 7. REGRESSION: gantiModeOpname sebagai Event listener ---------- */
 sandbox.opnameTerpilih = 'SES1';
 setPosisi([POSI('p1', 'r1', 1, '', 3)]);
 sandbox.document.querySelector = () => ({ value: 'manual' });   /* modeOpname() -> manual */
