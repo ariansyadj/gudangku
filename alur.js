@@ -115,11 +115,12 @@
     if (target) {
       target.value = t;
       target.dispatchEvent(new Event('input'));
-      /* PENTING: pilih SATU cara, jangan klik tombol lalu Enter juga.
-         Dua-duanya memanggil handler yang sama → satu scan terhitung 2x,
-         dan panggilan kedua berakhir dengan "Scan barcode dulu" karena
-         input sudah dikosongkan. */
-      var btn = target.parentNode && target.parentNode.querySelector('.btn-scan, button');
+      /* PENTING: pilih SATU cara. Klik tombol DAN Enter sekaligus memanggil
+         handler yang sama dua kali → satu scan terhitung 2x.
+         Klik HANYA tombol .btn-scan — jangan tombol lain (mis. #s3dClear
+         "BERSIH" yang justru menghapus isi kolom), dan jangan Enter kalau
+         inputnya sudah bereaksi pada event 'input'. */
+      var btn = target.parentNode && target.parentNode.querySelector('.btn-scan');
       if (btn) btn.click();
       else target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       /* Di halaman 3D, scan juga harus memindahkan kamera ke rak barang itu. */

@@ -369,7 +369,34 @@
      · tombol "Layar Hitung" membuka menu Opname yang sudah terarah ke rak tsb
      CATATAN: status sesi di store adalah 'Berjalan' (kapital B). */
   function sesiOpname() {
-    return (G().opnameList() || []).filter(function (o) { return o.status === 'Berjalan'; })[0] || null;
+    return sesiOpnameSemua()[0] || null;
+  }
+  /* Semua sesi yang masih berjalan. Kalau ada >1, user harus memilih:
+     kalau tidak, 3D diam-diam memakai sesi TERBARU padahal dia sedang
+     menghitung di sesi lain → warna kubus tidak cocok dengan layar Hitung. */
+  function sesiOpnameSemua() {
+    return (G().opnameList() || []).filter(function (o) { return o.status === 'Berjalan'; });
+  }
+  function pilihSesiOpname(rakId, sesi) {
+    window.modal('Pilih Sesi Opname · ' + (rakInfo(rakId) || {}).kode,
+      '<div class="s3d-hint">Ada <b>' + sesi.length + '</b> sesi berjalan. Pilih yang sedang dihitung — ' +
+      'warna kubus dan angka di 3D mengikuti sesi yang dipilih.</div>' +
+      sesi.map(function (o) {
+        var n = (G().opnameItem(o.id) || []).filter(function (x) { return x.rak_id === rakId; }).length;
+        return '<button type="button" class="btn-outline" style="display:block;width:100%;text-align:left;margin-bottom:7px" ' +
+          'data-ses="' + esc(o.id) + '">' + esc(o.kode) + ' · ' + esc(o.cakupan || 'Semua') +
+          ' <small>(' + n + ' item di rak ini)</small></button>';
+      }).join('') + '<button type="button" class="btn-mini" id="s3dBatal">Batal</button>');
+    setTimeout(function () {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ses]'), function (b) {
+        b.onclick = function () {
+          var s = sesi.filter(function (x) { return x.id === b.getAttribute('data-ses'); })[0];
+          if (s) tampilOpname(rakId, s);
+        };
+      });
+      var t = document.getElementById('s3dBatal');
+      if (t) t.onclick = function () { window.tutupModal(); };
+    }, 40);
   }
   function tombolTiga(ketiga) {
     return '<div style="display:flex;gap:8px;margin-top:10px">' +
@@ -392,7 +419,11 @@
     setPilihan(pil);
     var r = rakInfo(rakId);
     var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
-    var aktif = sesiOpname();
+    var semua = sesiOpnameSemua();
+    var aktif = semua[0] || null;
+
+    /* --- lebih dari satu sesi berjalan: minta pilih dulu --- */
+    if (semua.length > 1) { pilihSesiOpname(rakId, semua); return; }
 
     /* --- belum ada sesi: tawarkan mulai sesi bercakupan rak ini --- */
     if (!aktif) {

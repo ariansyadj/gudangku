@@ -552,6 +552,10 @@ function renderOpname() {
 }
 
 function mulaiOpname(zonaId, rakId) {
+  /* defensif: kalau dipanggil dari handler DOM tanpa argumen, id-nya bisa
+     berupa Event. Buang — lebih baik cakupan "Semua" daripada rusak. */
+  if (zonaId && typeof zonaId !== 'string') zonaId = '';
+  if (rakId && typeof rakId !== 'string') rakId = '';
   const lokId = GK.getLokasiAktif() || (GK.lokasiList()[0] || {}).id;
   if (!lokId) { toast('Buat lokasi dulu di Master Rak'); return; }
   let cakupan = 'Semua', cakupanId = '';
@@ -2009,7 +2013,10 @@ function pasangEvent() {
   window.lihatRiwayatBarang = function (pid) { if (window.GKAlur) window.GKAlur.riwayatBarang(pid); };
 
   // opname
-  $('#btnMulaiOpname').onclick = mulaiOpname;
+  /* JANGAN `= mulaiOpname` langsung: browser meneruskan objek Event sebagai
+     argumen pertama, jadi zonaId berisi PointerEvent → sesi tersimpan dengan
+     cakupan "Zona [object PointerEvent]" dan tidak terikat zona/rak mana pun. */
+  $('#btnMulaiOpname').onclick = function () { mulaiOpname(); };
   $('#opnameRak').addEventListener('change', renderHitung);
   if ($('#opnameScanBarang')) {
     $('#opnameScanBarang').addEventListener('keydown', e => {
