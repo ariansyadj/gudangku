@@ -825,9 +825,18 @@
 
       var per = S.D.isi[r.id] || {};
       var levelBoxes = [];
+      /* Label kecil L1..Ln di tepi kiri tiap papan. Hanya rak TERPILIH yang
+         labelnya terlihat — kalau semua rak diberi label, numpuk dan berat.
+         `labelRak(penuh)` yang memutuskan, dipanggil dari showRak(). */
+      var lvLabels = [];
       for (var lv = 1; lv <= r.level_count; lv++) {
         var y = 0.28 + (lv - 1) * LVL;
         node.add(box(RX - 0.1, 0.06, RZ - 0.08, '#9aa5b0', 0, y, 0));
+        var lbLv = label('L' + lv, 64, 48, 0.17, '#0f2b46', 'rgba(255,255,255,.92)', zc);
+        lbLv.position.set(-(RX / 2) - 0.13, y + 0.02, RZ / 2 - 0.16);
+        lbLv.visible = false;
+        node.add(lbLv);
+        lvLabels.push(lbLv);
         var isi = per[lv] || [];
         var total = isi.reduce(function (s, p) { return s + p.qty; }, 0);
         /* satu kubus per PRODUK (bukan per kategori) → bisa diketuk & disorot */
@@ -876,7 +885,7 @@
         });
       }
       S.scene.add(punya(node));
-      S.rak[r.id] = { rak: r, group: node, levelBoxes: levelBoxes, label: lb, H: H, zc: zc };
+      S.rak[r.id] = { rak: r, group: node, levelBoxes: levelBoxes, label: lb, lvLabels: lvLabels, H: H, zc: zc };
     });
 
     /* Dinding sudah dibangun di bangunLingkungan() dengan gaya minimalis
@@ -1169,6 +1178,14 @@
   function showRak(rakId) {
     S.sel = rakId || null;
     clearSorot();
+    /* Label level L1..Ln hanya menyala untuk rak yang sedang dipilih.
+       Semua rak sekaligus = numpuk + mahal. */
+    Object.keys(S.rak).forEach(function (id) {
+      var ls = S.rak[id].lvLabels;
+      if (!ls) return;
+      var on = (id === S.sel);
+      ls.forEach(function (l) { l.visible = on; });
+    });
     /* Pilihan barang lama tetap dipakai kalau dikunci; kalau tidak dikunci
        dan pindah rak, pilihan ikut pindah rak agar tidak salah operate. */
     if (S.pilih && rakId && S.pilih.rak !== rakId) {

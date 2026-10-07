@@ -61,7 +61,14 @@
     if (!dock) return;
     dock.classList.add('tampil');
     var sel = SCAN_TARGET[halamanAktif()] || '';
-    dock.classList.toggle('ada-tujuan', !!(sel && document.querySelector(sel)));
+    /* WAJIB cek element-nya benar-benar TERLIHAT. Kolom scan opname ada di
+       DOM sejak awal tapi panel hitungnya masih display:none → kalau hanya
+       "ada di DOM", dock terlihat siap menerima scan padahal tidak ada yang
+       akan terjadi. Itu sebabnya scan di opname terasa "sama saja dengan
+       menu awal". */
+    var el = sel ? document.querySelector(sel) : null;
+    var kelihatan = !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
+    dock.classList.toggle('ada-tujuan', kelihatan);
   }
   /* Enter dari scanner diarahkan ke dock, lalu dock meneruskan ke halaman aktif */
   function pasangEnterGlobal() {
@@ -95,16 +102,28 @@
   function kirimScan(teks) {
     var t = String(teks || '').trim();
     if (!t) return;
-    var sel = SCAN_TARGET[halamanAktif()] || '';
+    var hal = halamanAktif();
+    /* Di halaman Opname: kalau belum ada layar hitung terbuka, buka dulu
+       sesi yang sedang berjalan. Tanpa ini scan masuk ke input yang tidak
+       terlihat (panel masih display:none) dan staff merasa seperti
+       scan di menu awal — tidak ada yang terjadi. */
+    if (hal === 'opname' && typeof window.siapkanOpnameUntukScan === 'function') {
+      window.siapkanOpnameUntukScan();
+    }
+    var sel = SCAN_TARGET[hal] || '';
     var target = sel ? document.querySelector(sel) : null;
     if (target) {
       target.value = t;
       target.dispatchEvent(new Event('input'));
+      /* PENTING: pilih SATU cara, jangan klik tombol lalu Enter juga.
+         Dua-duanya memanggil handler yang sama → satu scan terhitung 2x,
+         dan panggilan kedua berakhir dengan "Scan barcode dulu" karena
+         input sudah dikosongkan. */
       var btn = target.parentNode && target.parentNode.querySelector('.btn-scan, button');
       if (btn) btn.click();
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      else target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       /* Di halaman 3D, scan juga harus memindahkan kamera ke rak barang itu. */
-      if (halamanAktif() === '3d') fokuskanDariSKU(t);
+      if (hal === '3d') fokuskanDariSKU(t);
       return;
     }
     /* fallback: cari produk di seluruh data lalu buka halaman Cari */

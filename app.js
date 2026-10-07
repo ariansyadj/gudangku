@@ -419,6 +419,82 @@ function simpanKeluar() {
 
 let opnameTerpilih = null;
 
+/* ============================================================
+   INTI OPNAME — SATU SUMBER untuk menu biasa DAN menu 3D.
+   Semua hitung lewat 2 fungsi ini:
+     opnameTambah()  → scan (mode "tambah"), +1 setiap scan
+     opnameSet()     → manual, set jumlah fisik
+   Dipakai app.js (menu) DAN scene3d-ops.js (3D) supaya angka
+   di kedua tampilan dijamin sama.
+   ============================================================ */
+
+/* posisi sistem untuk satu (rak, produk, level, kotak).
+   Sumber tunggal = GK.posisiDiRak, sama dengan yang dilihat menu. */
+function opnamePosisi(rakId, pid, lv, sl) {
+  return GK.posisiDiRak(rakId).find(p =>
+    p.produk_id === pid && Number(p.level) === Number(lv || 0) && (p.slot || '') === (sl || ''));
+}
+
+/* rekaman opname untuk satu (rak, produk, level, kotak) */
+function opnameCari(rakId, pid, lv, sl, sesiId) {
+  const id = sesiId || opnameTerpilih;
+  if (!id) return null;
+  return GK.opnameItem(id).find(x =>
+    x.rak_id === rakId && x.produk_id === pid &&
+    Number(x.level) === Number(lv || 0) && (x.slot || '') === (sl || '')) || null;
+}
+
+/* posisi yang dipakai untuk satu produk di rak tsb.
+   Kalau produk ada di >1 level/kotak → yang BELUM PENUH dulu
+   (level terendah). Ini yang membuat scan "otomatis terhitung"
+   benar: user tidak perlu memilih level, sistem memakai slot
+   yang memang masih kurang. */
+function opnamePilihPosisi(rakId, pid, sesiId) {
+  const pos = GK.posisiDiRak(rakId).filter(p => p.produk_id === pid && Number(p.qty) > 0);
+  if (!pos.length) return null;
+  const urut = pos.slice().sort((a, b) =>
+    Number(a.level) - Number(b.level) || String(a.slot || '').localeCompare(String(b.slot || '')));
+  /* pakai yang belum penuh dulu; kalau semua penuh, pakai yang pertama */
+  for (const p of urut) {
+    const rec = opnameCari(rakId, pid, p.level, p.slot, sesiId);
+    const fisik = rec ? Number(rec.qty_fisik) : 0;
+    if (Number(p.qty) > fisik) return p;
+  }
+  return urut[0];
+}
+
+/* +1 satu barang (mode scan). lv/sl opsional — kalau tidak diberi,
+   dipakai posisi yang belum penuh. Mengembalikan {item, baru, sistem, pos}. */
+function opnameTambah(rakId, pid, lv, sl, sesiId) {
+  const id = sesiId || opnameTerpilih;
+  if (!id) { toast('⚠️ Belum ada sesi opname'); return null; }
+  const adaLevel = (lv !== undefined && lv !== null && lv !== '');
+  let pos = adaLevel
+    ? GK.posisiDiRak(rakId).find(p => p.produk_id === pid &&
+        Number(p.level) === Number(lv) && (p.slot || '') === (sl || ''))
+    : null;
+  if (!pos) pos = opnamePilihPosisi(rakId, pid, id);
+  const adaDiRak = !!pos;
+  const p = pos || { level: 0, slot: '' };
+  const r = GK.opnameItemTambahSatu(
+    id, pid, rakId, adaDiRak ? Number(pos.qty) : 0,
+    adaDiRak ? '' : 'Barang tidak terdaftar di rak ini',
+    adaDiRak ? (Number(pos.level) || 0) : 0, adaDiRak ? (pos.slot || '') : ''
+  );
+  return { item: r.item, baru: r.baru, sistem: adaDiRak ? Number(pos.qty) : 0, pos: p, adaDiRak };
+}
+
+/* set jumlah fisik (mode manual). Mengembalikan {item, sistem}. */
+function opnameSet(rakId, pid, lv, sl, fisik, sesiId) {
+  const id = sesiId || opnameTerpilih;
+  if (!id) { toast('⚠️ Belum ada sesi opname'); return null; }
+  const pos = opnamePosisi(rakId, pid, lv, sl);
+  const sistem = pos ? Number(pos.qty) : 0;
+  const r = GK.opnameItemSet(id, pid, rakId, sistem, Number(fisik) || 0, '',
+    Number(lv) || 0, sl || '');
+  return { item: r.item, sistem };
+}
+
 /* ---------- OPNAME ---------- */
 /* Jembatan 3D -> menu: buka layar Hitung yang SUDAH terarah ke satu rak.
    Dipanggil dari scene3d-ops.js saat user menekan "Layar Hitung".
@@ -497,13 +573,41 @@ function mulaiOpname(zonaId, rakId) {
 function bukaKerjaOpname(id) {
   opnameTerpilih = id;
   const o = GK.opnameList().find(x => x.id === id);
+  if (!o) { toast('⚠️ Sesi opname tidak ditemukan'); return; }
   $('#opnameKerja').style.display = 'block';
   $('#opnameKerjaJudul').textContent = 'Hitung — ' + o.kode;
-  isiPilihanRak($('#opnameRak'), $('#opnameRak').value, GK.getLokasiAktif());
+  /* Rak pertama yang BENERAN ada isinya. Kalau tidak, daftar Hitung kosong
+     padahal rak ada — user mengira sesi-nya rusak. */
+  isiPilihanRak($('#opnameRak'), null, GK.getLokasiAktif());
+  const adaIsi = Array.from($('#opnameRak').options).find(o2 =>
+    GK.posisiDiRak(o2.value).some(p => Number(p.qty) > 0));
+  if (adaIsi) $('#opnameRak').value = adaIsi.value;
+  /* mode ikut sesi yang disimpan, default scan */
   const radioTambah = document.querySelector('input[name="modeOpname"][value="tambah"]');
   if (radioTambah) radioTambah.checked = true;
+  gantiModeOpname(true);
+  /* kalau sesi bercakupan rak tertentu → langsung arahkan ke rak itu */
+  const rSesi = (GK.rakListLokasi ? GK.rakListLokasi(GK.getLokasiAktif()) : [])
+    .find(r => r.id === o.cakupan_id);
+  if (rSesi && Array.from($('#opnameRak').options).some(x => x.value === rSesi.id)) {
+    $('#opnameRak').value = rSesi.id;
+  }
   renderHitung();
   setTimeout(() => { const el = $('#opnameScanBarang'); if (el) el.focus(); }, 300);
+}
+
+/* Saat dock scan memanggil: buka sesi yang sedang berjalan supaya kolom
+   scan opname benar-benar siap (tidak terkunci di panel tersembunyi). */
+function siapkanOpnameUntukScan() {
+  if (opnameTerpilih && $('#opnameKerja').style.display !== 'none') return true;
+  const berjalan = GK.opnameList().filter(o => o.status === 'Berjalan')[0];
+  if (!berjalan) {
+    toast('Belum ada sesi opname. Buat dulu di halaman ini.');
+    return false;
+  }
+  pindahPage('opname');
+  bukaKerjaOpname(berjalan.id);
+  return true;
 }
 
 function renderHitung() {
@@ -513,38 +617,64 @@ function renderHitung() {
   if (!pos.length) { $('#opnameDaftar').innerHTML = '<div class="empty">Rak ini kosong.</div>'; return; }
 
   const sudah = GK.opnameItem(opnameTerpilih).filter(x => x.rak_id === rak_id);
-  $('#opnameDaftar').innerHTML = pos.map((p, i) => {
-    const prod = GK.produkList().find(x => x.id === p.produk_id);
-    if (!prod) return '';
-    /* rekaman opname kini per (level, kotak) — cocokkan juga, bukan cuma produk.
-       Kalau tidak, semua baris level milik satu produk memakai angka yang sama. */
+  /* dikelompokkan per level (L1 paling bawah) lalu per kotak, persis seperti
+     susunan rakfisik — jadi yang menghitung di 3D tidak perlu menebak. */
+  const perLevel = {};
+  pos.forEach(p => {
     const lv = Number(p.level) || 0, sl = p.slot || '';
-    const rec = sudah.find(s => s.produk_id === prod.id &&
-      (Number(s.level) || 0) === lv && (s.slot || '') === sl);
-    const fisik = rec ? rec.qty_fisik : '';
-    const sel = rec ? Number(rec.qty_fisik) - Number(p.qty) : null;
-    let kls = '';
-    if (rec) kls = sel === 0 ? 'selesai' : 'selisih';
-    return `<div class="hitung-row ${kls}" data-baris="${i}" id="baris-${prod.id}-L${lv}${p.slot ? '-K' + p.slot : ''}">
-      <div class="info">
-        <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
-        <div class="item-sub">
-          <span class="item-sku">${esc(prod.sku)}</span>
-          sistem: <b>${p.qty}</b>${rec ? ` · fisik: <b>${rec.qty_fisik}</b>` : ''}
-          ${sel !== null && sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>` : ''}
-          ${sel === 0 ? '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>' : ''}
-        </div>
-      </div>
-      <input type="number" inputmode="numeric" placeholder="fisik" value="${fisik}"
-             data-prod="${prod.id}" data-sistem="${p.qty}" data-rak="${rak_id}" data-level="${lv}" data-slot="${esc(p.slot || '')}" class="input-fisik">
-      ${rec ? `<button class="btn-reset" onclick="resetBarisOpname('${prod.id}',${lv},'${esc(p.slot || '')}')" title="Hitung ulang">↺</button>` : ''}
+    perLevel[lv] = perLevel[lv] || {};
+    perLevel[lv][sl] = perLevel[lv][sl] || [];
+    perLevel[lv][sl].push(p);
+  });
+
+  let html = '';
+  Object.keys(perLevel).map(Number).sort((a, b) => a - b).forEach(lv => {
+    const totalLv = Object.keys(perLevel[lv]).reduce((s, sl) =>
+      s + perLevel[lv][sl].reduce((t, p) => t + Number(p.qty), 0), 0);
+    const sudahLv = sudah.filter(s => (Number(s.level) || 0) === lv).length;
+    const jmlLv = Object.keys(perLevel[lv]).reduce((s, sl) => s + perLevel[lv][sl].length, 0);
+    html += `<div class="lv-kepala ${sudahLv === jmlLv ? 'lengkap' : ''}">
+      <b>L${lv}</b> · ${jmlLv} item · ${totalLv} pcs
+      <span class="lv-kepala-status">${sudahLv}/${jmlLv} dihitung</span>
     </div>`;
-  }).join('');
+
+    Object.keys(perLevel[lv]).sort().forEach(sl => {
+      if (sl) html += `<div class="lv-kotak">📦 Kotak ${esc(sl)}</div>`;
+      perLevel[lv][sl].forEach(p => {
+        const prod = GK.produkList().find(x => x.id === p.produk_id);
+        if (!prod) return;
+        const s = sl || '';
+        /* rekaman opname per (level, kotak) — cocokkan juga, bukan cuma produk */
+        const rec = sudah.find(x => x.produk_id === prod.id &&
+          (Number(x.level) || 0) === lv && (x.slot || '') === s);
+        const fisik = rec ? rec.qty_fisik : '';
+        const sel = rec ? Number(rec.qty_fisik) - Number(p.qty) : null;
+        const kls = rec ? (sel === 0 ? 'selesai' : 'selisih') : '';
+        html += `<div class="hitung-row ${kls}" id="baris-${prod.id}-L${lv}${s ? '-K' + s : ''}">
+          <div class="info">
+            <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
+            <div class="item-sub">
+              <span class="lv-tag">L${lv}${s ? '/' + esc(s) : ''}</span>
+              <span class="item-sku">${esc(prod.sku)}</span>
+              sistem: <b>${p.qty}</b>${rec ? ` · fisik: <b>${rec.qty_fisik}</b>` : ''}
+              ${sel !== null && sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>` : ''}
+              ${sel === 0 ? '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>' : ''}
+            </div>
+          </div>
+          <input type="number" inputmode="numeric" placeholder="fisik" value="${fisik}"
+                 data-prod="${prod.id}" data-sistem="${p.qty}" data-rak="${rak_id}"
+                 data-level="${lv}" data-slot="${esc(s)}" class="input-fisik">
+          ${rec ? `<button class="btn-reset" onclick="resetBarisOpname('${prod.id}',${lv},'${esc(s)}')" title="Hitung ulang">↺</button>` : ''}
+        </div>`;
+      });
+    });
+  });
+  $('#opnameDaftar').innerHTML = html;
 
   $$('.input-fisik').forEach(inp => {
     inp.addEventListener('blur', simpanHitung);
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); simpanHitung.call(inp); } });
-    inp.addEventListener('focus', () => sorotBaris(inp.dataset.prod));
+    inp.addEventListener('focus', () => sorotBaris(inp.dataset.prod, inp.dataset.level, inp.dataset.slot));
   });
 
   // sembunyikan kolom input saat mode scan bertambah
@@ -557,18 +687,24 @@ function renderHitung() {
   tampilkanRingkasOpname();
 }
 
-/* saat mode diganti */
-function gantiModeOpname() {
+/* Saat mode diganti. `tanpaRender` HANYA benar kalau literal `true` —
+   fungsi ini juga dipakai sebagai listener `change`, jadi argumennya
+   Event object yang selalu truthy. Kalau dicek truthy biasa, renderHitung()
+   tidak pernah jalan dan kolom input manual tidak pernah muncul. */
+function gantiModeOpname(tanpaRender) {
+  const lewati = (tanpaRender === true);
   const mode = modeOpname();
   const hint = $('#hintModeOpname');
   if (hint) {
     hint.innerText = mode === 'tambah'
-      ? 'Tembak barcode barang satu per satu — jumlahnya bertambah sendiri. Tidak perlu ketik.'
-      : 'Scan barcode → baris tersorot → ketik jumlah fisik → Enter.';
+      ? '📷 Scan SKU/barcode satu per satu — jumlah bertambah sendiri, tidak perlu ketik. ' +
+        'Kalau satu barang ada di beberapa level, sistem menghitung ke level yang belum penuh.'
+      : '⌨️ Isi manual: ketik jumlah fisik per baris lalu Enter. ' +
+        'Scan barcode dulu untuk melompat ke baris barang itu.';
   }
   const inp = $('#opnameScanBarang');
-  if (inp) inp.placeholder = mode === 'tambah' ? 'Scan barang (tiap scan +1)…' : 'Scan barcode produk…';
-  renderHitung();
+  if (inp) inp.placeholder = mode === 'tambah' ? 'Scan SKU / barcode (tiap scan +1)…' : 'Scan SKU / barcode → lalu ketik jumlah…';
+  if (!lewati) renderHitung();
   if (inp) inp.focus();
 }
 
@@ -586,17 +722,25 @@ function barisOpnameSemua(prodId) {
   return Array.prototype.slice.call(document.querySelectorAll('[id^="baris-' + prodId + '"]'));
 }
 
-/* sorot baris yang sedang dihitung */
-function sorotBaris(prodId) {
+/* sorot baris yang sedang dihitung (sadar level + kotak) */
+function sorotBaris(prodId, level, slot) {
   $$('.hitung-row').forEach(r => r.classList.remove('aktif'));
-  const el = barisOpname(prodId);
+  const el = barisOpname(prodId, level, slot);
   if (el) {
     el.classList.add('aktif');
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 }
 
-/* ringkasan berjalan saat opname */
+/* segarkan tampilan 3D (warna kubus ikut hasil hitung) tanpa error
+   kalau scene belum dibangun / halaman 3D tidak aktif */
+function segarkan3D() {
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) {
+    try { Scene3D.perbarui(); } catch (e) { /* scene belum siap */ }
+  }
+}
+
+/* ringkasan berjalan saat opname — per level, sesuai cara kerja rak */
 function tampilkanRingkasOpname() {
   const el = document.getElementById('opnameRingkas');
   if (!el || !opnameTerpilih) return;
@@ -605,11 +749,35 @@ function tampilkanRingkasOpname() {
   const diRak = semua.filter(x => x.rak_id === rak_id);
   const cocok = diRak.filter(x => x.selisih === 0).length;
   const beda = diRak.filter(x => x.selisih !== 0).length;
-  const totalSistem = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0).length;
+  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  const totalSistem = pos.length;
+
+  /* rincian per level supaya staff tahu mana yang belum selesai */
+  const perLevel = {};
+  pos.forEach(p => {
+    const lv = Number(p.level) || 0;
+    perLevel[lv] = perLevel[lv] || { total: 0, sudah: 0 };
+    perLevel[lv].total++;
+  });
+  diRak.forEach(x => {
+    const lv = Number(x.level) || 0;
+    if (!perLevel[lv]) return;
+    /* satu rekaman = satu posisi; hitung yang sudah ada salinannya */
+    const n = pos.filter(p => (Number(p.level) || 0) === lv &&
+      (p.slot || '') === (x.slot || '') && p.produk_id === x.produk_id).length;
+    perLevel[lv].sudah += Math.max(1, n);
+  });
+  const rincian = Object.keys(perLevel).map(Number).sort((a, b) => a - b)
+    .map(lv => {
+      const s = perLevel[lv];
+      const ok = s.total > 0 && s.sudah >= s.total;
+      return `<span class="rk-lv ${ok ? 'ok' : ''}">L${lv} ${s.sudah}/${s.total}${ok ? ' ✓' : ''}</span>`;
+    }).join(' ');
 
   el.innerHTML = `📋 Sudah dihitung: <b>${diRak.length}</b> dari ${totalSistem} barang
     &nbsp;·&nbsp; ✅ <b>${cocok}</b> cocok
-    ${beda ? `&nbsp;·&nbsp; ⚠️ <b>${beda}</b> selisih` : ''}`;
+    ${beda ? `&nbsp;·&nbsp; ⚠️ <b>${beda}</b> selisih` : ''}
+    ${rincian ? `<div class="rk-level">${rincian}</div>` : ''}`;
 }
 
 /* ==== MODE SCAN ====
@@ -643,100 +811,98 @@ function scanBarangOpname() {
     return;
   }
 
-  const pos = GK.posisiProduk(prod.id).find(x => x.rak_id === rak_id);
+  const pos = opnamePilihPosisi(rak_id, prod.id);
   const adaDiRak = !!pos;
 
-  // === MODE TAMBAH: langsung +1 ===
+  // === MODE TAMBAH: scan otomatis +1, tanpa ketik jumlah ===
   if (modeOpname() === 'tambah') {
-    const sistem = adaDiRak ? Number(pos.qty) : 0;
-    // SATU operasi + satu simpan — cepat walau di-scan puluhan kali
-    const r = GK.opnameItemTambahSatu(
-      opnameTerpilih, prod.id, rak_id, sistem,
-      adaDiRak ? '' : 'Barang tidak terdaftar di rak ini',
-      adaDiRak ? (Number(pos.level) || 0) : 0, adaDiRak ? (pos.slot || '') : ''
-    );
-    const fisikBaru = r.item.qty_fisik;
+    const r = opnameTambah(rak_id, prod.id);
+    const sistem = r.sistem;
+    const fisikBaru = Number(r.item.qty_fisik);
+    const lv = r.pos.level, sl = r.pos.slot || '';
     inp.value = '';
 
     if (!adaDiRak) {
       // barang tidak ada di rak ini — cek apakah belum punya rak sama sekali
       const punyaRak = GK.posisiProduk(prod.id).filter(x => Number(x.qty) > 0).length > 0;
-      if (!punyaRak) {
-        inp.value = '';
-        tawarkanPetakan(prod);
-        return;
-      }
-      if (r.baru) tambahBarisTakTerduga(prod, rak_id, fisikBaru);
-      else perbaruiBarisHitung(prod.id, 0, fisikBaru);
+      if (!punyaRak) { inp.value = ''; tawarkanPetakan(prod); return; }
+      if (r.baru) tambahBarisTakTerduga(prod, rak_id, fisikBaru, lv, sl);
+      else perbaruiBarisHitung(prod.id, 0, fisikBaru, lv, sl);
       toast(`⚠️ +1 ${prod.nama} (tidak terdaftar di rak ini)`);
       inp.focus();
+      tampilkanRingkasOpname();
       return;
     }
 
-    if (r.baru) tambahBarisKeDaftar(prod.id, sistem, fisikBaru);
-    else perbaruiBarisHitung(prod.id, sistem, fisikBaru);
-    sorotBaris(prod.id);
+    if (r.baru) tambahBarisKeDaftar(prod.id, sistem, fisikBaru, lv, sl);
+    else perbaruiBarisHitung(prod.id, sistem, fisikBaru, lv, sl);
+    sorotBaris(prod.id, lv, sl);
     const beda = fisikBaru - sistem;
-    toast(`✅ ${fisikBaru}${beda !== 0 ? ' (sistem ' + sistem + ')' : ' — cocok'}`);
+    toast(`✅ ${prod.varian ? prod.varian + ' · ' : ''}L${lv}${sl ? '/' + sl : ''} → ${fisikBaru}${beda !== 0 ? ' (sistem ' + sistem + ')' : ' — cocok'}`);
     tampilkanRingkasOpname();
+    segarkan3D();
     inp.focus();
     return;
   }
 
-  // === MODE MANUAL: sorot lalu ketik ===
+  // === MODE MANUAL: scan menyorot baris → user ketik jumlah fisik ===
   if (!adaDiRak) {
     const raks = GK.posisiProduk(prod.id).map(x => GK.rakLengkap(x.rak_id).label).join(', ');
 
     // kalau barang BELUM punya rak sama sekali → tawarkan petakan
     const punyaRak = GK.posisiProduk(prod.id).filter(x => Number(x.qty) > 0).length > 0;
-    if (!punyaRak) {
-      inp.value = '';
-      tawarkanPetakan(prod);
-      return;
-    }
+    if (!punyaRak) { inp.value = ''; tawarkanPetakan(prod); return; }
 
     toast(`⚠️ ${prod.nama} tidak di rak ini${raks ? ' — ada di: ' + raks : ''}`);
     inp.value = '';
     return;
   }
-  sorotBaris(prod.id);
-  const inputFisik = document.querySelector(`.input-fisik[data-prod="${prod.id}"]`);
-  if (inputFisik) { inputFisik.focus(); inputFisik.select(); }
+  const lv = pos.level, sl = pos.slot || '';
+  sorotBaris(prod.id, lv, sl);
+  const inputFisik = document.querySelector(
+    `.input-fisik[data-prod="${prod.id}"][data-level="${lv}"][data-slot="${sl}"]`) ||
+    document.querySelector(`.input-fisik[data-prod="${prod.id}"]`);
+  if (inputFisik) {
+    if (modeOpname() !== 'tambah') inputFisik.style.display = '';
+    inputFisik.focus(); inputFisik.select();
+  }
   inp.value = '';
-  toast('📍 ' + prod.nama + (prod.varian ? ' — ' + prod.varian : ''));
+  toast('📍 ' + prod.nama + (prod.varian ? ' — ' + prod.varian : '') + ` · L${lv}${sl ? '/' + sl : ''}`);
 }
 
 /* perbarui satu baris tampilan tanpa render ulang seluruh daftar */
 function perbaruiBarisHitung(prodId, sistem, fisik, level, slot) {
   const baris = barisOpname(prodId, level, slot);
-  if (!baris) { tambahBarisKeDaftar(prodId, sistem, fisik); return; }
+  if (!baris) { tambahBarisKeDaftar(prodId, sistem, fisik, level, slot); return; }
   const sel = fisik - sistem;
   baris.classList.remove('aktif', 'selesai', 'selisih');
   baris.classList.add(sel === 0 ? 'selesai' : 'selisih');
   const info = baris.querySelector('.item-sub');
   if (info) {
     const prod = GK.produkList().find(x => x.id === prodId);
-    info.innerHTML = `<span class="item-sku">${esc(prod ? prod.sku : '')}</span>
+    info.innerHTML = `<span class="lv-tag">L${Number(level) || 0}${(slot || '') ? '/' + esc(slot) : ''}</span>
+      <span class="item-sku">${esc(prod ? prod.sku : '')}</span>
       sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
       ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
                   : '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>'}`;
   }
   const inp = baris.querySelector('.input-fisik');
   if (inp) inp.value = fisik;
+  segarkanKepalaLevel();
 }
 
 /* tambahkan baris barang yang tidak terdaftar di rak ini */
-function tambahBarisTakTerduga(prod, rak_id, fisik) {
+function tambahBarisTakTerduga(prod, rak_id, fisik, level, slot) {
   const wadah = $('#opnameDaftar');
-  if (barisOpname(prod.id)) {
-    perbaruiBarisHitung(prod.id, 0, fisik);
+  const lv = Number(level) || 0, sl = slot || '';
+  if (barisOpname(prod.id, lv, sl)) {
+    perbaruiBarisHitung(prod.id, 0, fisik, lv, sl);
     return;
   }
   if (wadah.querySelector('.empty')) wadah.innerHTML = '';
-  if (wadah.querySelector('.empty')) wadah.innerHTML = '';
   const div = document.createElement('div');
   div.className = 'hitung-row selisih baris-baru';
-  div.id = 'baris-' + prod.id;
+  div.id = 'baris-' + prod.id + '-L' + lv + (sl ? '-K' + sl : '');
   div.innerHTML = `
     <div class="info">
       <div class="item-judul" style="font-size:13px">⚠️ ${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
@@ -746,27 +912,31 @@ function tambahBarisTakTerduga(prod, rak_id, fisik) {
         <span class="selisih-tag" style="color:#b45309">(tidak terdaftar di rak ini)</span>
       </div>
     </div>
-    <button class="btn-reset" onclick="resetBarisOpname('${prod.id}')" title="Hitung ulang">↺</button>`;
+    <button class="btn-reset" onclick="resetBarisOpname('${prod.id}',${lv},'${esc(sl)}')" title="Hitung ulang">↺</button>`;
   wadah.appendChild(div);
 }
 
-/* tambahkan baris baru tanpa render ulang seluruh daftar */
-function tambahBarisKeDaftar(prodId, sistem, fisik) {
+/* tambahkan baris baru tanpa render ulang seluruh daftar.
+   WAJIB membawa level + kotak, kalau tidak id-nya bentrok dengan
+   baris lain milik produk yang sama di level berbeda. */
+function tambahBarisKeDaftar(prodId, sistem, fisik, level, slot) {
   const rak_id = $('#opnameRak').value;
   const prod = GK.produkList().find(x => x.id === prodId);
   if (!prod || !rak_id) return;
+  const lv = Number(level) || 0, sl = slot || '';
   const wadah = $('#opnameDaftar');
   if (wadah.querySelector('.empty')) wadah.innerHTML = '';
-  if (barisOpname(prodId)) return;
+  if (barisOpname(prodId, lv, sl)) return;
 
   const sel = fisik - sistem;
   const div = document.createElement('div');
   div.className = 'hitung-row ' + (sel === 0 ? 'selesai' : 'selisih') + ' baris-baru';
-  div.id = 'baris-' + prodId;
+  div.id = 'baris-' + prodId + '-L' + lv + (sl ? '-K' + sl : '');
   div.innerHTML = `
     <div class="info">
       <div class="item-judul" style="font-size:13px">${esc(prod.nama)}${prod.varian ? ' — ' + esc(prod.varian) : ''}</div>
       <div class="item-sub">
+        <span class="lv-tag">L${lv}${sl ? ' / ' + esc(sl) : ''}</span>
         <span class="item-sku">${esc(prod.sku)}</span>
         sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
         ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
@@ -774,9 +944,12 @@ function tambahBarisKeDaftar(prodId, sistem, fisik) {
       </div>
     </div>
     <input type="number" inputmode="numeric" value="${fisik}"
-           data-prod="${prodId}" data-sistem="${sistem}" data-rak="${rak_id}" class="input-fisik" style="display:none">
-    <button class="btn-reset" onclick="resetBarisOpname('${prodId}')" title="Hitung ulang">↺</button>`;
+           data-prod="${prodId}" data-sistem="${sistem}" data-rak="${rak_id}"
+           data-level="${lv}" data-slot="${esc(sl)}" class="input-fisik" style="display:none">
+    <button class="btn-reset" onclick="resetBarisOpname('${prodId}',${lv},'${esc(sl)}')" title="Hitung ulang">↺</button>`;
   wadah.appendChild(div);
+  const inp = div.querySelector('.input-fisik');
+  if (inp && modeOpname() === 'tambah') inp.style.display = 'none';
 }
 
 /* reset satu baris opname */
@@ -810,23 +983,24 @@ function simpanHitung() {
   if (inp.value === '') return;
   if (modeOpname() === 'tambah') return;  // mode scan: angka diisi otomatis
   const fisik = Number(inp.value);
-  const sistem = Number(inp.dataset.sistem);
   const prodId = inp.dataset.prod;
   const rakId = inp.dataset.rak;
+  const lv = Number(inp.dataset.level) || 0, sl = inp.dataset.slot || '';
 
-  // SATU operasi: hapus lama + simpan baru sekaligus
-  GK.opnameItemSet(opnameTerpilih, prodId, rakId, sistem, fisik, '', Number(inp.dataset.level) || 0, inp.dataset.slot || '');
+  const r = opnameSet(rakId, prodId, lv, sl, fisik);
+  const sistem = r.sistem;
   const sel = fisik - sistem;
 
   // tandai barisnya
-  const baris = barisOpname(prodId, Number(inp.dataset.level) || 0, inp.dataset.slot || '');
+  const baris = barisOpname(prodId, lv, sl);
   if (baris) {
     baris.classList.remove('aktif', 'selesai', 'selisih');
     baris.classList.add(sel === 0 ? 'selesai' : 'selisih');
     const info = baris.querySelector('.item-sub');
     if (info) {
       const prod = GK.produkList().find(x => x.id === prodId);
-      info.innerHTML = `<span class="item-sku">${esc(prod ? prod.sku : '')}</span>
+      info.innerHTML = `<span class="lv-tag">L${lv}${sl ? '/' + esc(sl) : ''}</span>
+        <span class="item-sku">${esc(prod ? prod.sku : '')}</span>
         sistem: <b>${sistem}</b> · fisik: <b>${fisik}</b>
         ${sel !== 0 ? `<span class="selisih-tag" style="color:#b91c1c">(${sel > 0 ? '+' : ''}${sel})</span>`
                     : '<span class="selisih-tag" style="color:#15803d">✓ cocok</span>'}`;
@@ -835,6 +1009,8 @@ function simpanHitung() {
 
   toast(sel === 0 ? '✅ Cocok' : `⚠️ Selisih ${sel > 0 ? '+' : ''}${sel}`);
   tampilkanRingkasOpname();
+  segarkanKepalaLevel();
+  segarkan3D();
 
   // siap untuk scan berikutnya
   const inpScan = $('#opnameScanBarang');
@@ -842,6 +1018,26 @@ function simpanHitung() {
     inpScan.value = '';
     inpScan.focus();
   }
+}
+
+/* Perbarui angka "n/m dihitung" pada kepala setiap level tanpa
+   membangun ulang seluruh daftar (dipakai setelah scan/manual). */
+function segarkanKepalaLevel() {
+  const rak_id = $('#opnameRak').value;
+  if (!rak_id || !opnameTerpilih) return;
+  const pos = GK.posisiDiRak(rak_id).filter(p => Number(p.qty) > 0);
+  const sudah = GK.opnameItem(opnameTerpilih).filter(x => x.rak_id === rak_id);
+  $$('#opnameDaftar .lv-kepala').forEach(kep => {
+    const lv = parseInt((kep.textContent.match(/^L(\d+)/) || [])[1], 10);
+    if (isNaN(lv)) return;
+    const punyaLv = pos.filter(p => (Number(p.level) || 0) === lv);
+    const jml = punyaLv.length;
+    /* posisi dianggap "sudah" kalau ada rekaman dengan level yang sama */
+    const n = sudah.filter(s => (Number(s.level) || 0) === lv).length;
+    const st = kep.querySelector('.lv-kepala-status');
+    if (st) st.textContent = `${n}/${jml} dihitung`;
+    kep.classList.toggle('lengkap', jml > 0 && n >= jml);
+  });
 }
 
 function tutupOpname(id) {

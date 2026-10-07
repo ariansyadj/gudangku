@@ -444,22 +444,57 @@
     tampilOpname(rakId, aktif);
   }
 
+  /* ---------- MODE OPNAME ----------
+     Dua metode, sama persis dengan menu Opname:
+       1. 📷 Scan SKU — tiap scan +1 otomatis
+       2. ⌨️ Manual — ketik jumlah fisik per baris
+     Semua pencatatan lewat window.opnameTambah / opnameSet (inti yang
+     sama dengan menu), jadi angka 3D dan menu tidak mungkin beda. */
+  function modeOm() { return OM_MODE; }
+  var OM_MODE = 'tambah';
+
   function tampilOpname(rakId, sesi) {
     var per = (S().D.isi[rakId] || {});
     var semuaItem = G().opnameItem(sesi.id).filter(function (x) { return x.rak_id === rakId; });
     var r = rakInfo(rakId);
     var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
     var ada = false, cocok = 0, selisih = 0;
-    var html = '<div class="s3d-hint">Sesi <b>' + esc(sesi.kode) + '</b> · rak <b>' + esc(label) + '</b><br>' +
-      'Dihitung <b>per level</b> — sama persis dengan layar Hitung di menu. Ketuk <b>+1</b> satu per satu.</div>';
+    var mode = modeOm();
+
+    var html = '<div class="s3d-hint">Sesi <b>' + esc(sesi.kode) + '</b> · rak <b>' + esc(label) + '</b> · ' +
+      'dihitung <b>per level</b>, sama persis dengan layar Hitung di menu.</div>';
+
+    /* pemilih metode */
+    html += '<div class="mode-pilih" style="margin-bottom:8px">' +
+      '<label class="mode-item"><input type="radio" name="modeOm3d" value="tambah"' + (mode === 'tambah' ? ' checked' : '') + '>' +
+      '<span>📷 <b>Scan SKU</b><br><small>tiap scan +1</small></span></label>' +
+      '<label class="mode-item"><input type="radio" name="modeOm3d" value="manual"' + (mode === 'manual' ? ' checked' : '') + '>' +
+      '<span>⌨️ <b>Manual</b><br><small>ketik jumlah</small></span></label></div>';
+
+    /* kolom scan (hanya mode scan) */
+    if (mode === 'tambah') {
+      html += '<div class="scan-box" style="margin-bottom:10px">' +
+        '<input type="text" id="s3dOmScan" class="scan-input" placeholder="Scan SKU / barcode…" autocomplete="off">' +
+        '<button type="button" class="btn-scan" id="s3dOmScanBtn">+1</button></div>' +
+        '<div class="s3d-hint">Tembak barcode satu per satu. Kalau satu barang ada di beberapa level, ' +
+        'otomatis masuk ke level yang belum penuh.</div>';
+    }
+
     /* PENTING: satu baris per (level, kotak) berisi produk — bukan per produk.
        Ini yang dipakai menu (GK.posisiDiRak); kalau 3D menjumlahkan semua
        level, angka "cocok/selisih" akan berbeda dari menu. */
-    Object.keys(per).forEach(function (lvs) {
-      per[lvs].forEach(function (p) {
-        var lv = Number(lvs) || 0;
+    var lvs = Object.keys(per).map(Number).sort(function (a, b) { return a - b; });
+    lvs.forEach(function (lv) {
+      var isi = per[lv] || [];
+      if (!isi.length) return;
+      ada = true;
+      var totalLv = isi.reduce(function (s, p) { return s + (Number(p.qty) || 0); }, 0);
+      var sudahLv = semuaItem.filter(function (x) { return (Number(x.level) || 0) === lv; }).length;
+      html += '<div class="s3d-omlv' + (sudahLv >= isi.length ? ' lengkap' : '') + '">' +
+        '<b>L' + lv + '</b> · ' + isi.length + ' item · ' + num(totalLv) + ' pcs ' +
+        '<span class="s3d-omlv-st">' + sudahLv + '/' + isi.length + '</span></div>';
+      isi.forEach(function (p) {
         var sl = p.slot || '';
-        ada = true;
         var it = semuaItem.filter(function (x) {
           return x.produk_id === p.produk_id && (Number(x.level) || 0) === lv && (x.slot || '') === sl;
         })[0];
@@ -467,10 +502,16 @@
         var fisik = it ? Number(it.qty_fisik) : null;
         var cls = '';
         if (fisik !== null) { if (fisik === sistem) { cls = ' ok'; cocok++; } else { cls = ' salah'; selisih++; } }
-        html += '<div class="s3d-om' + cls + '"><span><em>L' + lv + (sl ? '/' + esc(sl) : '') + '</em> ' +
-          esc(p.sku) + '</span>' +
-          '<b>' + (fisik === null ? '<i>belum</i>' : fisik + '/' + num(sistem)) + '</b>' +
-          '<button type="button" class="btn-primary s3dPlus1" data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '">+1</button>' +
+        html += '<div class="s3d-om' + cls + '"><span><em>' + (sl ? '📦' + esc(sl) : 'L' + lv) + '</em> ' +
+          esc(p.sku) + '</span>';
+        if (mode === 'manual') {
+          html += '<input type="number" inputmode="numeric" class="s3dOmInput" placeholder="fisik" ' +
+            'value="' + (fisik === null ? '' : fisik) + '" ' +
+            'data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '">';
+        } else {
+          html += '<b>' + (fisik === null ? '<i>belum</i>' : fisik + '/' + num(sistem)) + '</b>';
+        }
+        html += '<button type="button" class="btn-primary s3dPlus1" data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '" title="+1">+1</button>' +
           '<button type="button" class="btn-outline s3dReset1" data-pid="' + esc(p.produk_id) + '" data-lv="' + lv + '" data-sl="' + esc(sl) + '" title="Hitung ulang">↺</button></div>';
       });
     });
@@ -483,17 +524,72 @@
       if (typeof window.bukaHitungRak === 'function') window.bukaHitungRak(sesi.id, rakId);
       else if (typeof window.pindahPage === 'function') window.pindahPage('opname');
     });
-    setTimeout(function () {
+
+    /*_MODE_3D_*/ setTimeout(function () {
+      /* ganti metode → gambar ulang isi modal */
+      Array.prototype.forEach.call(document.querySelectorAll('input[name="modeOm3d"]'), function (r) {
+        r.onchange = function () { OM_MODE = r.value; tampilOpname(rakId, sesi); };
+      });
+
+      /* — metode SCAN: kolom scan di modal ini — */
+      var si = document.getElementById('s3dOmScan'), sb = document.getElementById('s3dOmScanBtn');
+      var jalankanScan = function () {
+        var t = si.value.trim();
+        if (!t) { toast('Scan SKU / barcode dulu'); return; }
+        var prod = G().produkByBarcode ? G().produkByBarcode(t) : null;
+        if (!prod) {
+          var h = G().produkCari(t);
+          prod = h.filter(function (p) {
+            return (G().posisiProduk(p.id) || []).some(function (x) { return x.rak_id === rakId; });
+          })[0] || h[0];
+        }
+        if (!prod) { toast('⚠️ "' + t + '" tidak dikenali'); si.value = ''; return; }
+        var res = window.opnameTambah ? window.opnameTambah(rakId, prod.id, null, '', sesi.id) : null;
+        if (!res) { G().opnameItemTambahSatu(sesi.id, prod.id, rakId, qtyDiRak(rakId, prod.id), 'Dari 3D'); }
+        else if (!res.adaDiRak) {
+          /* barang tidak terdaftar di rak ini — tetap dicatat sebagai kejujuran */
+          toast('⚠️ ' + prod.nama + ' tidak terdaftar di rak ini');
+        }
+        si.value = '';
+        toast('✅ +1 dicatat · ' + (res && res.pos ? 'L' + res.pos.level : ''));
+        if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
+        /* jangan tutup modal — scan berikutnya langsung bisa */
+        setTimeout(function () { tampilOpname(rakId, sesi); si.focus(); }, 20);
+      };
+      if (si) {
+        si.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); jalankanScan(); } };
+        si.focus();
+      }
+      if (sb) sb.onclick = jalankanScan;
+
+      /* — metode MANUAL: input jumlah fisik — */
+      Array.prototype.forEach.call(document.querySelectorAll('.s3dOmInput'), function (inp) {
+        var simpan = function () {
+          if (inp.value === '') return;
+          var pid = inp.getAttribute('data-pid');
+          var lv = Number(inp.getAttribute('data-lv')) || 0, sl = inp.getAttribute('data-sl') || '';
+          var sistem = qtyPosisi(rakId, pid, lv, sl);
+          if (window.opnameSet) window.opnameSet(rakId, pid, lv, sl, Number(inp.value), sesi.id);
+          else G().opnameItemSet(sesi.id, pid, rakId, sistem, Number(inp.value), '', lv, sl);
+          var beda = Number(inp.value) - sistem;
+          toast(beda === 0 ? '✅ Cocok' : '⚠️ Selisih ' + (beda > 0 ? '+' : '') + beda);
+          if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
+          setTimeout(function () { tampilOpname(rakId, sesi); }, 20);
+        };
+        inp.onblur = simpan;
+        inp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); simpan(); } };
+      });
+
+      /* +1 per baris (berlaku di kedua metode) */
       Array.prototype.forEach.call(document.querySelectorAll('.s3dPlus1'), function (btn) {
         btn.onclick = function () {
           var pid = btn.getAttribute('data-pid');
           var lv = Number(btn.getAttribute('data-lv')) || 0, sl = btn.getAttribute('data-sl') || '';
           var sistem = qtyPosisi(rakId, pid, lv, sl);
-          G().opnameItemTambahSatu(sesi.id, pid, rakId, sistem, 'Dari 3D', lv, sl);
-          window.tutupModal();
-          toast('✅ +1 dicatat');
+          if (window.opnameTambah) window.opnameTambah(rakId, pid, lv, sl, sesi.id);
+          else G().opnameItemTambahSatu(sesi.id, pid, rakId, sistem, 'Dari 3D', lv, sl);
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
-          setTimeout(function () { tampilOpname(rakId, sesi); }, 30);
+          setTimeout(function () { tampilOpname(rakId, sesi); }, 20);
         };
       });
       Array.prototype.forEach.call(document.querySelectorAll('.s3dReset1'), function (btn) {
@@ -504,10 +600,9 @@
             return x.produk_id === pid && x.rak_id === rakId &&
               (Number(x.level) || 0) === lv && (x.slot || '') === sl;
           }).map(function (x) { return x.id; }));
-          window.tutupModal();
           toast('↺ Dihitung ulang');
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
-          setTimeout(function () { tampilOpname(rakId, sesi); }, 30);
+          setTimeout(function () { tampilOpname(rakId, sesi); }, 20);
         };
       });
     }, 45);
