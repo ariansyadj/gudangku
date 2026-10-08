@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=127">
-<link rel="stylesheet" href="scene3d.css?v=127">
+<link rel="stylesheet" href="style.css?v=129">
+<link rel="stylesheet" href="scene3d.css?v=129">
 </head>
 <body>
 
@@ -80,6 +80,7 @@
   <a data-page="pindah" class="nav-item">↔️ Pindah Rak</a>
   <a data-page="transfer" class="nav-item">🔁 Transfer Antar Lokasi</a>
   <a data-page="opname" class="nav-item">📋 Opname</a>
+  <a data-page="retur" class="nav-item">↩ Retur <span id="badgeRetur" class="nav-badge"></span></a>
   <a data-page="rak" class="nav-item">🗄️ Master Rak</a>
   <a data-page="label" class="nav-item">🏷️ Cetak Label Rak</a>
   <a data-page="peta" class="nav-item">🗺️ Peta Rak</a>
@@ -637,6 +638,50 @@
     </div>
   </section>
 
+  <!-- ============ RETUR ============ -->
+  <section class="page" id="page-retur">
+    <h1 class="page-title">↩ Retur</h1>
+    <div class="info-box" style="background:#fef3c7;border:1px solid #fcd34d">
+      Barang retur <b>tidak langsung bisa dijual</b>. Dia masuk <b>rak karantina</b> (rak yang
+      ditandai perannya "retur" di Master Rak), lalu menunggu cek: <b>Layak</b> (balik ke rak normal),
+      <b>Cacat</b> (tetap dikarantina), atau <b>Tolak</b> (dibuang).
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Ringkasan</h2></div>
+      <div id="returRingkas" class="info-box"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Catat Retur Masuk</h2></div>
+      <div id="returInfoLokasi" class="info-box" style="margin-bottom:10px"></div>
+      <div id="returKosong" class="empty" style="display:none">
+        Belum ada rak karantina di lokasi ini. Buka <b>Master Rak → tab Rak</b>, lalu tandai
+        satu rak dengan peran <b>Karantina</b>.
+      </div>
+      <div id="returForm">
+        <label>Produk</label>
+        <select id="returProduk"></select>
+        <label>Dari rak</label>
+        <select id="returDari"></select>
+        <label>Ke rak karantina</label>
+        <select id="returKarantina"></select>
+        <label>Level asal</label>
+        <select id="returLevel"></select>
+        <label>Jumlah</label>
+        <input type="number" id="returQty" min="1" value="1">
+        <label>Catatan</label>
+        <input type="text" id="returCatatan" placeholder="mis. LCD retur pelanggan, tutup retak">
+        <button class="btn-primary" id="btnReturMasuk">↩ Catat Retur Masuk</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Daftar Retur</h2></div>
+      <div id="returList" class="list"></div>
+    </div>
+  </section>
+
   <!-- ============ MASTER RAK ============ -->
   <section class="page" id="page-rak">
     <h1 class="page-title">🗄️ Master Rak</h1>
@@ -1016,19 +1061,19 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=127"></script>
-<script src="xlsx-baca.js?v=127"></script>
-<script src="barcode.js?v=127"></script>
-<script src="suara.js?v=127"></script>
-<script src="qr.js?v=127"></script>
-<script src="store.js?v=127"></script>
-<script src="lib/three.min.js?v=127"></script>
-<script src="lib/OrbitControls.js?v=127"></script>
-<script src="gambar/logo-inox-data.js?v=127"></script>
-<script src="scene3d.js?v=127"></script>
-<script src="scene3d-ops.js?v=127"></script>
-<script src="alur.js?v=127"></script>
-<script src="pwa.js?v=127"></script>
-<script src="app.js?v=127"></script>
+<script src="xlsx.js?v=129"></script>
+<script src="xlsx-baca.js?v=129"></script>
+<script src="barcode.js?v=129"></script>
+<script src="suara.js?v=129"></script>
+<script src="qr.js?v=129"></script>
+<script src="store.js?v=129"></script>
+<script src="lib/three.min.js?v=129"></script>
+<script src="lib/OrbitControls.js?v=129"></script>
+<script src="gambar/logo-inox-data.js?v=129"></script>
+<script src="scene3d.js?v=129"></script>
+<script src="scene3d-ops.js?v=129"></script>
+<script src="alur.js?v=129"></script>
+<script src="pwa.js?v=129"></script>
+<script src="app.js?v=129"></script>
 </body>
 </html>

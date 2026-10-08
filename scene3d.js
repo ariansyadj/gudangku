@@ -718,8 +718,11 @@
     var papan = new THREE.Group();
     var zPapan = mukaDinding + 0.02;   /* semuanya menempel di muka dinding */
     /* bingkai putih tipis supaya logo terbaca jelas di dinding hitam */
-    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', R.cx, 2.9, zPapan + 0.12));
-    papan.add(box(5.9, 5.9, 0.12, '#1b2430', R.cx, 2.9, zPapan + 0.08));
+    /* Bingkai LUAR terang, panel DALAM gelap. Logo iNOX berwarna putih
+       (dirancang untuk latar gelap) — kalau panelnya putih, logonya
+       putih-di-atas-putih dan praktis tak terbaca. */
+    papan.add(box(5.9, 5.9, 0.12, '#e8edf4', R.cx, 2.9, zPapan + 0.08));
+    papan.add(box(5.6, 5.6, 0.16, '#0b1220', R.cx, 2.9, zPapan + 0.12));
     papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, 5.95, zPapan + 0.12));
     papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, -0.15, zPapan + 0.12));
     if (logoTex) {
@@ -1321,6 +1324,7 @@
       '<button type="button" data-aksi="pindah" data-rak="' + rakId + '">↔ Pindah</button>' +
       '<button type="button" data-aksi="level" data-rak="' + rakId + '">⇅ Level</button>' +
       '<button type="button" data-aksi="masuk" data-rak="' + rakId + '">＋ Masuk</button>' +
+      '<button type="button" data-aksi="retur" data-rak="' + rakId + '">↩ Retur</button>' +
       '<button type="button" data-aksi="keluar" data-rak="' + rakId + '">− Keluar</button>' +
       '<button type="button" data-aksi="opname" data-rak="' + rakId + '">✓ Opname</button>' +
       '<button type="button" data-aksi="peta" data-rak="' + rakId + '">🗺 Peta</button>' +

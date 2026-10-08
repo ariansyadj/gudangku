@@ -84,6 +84,7 @@ function pindahPage(nama) {
   if (nama === 'rak') renderRak();
   if (nama === 'label') renderLabel();
   if (nama === 'peta') renderPeta();
+  if (nama === 'retur') renderRetur();
   if (typeof Scene3D !== 'undefined' && Scene3D.onPage) Scene3D.onPage(nama);
   if (nama === 'produk') renderProduk();
   if (nama === 'laporan') renderLaporan();
@@ -1395,16 +1396,35 @@ function renderRak() {
       <div class="item-top">
         <div>
           <div class="item-judul">${esc(r.label)}</div>
-          <div class="item-sub">${esc(r.nama)} · ${r.level_count} level · ${isi} pcs</div>
+          <div class="item-sub">${esc(r.nama)} · ${r.level_count} level · ${isi} pcs${
+            (r.rak && r.rak.peran === 'retur') ? ' · <b style="color:#b45309">☯️ RAK KARANTINA</b>' : ''}</div>
         </div>
         <span class="badge badge-biru">QR</span>
       </div>
       <button class="btn-mini" style="margin-top:8px" onclick="qbRak('${r.id}')">🏷 Cetak Label QR</button>
+      <button class="btn-mini" style="margin-top:8px;${(r.rak && r.rak.peran === 'retur')
+        ? 'background:#fef3c7;color:#92400e' : 'background:#e0f2fe;color:#075985'}"
+        onclick="toggleKarantina('${r.id}')">${(r.rak && r.rak.peran === 'retur')
+        ? '✅ Karantina — ubah ke normal' : '☯️ Tandai Karantina'}</button>
       <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="hapusRak('${r.id}')">Hapus</button>
     </div>`;
   }).join('') : `<div class="empty">Belum ada rak di <b>${esc(lokNama)}</b>.</div>`;
 
   isiPilihanZona(null, lokId);
+}
+
+/* Tandai / lepaskan peran karantina sebuah rak.
+   Rak karantina = tempat barang retur menunggu checked. */
+function toggleKarantina(rakId) {
+  const sekarang = GK.rakPeran(rakId);
+  const jadi = sekarang === 'retur' ? 'gudang' : 'retur';
+  const r = GK.rakSetPeran(rakId, jadi);
+  if (!r.ok) { toast(r.pesan); return; }
+  toast(jadi === 'retur'
+    ? GK.rakLengkap(rakId).label + ' sekarang RAK KARANTINA'
+    : GK.rakLengkap(rakId).label + ' kembali rak normal');
+  renderRak();
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
 }
 
 /* Dropdown zona untuk form "Tambah Rak" —
@@ -2295,6 +2315,13 @@ function pasangEvent() {
   if ($('#haUserAktif')) $('#haUserAktif').addEventListener('change', e => pakaiUser(e.target.value));
   if ($('#haPeran')) $('#haPeran').addEventListener('change', presetIzinPeran);
   $('#btnJadwalTambah').onclick = tambahJadwal;
+
+  // retur
+  if ($('#btnReturMasuk')) {
+    $('#btnReturMasuk').onclick = returMasukUI;
+    $('#returDari').onchange = isiPilihanLevelRetur;
+    $('#returProduk').onchange = isiPilihanLevelRetur;
+  }
 
   // rak
   $$('.tab-btn').forEach(b => b.onclick = () => pindahTab(b.dataset.tab));
@@ -5097,4 +5124,136 @@ function denahPasang() {
     denahGambar(); denahKabar();
     toast(n ? '\u2705 ' + n + ' rak disimpan' : '\u2713 Semua rak sudah tersimpan');
   });
+}
+
+/* ============================================================
+   app.js — RETUR (rak karantina + 3 hasil cek)
+   ============================================================ */
+function returLokasiId() { return GK.getLokasiAktif(); }
+
+function renderRetur() {
+  const lokId = returLokasiId();
+  const lok = GK.lokasiList().find(l => l.id === lokId);
+  const karantina = GK.rakReturList(lokId);
+  const normal = GK.rakListLokasi(lokId).filter(r => GK.rakPeran(r.id) !== 'retur');
+  const R = GK.returRingkas(lokId);
+
+  const badge = $('#badgeRetur');
+  if (badge) badge.textContent = R.menunggu ? String(R.menunggu) : '';
+
+  $('#returInfoLokasi').innerHTML =
+    'Lokasi: <b>' + esc(lok ? lok.kode + ' \u00b7 ' + lok.nama : '?') + '</b> \u00b7 ' +
+    '<b>' + normal.length + '</b> rak normal, <b>' + karantina.length + '</b> rak karantina';
+
+  $('#returKosong').style.display = karantina.length ? 'none' : '';
+  $('#returForm').style.display = karantina.length ? '' : 'none';
+
+  /* produk yang benar-benar ada stoknya di lokasi ini */
+  const rakNormalIds = normal.map(r => r.id);
+  const produkAda = GK.produkList().filter(p =>
+    rakNormalIds.some(rid => GK.posisiDiRak(rid).some(x => x.produk_id === p.id && Number(x.qty) > 0)));
+  isiSelectProduk($('#returProduk'), produkAda);
+  isiSelectRak($('#returDari'), rakNormalIds);
+  isiSelectRak($('#returKarantina'), karantina.map(r => r.id));
+  isiPilihanLevelRetur();
+
+  const per = R.perKondisi || {};
+  $('#returRingkas').innerHTML =
+    '<b>' + R.total + '</b> sesi retur \u00b7 <b>' + R.menunggu + '</b> menunggu cek \u00b7 total <b>' + R.jumlah + '</b> pcs<br>' +
+    Object.keys(per).length
+      ? Object.keys(per).map(k => '\u2022 ' + k + ': <b>' + per[k] + '</b> pcs').join(' \u00b7 ')
+      : '<i>Belum ada retur.</i>';
+
+  const list = GK.returList(lokId);
+  $('#returList').innerHTML = list.length ? list.map(r => {
+    const p = (GK.produkList().find(x => x.id === r.produk_id) || {});
+    const warna = r.kondisi === 'Menunggu Cek' ? 'badge-kuning'
+      : (r.kondisi === 'Layak' ? 'badge-hijau' : 'badge-merah');
+    return '<div class="item">' +
+      '<div class="item-top"><div class="item-judul">' + esc(r.kode) + ' \u2014 ' + esc(p.nama || '') + '</div>' +
+      '<span class="badge ' + warna + '">' + esc(r.kondisi) + '</span></div>' +
+      '<div class="item-sub">' + r.qty + ' pcs \u00b7 dari ' + esc(GK.rakLengkap(r.rak_asal).label) +
+      ' \u2192 ' + esc(GK.rakLengkap(r.rak_karantina).label) +
+      ' \u00b7 L' + r.level + '\n2026' + new Date(r.waktu).toLocaleDateString('id-ID') +
+      (r.catatan ? '<br>' + esc(r.catatan) : '') + '</div>' +
+      (r.kondisi === 'Menunggu Cek'
+        ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button class="btn-mini" onclick="returPutuskan(\'' + r.id + '\',\'Layak\')">\u2705 Layak</button>' +
+            '<button class="btn-mini" style="background:#fef3c7;color:#92400e" onclick="returPutuskan(\'' + r.id + '\',\'Cacat\')">\u26A0\ufe0f Cacat</button>' +
+            '<button class="btn-mini" style="background:#fee2e2;color:#b91c1c" onclick="returPutuskan(\'' + r.id + '\',\'Tolak\')">\u274C Tolak</button>' +
+          '</div>'
+        : '<div class="item-sub" style="margin-top:6px">' + (r.ditutup ? 'Selesai dicek' : 'Masih dikarantina') + '</div>') +
+      '</div>';
+  }).join('') : '<div class="empty">Belum ada retur di lokasi ini.</div>';
+}
+
+function isiSelectProduk(sel, daftar) {
+  if (!sel) return;
+  const v = sel.value;
+  sel.innerHTML = daftar.map(p => '<option value="' + esc(p.id) + '">' +
+    esc(p.sku + ' \u2014 ' + (p.nama || '') + ' ' + (p.varian || '')) + '</option>').join('');
+  if (daftar.some(p => p.id === v)) sel.value = v;
+}
+function isiSelectRak(sel, ids) {
+  if (!sel) return;
+  const v = sel.value;
+  sel.innerHTML = ids.map(id => '<option value="' + esc(id) + '">' +
+    esc(GK.rakLengkap(id).label) + '</option>').join('');
+  if (ids.includes(v)) sel.value = v;
+}
+
+function isiPilihanLevelRetur() {
+  const sel = $('#returLevel');
+  if (!sel) return;
+  const rakId = $('#returDari').value;
+  const pid = $('#returProduk').value;
+  const rak = GK.rakList().find(r => r.id === rakId);
+  const maks = rak ? Number(rak.level_count) || 1 : 1;
+  const lvAda = [...new Set(GK.posisiDiRak(rakId)
+    .filter(p => p.produk_id === pid && Number(p.qty) > 0).map(p => Number(p.level) || 0))].sort((a, b) => a - b);
+  const opsi = (lvAda.length ? lvAda : Array.from({ length: maks }, (_, i) => i + 1));
+  sel.innerHTML = opsi.map(l => '<option value="' + l + '">Level ' + l + '</option>').join('');
+}
+
+function returMasukUI() {
+  const pid = $('#returProduk').value;
+  const dari = $('#returDari').value;
+  const kar = $('#returKarantina').value;
+  const lv = $('#returLevel').value;
+  const qty = Number($('#returQty').value);
+  const catatan = $('#returCatatan').value;
+  if (!pid || !dari || !kar) { toast('Lengkapi produk, rak asal, dan rak karantina'); return; }
+  const r = GK.returMasuk(pid, dari, kar, qty, catatan, lv);
+  if (!r.ok) { toast(r.pesan); return; }
+  $('#returQty').value = 1;
+  $('#returCatatan').value = '';
+  toast(r.retur.kode + ' dicatat \u2014 menunggu cek');
+  renderRetur();
+  segarkanBadgeNotif();
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
+}
+
+function returPutuskan(id, kondisi) {
+  const r = GK.returCari(id);
+  if (!r) { toast('Data retur tidak ditemukan'); return; }
+  let hasilRak = '';
+  if (kondisi === 'Layak') {
+    const normal = GK.rakListLokasi(returLokasiId()).filter(x => GK.rakPeran(x.id) !== 'retur');
+    if (!normal.length) { toast('Tidak ada rak normal di lokasi ini'); return; }
+    hasilRak = normal[0].id;
+    const pilih = prompt('Barang Layak dikembalikan ke rak mana?\nKetik kode rak, atau klik OK untuk memakai ' +
+      GK.rakLengkap(normal[0].id).label + ':', GK.rakLengkap(normal[0].id).label);
+    if (pilih === null) return;
+    const cari = normal.find(x => GK.rakLengkap(x.id).label === pilih.trim() ||
+      x.kode === pilih.trim() || x.id === pilih.trim());
+    if (!cari) { toast('Rak "' + pilih + '" tidak ditemukan di lokasi ini'); return; }
+    hasilRak = cari.id;
+  }
+  const catatan = prompt('Catatan hasil "' + kondisi + '" (boleh dikosongkan):', '') || '';
+  const res = GK.returTentukan(id, kondisi, catatan, hasilRak);
+  if (!res.ok) { toast(res.pesan); return; }
+  toast(r.kode + ' \u2192 ' + kondisi);
+  renderRetur();
+  segarkanBadgeNotif();
+  if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
 }

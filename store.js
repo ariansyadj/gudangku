@@ -16,6 +16,12 @@ const GK = (() => {
     posisi: [],      // {id, produk_id, rak_id, level, slot, qty}  slot="" kalau tanpa kotak
     mutasi: [],      // {id, produk_id, rak_id, tipe, qty, ref, oleh, alasan, waktu}
     opname: [],      // {id, kode, lokasi_id, status, mulai, selesai, oleh}
+    /* RETUR — barang kembali ke gudang tapi belum tentu layak jual.
+       Rak karantina = rak yang ditandai peran:'retur'.
+       Siklus hidup: masuk (Menunggu cek) → Layak (balik ke rak normal)
+                              → Cacat (tetap dikarantina, ditandai)
+                              → Tolak (sisa dibuang lewat Keluar). */
+    retur: [],       // {id, kode, produk_id, qty, kondisi, rak_asal, rak_karantina, level, slot, catatan, waktu, oleh, ditutup, hasil_rak_id}
     opname_item: [], // {id, opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan}
     transfer: [],    // {id, kode, dari_lokasi, ke_lokasi, status, catatan, tgl_kirim, tgl_terima, oleh_kirim, oleh_terima}
     transfer_item: [], // {id, transfer_id, produk_id, rak_asal, rak_tujuan, qty_kirim, qty_terima, selisih}
@@ -89,6 +95,160 @@ const GK = (() => {
   function logAksi(aksi, detail) {
     db.log.unshift({ id: uid(), aksi, detail, waktu: now(), oleh: db.meta.user || 'admin' });
     if (db.log.length > 500) db.log.length = 500;
+  }
+
+  /* ============================================================
+     RETUR — rak karantina + 3 kondisi hasil cek
+     ------------------------------------------------------------
+     Prinsip:
+     · Barang retur TIDAK langsung bisa dijual lagi → masuk rak karantina
+       (rak berperan 'retur'), dicatat dengan kondisi "Menunggu Cek".
+     · Setelah diperiksa user memilih salah satu hasil:
+         Layak → barang dikembalikan ke rak normal (bisa dijual)
+         Cacat → tetap di karantina, ditandai supaya tidak ikut terjual
+         Tolak → barang dibuang lewat menu Keluar (Retur Tolak)
+     · Semua perpindahan stok lewat kurangStok/tambahStok yang SAMA dengan
+       menu lain, jadi stok, riwayat, dan undo tetap konsisten.
+     · Satu retur = satu produk satu lokasi. WAJIB cek lokasi rak asal dan
+       rak karantina sama, kalau tidak retur bisa menguras stok lokasi lain.
+     ============================================================ */
+  const RETUR_KONDISI = { MENUNGGU: 'Menunggu Cek', LAYAK: 'Layak', CACAT: 'Cacat', TOLAK: 'Tolak' };
+  const RETUR_PERAN = 'retur';
+
+  /* ---- rak karantina ---- */
+  function rakPeran(rak_id) { const r = db.rak.find(x => x.id === rak_id); return (r && r.peran) || 'gudang'; }
+  function rakSetPeran(rak_id, peran) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    const p = peran === RETUR_PERAN ? RETUR_PERAN : 'gudang';
+    if (rakPeran(rak_id) === p) return { ok: true, rak: r };
+    /* Syarat peran BERUBAH, dua arah — keduanya wajib supaya rak tidak
+       pernah terseset / macet:
+       · jadi KARANTINA → rak harus KOSONG. Kalau rak berbarang jualan
+         ditandai karantina, barangnya ikut jadi "retur" secara diam-diam dan
+         rak tidak bisa dikembalikan karena isinya tidak pernah keluar.
+       · jadi NORMAL → tidak boleh ada retur yang belum selesai dicek.
+         Barang retur yang sudah "Tolak" sudah dikeluarkan, "Layak" sudah
+         dipindah ke rak normal — jadi sisa kerak sudah bukan barang retur. */
+    const isi = posisiDiRak(rak_id).reduce((t, x) => t + Number(x.qty || 0), 0);
+    if (p === RETUR_PERAN && isi > 0)
+      return { ok: false, pesan: `Rak harus dikosongkan dulu sebelum ditandai karantina (sekarang berisi ${isi} pcs barang normal).` };
+    if (p === 'gudang') {
+      const nunggu = db.retur.filter(x => x.rak_karantina === rak_id && !x.ditutup).length;
+      if (nunggu > 0)
+        return { ok: false, pesan: `Ada ${nunggu} retur yang belum selesai dicek di rak ini. Tentukan hasilnya dulu (Layak / Cacat / Tolak).` };
+    }
+    r.peran = p;
+    logAksi('rak.peran', `${r.kode} → ${p}`); save();
+    return { ok: true, rak: r };
+  }
+  function rakReturList(lokasi_id) {
+    const lokId = lokasi_id || db.meta.lokasi_aktif;
+    return petaRak(lokId).filter(pr => (pr.rak.peran || 'gudang') === RETUR_PERAN);
+  }
+  function lokasiDariRak(rak_id) {
+    const r = db.rak.find(x => x.id === rak_id);
+    const z = r ? db.zona.find(x => x.id === r.zona_id) : null;
+    return z ? z.lokasi_id : null;
+  }
+
+  /* ---- daftar retur ---- */
+  function returList(lokasi_id) {
+    const lokId = lokasi_id || db.meta.lokasi_aktif;
+    return db.retur.filter(r => !lokasi_id || lokasiDariRak(r.rak_karantina) === lokId);
+  }
+  function returCari(id) { return db.retur.find(r => r.id === id) || null; }
+  function returRingkas(lokasi_id) {
+    const list = returList(lokasi_id);
+    const per = {};
+    list.forEach(r => { per[r.kondisi] = (per[r.kondisi] || 0) + Number(r.qty || 0); });
+    return {
+      total: list.length,
+      menunggu: list.filter(r => !r.ditutup && r.kondisi === RETUR_KONDISI.MENUNGGU).length,
+      perKondisi: per,
+      jumlah: Object.keys(per).reduce((t, k) => t + per[k], 0)
+    };
+  }
+
+  /* ---- retur masuk (pindah ke karantina) ---- */
+  function returMasuk(produk_id, dari_rak, karantina_rak, qty, catatan, level, slot) {
+    if (!izin('ubah', lokasiDariRak(dari_rak))) return { ok: false, pesan: 'Tidak berhak di lokasi ini' };
+    const q = Number(qty);
+    if (!Number.isFinite(q) || q <= 0) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+    if (dari_rak === karantina_rak) return { ok: false, pesan: 'Rak asal dan rak karantina tidak boleh sama' };
+    if (!db.rak.find(x => x.id === karantina_rak)) return { ok: false, pesan: 'Rak karantina tidak ditemukan' };
+    if (rakPeran(karantina_rak) !== RETUR_PERAN)
+      return { ok: false, pesan: 'Rak tujuan harus ditandai sebagai RAK KARANTINA (Master Rak → peran)' };
+    const lAsal = lokasiDariRak(dari_rak), lKarantina = lokasiDariRak(karantina_rak);
+    if (!lAsal || lAsal !== lKarantina)
+      return { ok: false, pesan: 'Rak asal dan rak karantina harus satu lokasi yang sama' };
+    const lv = (level === undefined || level === null || level === '') ? null : Number(level);
+    const k = kurangStok(produk_id, dari_rak, q, lv, slot);
+    if (!k.ok) return { ok: false, pesan: k.pesan };
+    const lvAsal = lv !== null ? lv : ((k.rincian[0] || {}).level || 1);
+    const slAsal = slot !== undefined && slot !== null ? slot : ((k.rincian[0] || {}).slot || '');
+    /* masuk ke karantina di level yang sama supaya tidak menumpuk sembarangan */
+    tambahStok(produk_id, karantina_rak, lvAsal, q, slAsal);
+    catatMutasi(produk_id, dari_rak, TIPE.RETUR, -q, '', catatan || 'Retur masuk karantina', lvAsal, slAsal,
+      rakLengkap(dari_rak).label + ' → ' + rakLengkap(karantina_rak).label);
+    catatMutasi(produk_id, karantina_rak, TIPE.RETUR, q, '', 'Masuk rak karantina', lvAsal, slAsal,
+      rakLengkap(karantina_rak).label);
+    const n = db.retur.filter(r => r.lokasi_id === lAsal).length + 1;
+    const kode = `RTN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`;
+    const r = {
+      id: uid(), kode, lokasi_id: lAsal, produk_id,
+      qty: q, kondisi: RETUR_KONDISI.MENUNGGU,
+      rak_asal: dari_rak, rak_karantina: karantina_rak, level: lvAsal, slot: slAsal,
+      catatan: catatan || '', waktu: now(), oleh: db.meta.user || 'admin',
+      ditutup: false, hasil_rak_id: null, decided_at: null, decided_by: null
+    };
+    db.retur.unshift(r);
+    notifTambah('retur', 'Retur menunggu cek', `${kode} · ${(db.produk.find(p => p.id === produk_id) || {}).nama || produk_id} — ${q} pcs menunggu pemeriksaan`, r.id);
+    logAksi('retur.masuk', `${kode} ${q} pcs`); save();
+    return { ok: true, retur: r };
+  }
+
+  /* ---- hasil cek retur ---- */
+  function returTentukan(id, kondisi, catatan, hasil_rak_id) {
+    const r = returCari(id);
+    if (!r) return { ok: false, pesan: 'Data retur tidak ditemukan' };
+    if (r.ditutup) return { ok: false, pesan: `Retur ${r.kode} sudah ditutup dengan hasil "${r.kondisi}"` };
+    const k = String(kondisi || '').trim();
+    if ([RETUR_KONDISI.LAYAK, RETUR_KONDISI.CACAT, RETUR_KONDISI.TOLAK].indexOf(k) < 0)
+      return { ok: false, pesan: 'Hasil harus salah satu: Layak / Cacat / Tolak' };
+
+    if (k === RETUR_KONDISI.TOLAK) {
+      /* barang dibuang dari karantina — dicatat Keluar supaya total stok turun */
+      const rk = kurangStok(r.produk_id, r.rak_karantina, r.qty, r.level, r.slot);
+      if (!rk.ok) return { ok: false, pesan: 'Gagal mengeluarkan dari karantina: ' + rk.pesan };
+      catatMutasi(r.produk_id, r.rak_karantina, 'Keluar', r.qty, r.kode, 'Retur ditolak', r.level, r.slot);
+      r.kondisi = k; r.catatan = catatan || r.catatan; r.ditutup = true;
+      r.hasil_rak_id = null; r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.tolak', `${r.kode} ${r.qty} pcs dibuang`);
+    } else if (k === RETUR_KONDISI.LAYAK) {
+      if (!hasil_rak_id) return { ok: false, pesan: 'Pilih rak tujuan untuk barang yang Layak' };
+      if (!db.rak.find(x => x.id === hasil_rak_id)) return { ok: false, pesan: 'Rak tujuan tidak ditemukan' };
+      if (rakPeran(hasil_rak_id) === RETUR_PERAN)
+        return { ok: false, pesan: 'Rak tujuan tidak boleh rak karantina — barang Layak harus kembali ke raknormal' };
+      if (lokasiDariRak(hasil_rak_id) !== r.lokasi_id)
+        return { ok: false, pesan: 'Rak tujuan harus di lokasi yang sama dengan retur ini' };
+      /* PAKAI pindahkanRak (sudah rollback kalau gagal) supaya tidak Half-Turun */
+      const mv = pindahRak(r.produk_id, r.rak_karantina, hasil_rak_id, r.qty,
+        'Retur layak → rak normal', r.level, r.level);
+      if (!mv.ok) return { ok: false, pesan: mv.pesan };
+      r.kondisi = k; r.catatan = catatan || r.catatan; r.ditutup = true;
+      r.hasil_rak_id = hasil_rak_id; r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.layak', `${r.kode} → ${rakLengkap(hasil_rak_id).label}`);
+    } else {
+      /* Cacat: TETAP di karantina, hanya ditandai. Stok tidak bergerak. */
+      r.kondisi = k; r.catatan = catatan || r.catatan;
+      r.ditutup = false;
+      r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.cacat', `${r.kode} ditandai Cacat`);
+    }
+    notifTambah('retur', 'Hasil retur: ' + k, `${r.kode} — ${r.qty} pcs ${k}`, r.id);
+    save();
+    return { ok: true, retur: r };
   }
 
   /* ---------- TRANSFER ANTAR LOKASI (2 langkah) ---------- */
@@ -1798,7 +1958,7 @@ const GK = (() => {
   }
 
   /* ---------- MUTASI (barang masuk/keluar) ---------- */
-  const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis' };
+  const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis', RETUR: 'Retur' };
 
   function mutasiTambah(produk_id, rak_id, tipe, qty, ref, alasan, level) {
     const q = Number(qty);
@@ -2154,6 +2314,27 @@ const GK = (() => {
         jenis: 'opname_tanpa_lokasi',
         pesan: `${tanpaLok.length} sesi opname tidak punya lokasi_id — tidak muncul di daftar lokasi mana pun`,
         data: tanpaLok
+      });
+    }
+
+    // 3c) retur yang raknya hilang / karantinanya jadi rak normal
+    /* Kalau rak karantina dihapus atau diubah jadi rak normal padahal masih
+       ada retur MENUNGGU di dalamnya, barangnya jadi tidak bisa dicek lagi
+       tapi tetap dihitung sebagai retur. */
+    const returRusak = [];
+    db.retur.forEach(r => {
+      const rak = db.rak.find(x => x.id === r.rak_karantina);
+      if (!rak) { returRusak.push({ retur: r, sebab: 'rak karantina tidak ada' }); return; }
+      if (lokasiDariRak(r.rak_karantina) !== r.lokasi_id)
+        returRusak.push({ retur: r, sebab: 'rak karantina pindah lokasi' });
+      else if (!r.ditutup && rakPeran(rak.id) !== RETUR_PERAN)
+        returRusak.push({ retur: r, sebab: 'rak karantina diubah jadi rak normal padahal retur masih menunggu' });
+    });
+    if (returRusak.length) {
+      masalah.push({
+        jenis: 'retur_rak_hilang',
+        pesan: `${returRusak.length} data retur bermasalah (${returRusak[0].sebab})`,
+        data: returRusak
       });
     }
 
@@ -2521,7 +2702,10 @@ const GK = (() => {
     // posisi
     posisiDiRak, posisiProduk, posisiTambah, posisiSet, posisiHapus, stokProduk, cariPosisi,
     // mutasi
-    TIPE, mutasiTambah, mutasiList, mutasiTambahMasuk,
+    TIPE, RETUR_KONDISI, RETUR_PERAN,
+    rakPeran, rakSetPeran, rakReturList, returList, returCari, returRingkas,
+    returMasuk, returTentukan, lokasiDariRak,
+    mutasiTambah, mutasiList, mutasiTambahMasuk,
     // inti stok (dipakai internal & uji)
     tambahStok, kurangStok,
     // pindah rak

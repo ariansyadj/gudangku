@@ -790,13 +790,60 @@
     return 'tutup';
   }
 
+  /* ---------- RETUR (rak karantina) ----------
+     Hanya rak NORMAL yang boleh jadi rak asal retur; barang retur sendiri
+     tinggal di karantina sampai dicek. Simpan lewat GK.returMasuk supaya
+     kartu_retur + mutasi + notifikasi tercatat sama seperti menu Retur. */
+  function retur(rakId, pil) {
+    setPilihan(pil);
+    var karantina = G().rakReturList(S().D.lokasi && S().D.lokasi.id) || [];
+    if (!karantina.length) {
+      toast('\u26a0\ufe0f Belum ada rak karantina di lokasi ini \u2014 tandai satu rak di Master Rak \u2192 tab Rak');
+      return navKe('retur');
+    }
+    var bukaFormRetur = function () {
+      var awal = (pil && pil.pid) || (S().pilih && S().pilih.pid) || '';
+      var baris = {
+        id: 's3dRLv', label: 'Level asal (wajib)',
+        html: selectLevelKeluar3D(rakId, awal)
+      };
+      form('Catat retur masuk',
+        'Barang pindah ke rak karantina dan menunggu cek (Layak / Cacat / Tolak).',
+        [
+          { id: 's3dRScan', label: 'Scan / ketik SKU', html: '<input id="s3dRScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU\u2026">' },
+          { id: 's3dRP', label: 'Barang', html: '<select id="s3dRP">' + opsiProduk(rakId, 'rak') + '</select>' },
+          { id: 's3dRK', label: 'Ke rak karantina', html: '<select id="s3dRK">' +
+            karantina.map(function (r) { return '<option value="' + r.rak.id + '">' + esc(G().rakLengkap(r.rak.id).label) + '</option>'; }).join('') + '</select>' },
+          baris,
+          { id: 's3dRQ', label: 'Jumlah', html: '<input id="s3dRQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
+          { id: 's3dRC', label: 'Catatan', html: '<input id="s3dRC" type="text" placeholder="mis. retur pelanggan">' }
+        ],
+        function (v) {
+          var q = Number(v.s3dRQ) || 0;
+          if (!v.s3dRP) return { ok: false, pesan: 'Pilih barang dulu' };
+          if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+          var lvNum = Number(v.s3dRLv);
+          if (!lvNum) return { ok: false, pesan: 'Pilih level asal dulu' };
+          var s = S();
+          if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
+            return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
+          if (G().rakPeran(rakId) === 'retur')
+            return { ok: false, pesan: 'Rak ini sudah rak karantina \u2014 barang di dalamnya tidak bisa dicatat retur lagi' };
+          var r = G().returMasuk(v.s3dRP, rakId, v.s3dRK, q, v.s3dRC, lvNum);
+          if (!r.ok) return { ok: false, pesan: r.pesan };
+          return { ok: true, pesan: r.retur.kode + ' dicatat \u2014 menunggu cek', tutup: true };
+        }, 'Catat Retur');
+    };
+    bukaFormRetur();
+  }
+
   /* Peta aksi. Kunci di sini HARUS sama persis dengan nilai data-aksi di
      tombol panel rak scene3d.js. Dulu tombol memakai "nav-pindah" sedangkan
      Peta hanya punya "pindah" → klik tombol diam-diam tidak melakukan apa pun. */
   var PETA = {
     /* operasi tulis (form di 3D) */
     'pindah': pindahRak, 'level': pindahLevel, 'masuk': masuk,
-    'keluar': keluar, 'opname': opname,
+    'keluar': keluar, 'opname': opname, 'retur': retur,
     /* lompat ke menu (dipakai tombol lain yang memang navigasi) */
     'nav-peta': function () { return navKe('peta'); },
     'nav-opname': function () { return navKe('opname'); },

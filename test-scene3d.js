@@ -597,7 +597,7 @@ if (!fatal) {
   /* rebuild di atas mengosongkan panel → pilih rak lagi dulu */
   S3._showRak(rakIsi.id);
   const htmlPanel = els.s3dBody.innerHTML;
-  const AKSI = ['pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'];
+  const AKSI = ['pindah', 'level', 'masuk', 'keluar', 'opname', 'peta', 'retur'];
   AKSI.forEach((a) => {
     ok(htmlPanel.indexOf('data-aksi="' + a + '"') >= 0, 'tombol aksi tersedia: ' + a);
   });
