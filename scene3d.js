@@ -491,6 +491,63 @@
   }
 
   /* ============================================================
+     KEPUTUSAN PENEMPATAN PAPAN RIWAYAT (fungsi MURNI, tanpa three.js)
+     Dipisah supaya bisa diuji langsung. Logika ini sudah dua kali
+     menyesatkan, jadi tidak boleh terkubur di dalam builder.
+     ------------------------------------------------------------
+     kembalikan {
+       mode: 'samping-logo' | 'dinding-samping',
+       sisiPapan, tinggiP, xKiri, xKanan, ruangKiri, ruangKanan,
+       zTengah, alasan (kenapa memilih mode itu)
+     }
+     ============================================================ */
+  function keputusanPapan(opt) {
+    var sisiLogo = 3.15;                 /* 5,9 / 2 + margin kecil */
+    var MIN_PAPAN = 1.5;                 /* di bawah ini tak terbaca */
+    var batasKiri = opt.batasKiri, batasKanan = opt.batasKanan;
+    var cx = opt.cx;
+    /* RUANG KIRI & KANAN DIHITUNG TERPISAH. Jangan pakai (lebar / 2): logo
+       berpusat di R.cx (pusat rak), yang belum tentu tengah dinding. Kalau
+       dipisah, ruang kosong di satu sisi tidak lagi terhitung dua kali. */
+    var ruangKiri = (cx - sisiLogo - 0.35) - batasKiri;
+    var ruangKanan = batasKanan - (cx + sisiLogo + 0.35);
+    var muat = ruangKiri >= MIN_PAPAN && ruangKanan >= MIN_PAPAN;
+    /* Lebar papan mengikuti ruang TERKECIL, dikurangi SELISIH AMAN.
+       Tanpa pengurangan itu papan pas-pasan menyentuh batas dinding (selisih
+       cuma 0,01 m), lalu pemeriksaan "menimpa logo"naz tweaked sedikit
+       menyentuh batas dan mode-nya berubah —mgrnpapan jatuh ke dinding
+       samping padahal ruangnya cukup. Persis gejala yang dilaporkan user.
+       0,03 m jauh di bawah jarak minimum (0,35 m) dan tidak terlihat. */
+    var SELISIH_AMAN = 0.03;
+    var sisiPapan = muat
+      ? Math.max(MIN_PAPAN, Math.min(4.2, ruangKiri, ruangKanan) - SELISIH_AMAN)
+      : Math.max(1.3, Math.min(3.4, opt.panjangDinding * 0.45));
+    var tinggiP = sisiPapan * 0.92;
+    var geser = sisiLogo + sisiPapan / 2 + 0.35;
+    var xKiri = cx - geser, xKanan = cx + geser;
+    /* PEMERIKSAAN TERAKHIR — jangan percaya hitungan sendiri */
+    var menimpa = muat && (
+      xKiri + sisiPapan / 2 > cx - sisiLogo + 0.02 ||
+      xKanan - sisiPapan / 2 < cx + sisiLogo - 0.02 ||
+      xKiri - sisiPapan / 2 < batasKiri ||
+      xKanan + sisiPapan / 2 > batasKanan
+    );
+    var alasan = muat ? 'cukup ruang di kedua sisi logo'
+                      : 'salah satu sisi < ' + MIN_PAPAN + ' m';
+    if (menimpa) { muat = false; alasan = 'hasil hitung menimpa logo → dinding samping'; }
+    return {
+      mode: muat ? 'samping-logo' : 'dinding-samping',
+      sisiLogo: sisiLogo, MIN_PAPAN: MIN_PAPAN,
+      ruangKiri: ruangKiri, ruangKanan: ruangKanan,
+      sisiPapan: sisiPapan, tinggiP: tinggiP,
+      xKiri: xKiri, xKanan: xKanan,
+      zTengah: opt.zBelakang + Math.min(opt.panjangDinding * 0.45, sisiPapan * 0.9 + 1.4),
+      batasKiri: batasKiri, batasKanan: batasKanan,
+      menimpaLogo: menimpa, alasan: alasan
+    };
+  }
+
+  /* ============================================================
      ENVIRONMENT — MINIMALIS, BERWARNA, AESTETIK
      Prinsip: gudang harus terbaca sebagai RUANG, bukan dekorasi.
      · tidak ada atap → cahaya masuk, ruangan terasa lapang & terang
@@ -756,27 +813,40 @@
     g.add(papan);
 
     /* ===== PAPAN RIWAYAT STOK: kiri = per produk, kanan = per rak =====
-       Ditempel pada dinding, dalam DUA MODE penempatan:
+       Dua mode penempatan:
 
-       1. RUANG LEBAR \u2192 di samping papan logo iNOX, di dinding belakang.
-       2. RUANG KECIL \u2192 pindah ke dinding SAMPING kiri & kanan, menghadap
-          ke dalam ruangan.
+       1. RUANG LEGAS -> di samping papan logo iNOX, di dinding belakang.
+       2. RUANG SEMPIT -> dinding SAMPING kiri & kanan, menghadap ke dalam.
 
-       Kenapa perlu 2 mode: kalau dipaksa tetap di dinding belakang saat
-       ruangnya sempit, papan cuma bisa "dijepit" ke tengah \u2014 dan di sana
-       PAPAN LOGO-iNOX berada, jadi yang ketimpa justru logonya. Persis
-       keluhan user: "jadi ketimpa". Dulu lebih buruk lagi: ada guard
-       "kalau keluar dinding \u2194 return", jadi di ruangan kecil kedua papan
-       hilang tanpa jejak.
+       PENTING: keputusan dihitung dari RUANG KIRI dan RUANG KANAN secara
+       TERPISAH. Rumus lama memakai `(ruang / 2) - sisiLogo`, yang
+       mengasumsikan logo PERSIS DI TENGAH dinding. Padahal pusat papan logo
+       adalah `R.cx` (pusat rak) - belum tentu sama dengan tengah dinding.
+       Akibatnya ruang kosong di satu sisi ikut terhitung dua kali, dan di
+       sisi yang sempit papan justru jatuh ke dinding samping PADAHAL masih
+       muat di samping logo. Persis laporan user: "untuk dinding yang lebar,
+       papannya malah masih di sudut samping".
+
+       Rumus lama juga mengunci lebar papan DULUAN (dibatasi `ruang / 5.4`
+       dan `R.D * 0.42`) sementara cek "cukup ruang" juga bergantung pada
+       lebar itu - dua-duanya saling bergantung, hasilnya tidak stabil.
+
+       Sekarang:
+       - ruang kiri & kanan dihitung TERPISAH terhadap R.cx yang sebenarnya
+       - lebar papan ditentukan SESUDAH diketahui ruang terkecil yang tersedia
+       - ada PEMERIKSAAN terakhir: kalau hitungan masih menimpa logo,
+         langsung pindah ke mode dinding samping
        ------------------------------------------------------------------ */
-    var ruang = Math.max(2, (xDinding - 0.3) - (R.kiri + 0.3));
-    var sisiLogo = 3.15;                                  /* 5,9/2 + margin */
-    /* lebar papan: dibatasi oleh ruang di samping logo, DAN oleh panjang
-       dinding samping (kalau mode dinding samping). */
-    var sisiPapan = Math.max(1.4, Math.min(4.2, ruang / 5.4, R.D * 0.42));
-    var tinggiP = sisiPapan * 0.92;
-    var muatDiSampingLogo = (ruang / 2) - sisiLogo >= sisiPapan + 0.35;
-    var zTengahPapan = zBelakang + Math.min(R.D * 0.42, sisiPapan * 0.9 + 1.2);
+    var KP = keputusanPapan({
+      cx: R.cx, batasKiri: R.kiri + 0.3, batasKanan: xDinding - 0.3,
+      panjangDinding: R.D, zBelakang: zBelakang
+    });
+    var muatDiSampingLogo = KP.mode === 'samping-logo';
+    var sisiPapan = KP.sisiPapan;
+    var tinggiP = KP.tinggiP;
+    var zTengahPapan = KP.zTengah;
+    var xKiriPapan = KP.xKiri, xKananPapan = KP.xKanan;
+
     [
       { judul: 'RIWAYAT STOK \u00b7 PRODUK', kiri: true, data: riwayatProduk(7) },
       { judul: 'PERGERAKAN \u00b7 PER RAK', kiri: false, data: riwayatRak(7) }
@@ -786,8 +856,7 @@
       var tx = new THREE.CanvasTexture(p.cv);
       tx.needsUpdate = true;
 
-      /* Satu group per papan \u2192 bingkai + teks ikut berputar bersama,
-         tidak perlu menghitung ulang posisi tiap elemen. */
+      /* Satu group per papan \u2192 bingkai + teks ikut berputar sekali jalan. */
       var grp = new THREE.Group();
       var zTeks = 0.08;
       grp.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', 0, 0, 0));
@@ -796,34 +865,26 @@
       grp.add(box(sisiPapan, 0.09, 0.16, '#5b8def', 0, -tinggiP / 2 - 0.12, zTeks));
 
       if (muatDiSampingLogo) {
-        /* MODE 1 \u2014 di samping logo, di dinding belakang */
-        var off = sisiLogo + sisiPapan / 2 + 0.35;
-        var jepit = function (x) {
-          return Math.min(Math.max(x, R.kiri + 0.3 + sisiPapan / 2), xDinding - 0.3 - sisiPapan / 2);
-        };
-        grp.position.set(jepit(R.cx + (def.kiri ? -off : off)), 2.9, zPapan);
-        grp.rotation.y = 0;
+        grp.position.set(def.kiri ? xKiriPapan : xKananPapan, 2.9, zPapan);
       } else {
-        /* MODE 2 \u2014 dinding samping kiri / kanan, menghadap ke dalam */
-        /* JARAK AMAN dari muka dinding. Dulu hanya +0,06 — bingkai papan
-           (tebal 0,1) masih nempel di 0,01 m dari dinding, jadi dari sudut
-           pandang mana pun sebagian papan tertutup dinding. */
+        /* Dinding samping \u2014 dipakai HANYA kalau memang tidak muat di samping
+           logo. Jarak dari muka dinding 0,17 (bukan 0,06) supaya bingkai tidak
+           nempel dan terpotong dinding. */
         var mukaKiri = xKiri + 0.5, mukaKanan = xDinding - 0.5;
         grp.position.set(def.kiri ? mukaKiri + 0.17 : mukaKanan - 0.17, 2.9, zTengahPapan);
         grp.rotation.y = def.kiri ? Math.PI / 2 : -Math.PI / 2;
-        /* geser sedikit ke belakang supaya tidak menabrak DOCK di sisi kanan */
-        grp.position.z -= Math.min(2.6, R.D * 0.16);
       }
       g.add(grp);
     });
-    S.papanRiwayat = muatDiSampingLogo ? 'samping-logo' : 'dinding-samping';
-    /* angkaMCs Decision disimpan supaya bisa diperiksa dari luar (uji & debug)
-       tanpa harus menggambar ulang scene. */
+    S.papanRiwayat = KP.mode;
+    /* angka keputusan disimpan supaya bisa diperiksa dari luar tanpa
+       menggambar ulang scene */
     S.papanInfo = {
-      ruang: +ruang.toFixed(2), sisiPapan: +sisiPapan.toFixed(2),
-      sisiLogo: sisiLogo, ruangSampingLogo: +(ruang / 2 - sisiLogo).toFixed(2),
-      butuh: +(sisiPapan + 0.35).toFixed(2), R_D: +R.D.toFixed(2),
-      muatDiSampingLogo: !!muatDiSampingLogo
+      cx: +R.cx.toFixed(2), kiri: +KP.batasKiri.toFixed(2), kanan: +KP.batasKanan.toFixed(2),
+      ruangKiri: +KP.ruangKiri.toFixed(2), ruangKanan: +KP.ruangKanan.toFixed(2),
+      sisiPapan: +sisiPapan.toFixed(2), MIN_PAPAN: KP.MIN_PAPAN,
+      xKiriPapan: +xKiriPapan.toFixed(2), xKananPapan: +xKananPapan.toFixed(2),
+      menimpaLogo: !!KP.menimpaLogo, alasan: KP.alasan
     };
 
     /* ================= DOCK (satu, di kanan) ================= */
@@ -1757,7 +1818,7 @@
     bentrok: function (a, b) { return rakBentrok(a, b); },
     /* untuk uji headless */
     _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui,
-    _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata
+    _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata, _keputusanPapan: keputusanPapan
   };
   window.Scene3D = API;
 
