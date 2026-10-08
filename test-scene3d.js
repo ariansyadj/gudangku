@@ -1013,7 +1013,17 @@ if (!fatal) {
     ok(/mukaDinding\s*=\s*zBelakang\s*\+\s*0\.5/.test(polos),
       'mukaDinding dihitung dari muka dinding (zBelakang + 0.5), bukan pusatnya');
     const titik = polos.match(/zPapan\s*\+\s*0\.\d+/g) || [];
-    ok(titik.length >= 8, 'semua papan memakai zPapan (' + titik.length + ' titik)');
+    ok(titik.length >= 7, 'papan memakai zPapan (' + titik.length + ' titik)');
+
+    /* Papan riwayat punya DUA mode penempatan: menyamping logo (ruang lebar)
+       atau di dinding samping kiri/kanan (ruang kecil). Kalau mode kedua
+       dihapus, papan dipaksa ke tengah dinding belakang dan MENIMPA logo —
+       persis keluhan user "jadi ketimpa". */
+    ok(/muatDiSampingLogo/.test(polos), 'logika pilihan mode papan riwayat ada');
+    ok(/samping-logo/.test(polos) && /dinding-samping/.test(polos),
+      'kedua mode penempatan papan riwayat ada (samping logo / dinding samping)');
+    ok(!/if \(def\.x - sisiPapan/.test(polos),
+      'guard lama "kalau keluar dinding ↔ return" sudah dihapus (papan tak hilang diam-diam)');
   }
 }
 

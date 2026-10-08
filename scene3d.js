@@ -751,34 +751,73 @@
     papan.add(sub);
     g.add(papan);
 
-    /* ===== PAPAN RIWAYAT STOK: kiri = per produk, kanan = per rak ===== */
-    /* Papan riwayat TIDAK PERNAH dilewati. Dulu ada guards
-       "kalau keluar dinding ↔ return" — di ruangan kecil (hanya 2 rak)
-       kedua papan hilang tanpa jejak, padahal informasinya penting.
-       Sekarang: ukuran ikut mengecil dan posisi DIJEPIT ke dalam dinding. */
-    var ruangPapan = Math.max(2.0, (xDinding - 0.6) - (R.kiri + 0.6));
-    var sisiPapan = Math.max(1.5, Math.min(4.2, ruangPapan / 2.7));
+    /* ===== PAPAN RIWAYAT STOK: kiri = per produk, kanan = per rak =====
+       Ditempel pada dinding, dalam DUA MODE penempatan:
+
+       1. RUANG LEBAR \u2192 di samping papan logo iNOX, di dinding belakang.
+       2. RUANG KECIL \u2192 pindah ke dinding SAMPING kiri & kanan, menghadap
+          ke dalam ruangan.
+
+       Kenapa perlu 2 mode: kalau dipaksa tetap di dinding belakang saat
+       ruangnya sempit, papan cuma bisa "dijepit" ke tengah \u2014 dan di sana
+       PAPAN LOGO-iNOX berada, jadi yang ketimpa justru logonya. Persis
+       keluhan user: "jadi ketimpa". Dulu lebih buruk lagi: ada guard
+       "kalau keluar dinding \u2194 return", jadi di ruangan kecil kedua papan
+       hilang tanpa jejak.
+       ------------------------------------------------------------------ */
+    var ruang = Math.max(2, (xDinding - 0.3) - (R.kiri + 0.3));
+    var sisiLogo = 3.15;                                  /* 5,9/2 + margin */
+    /* lebar papan: dibatasi oleh ruang di samping logo, DAN oleh panjang
+       dinding samping (kalau mode dinding samping). */
+    var sisiPapan = Math.max(1.4, Math.min(4.2, ruang / 5.4, R.D * 0.42));
     var tinggiP = sisiPapan * 0.92;
-    var geser = Math.min(3.6 + sisiPapan / 2, Math.max(0, ruangPapan / 2 - sisiPapan / 2));
-    /*clamp: pastikan papan tidak pernah keluar dinding belakang */
-    var jepit = function (x) {
-      return Math.min(Math.max(x, R.kiri + 0.3 + sisiPapan / 2), xDinding - 0.3 - sisiPapan / 2);
-    };
+    var muatDiSampingLogo = (ruang / 2) - sisiLogo >= sisiPapan + 0.35;
+    var zTengahPapan = zBelakang + Math.min(R.D * 0.42, sisiPapan * 0.9 + 1.2);
     [
-      { judul: 'RIWAYAT STOK · PRODUK', x: jepit(R.cx - geser), data: riwayatProduk(7) },
-      { judul: 'PERGERAKAN · PER RAK', x: jepit(R.cx + geser), data: riwayatRak(7) }
+      { judul: 'RIWAYAT STOK \u00b7 PRODUK', kiri: true, data: riwayatProduk(7) },
+      { judul: 'PERGERAKAN \u00b7 PER RAK', kiri: false, data: riwayatRak(7) }
     ].forEach(function (def) {
       var p = canvasPapan(512, Math.round(512 * tinggiP / sisiPapan), def.judul);
       tulisBaris(p, def.data);
       var tx = new THREE.CanvasTexture(p.cv);
       tx.needsUpdate = true;
-      var mesh = bidang(tx, sisiPapan, tinggiP, def.x, 2.9, zPapan + 0.16);
-      g.add(mesh);
-      /* bingkai tipis */
-      g.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', def.x, 2.9, zPapan + 0.10));
-      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 + tinggiP / 2 + 0.12, zPapan + 0.18));
-      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 - tinggiP / 2 - 0.12, zPapan + 0.18));
+
+      /* Satu group per papan \u2192 bingkai + teks ikut berputar bersama,
+         tidak perlu menghitung ulang posisi tiap elemen. */
+      var grp = new THREE.Group();
+      var zTeks = 0.08;
+      grp.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', 0, 0, 0));
+      grp.add(bidang(tx, sisiPapan, tinggiP, 0, 0, zTeks));
+      grp.add(box(sisiPapan, 0.09, 0.16, '#5b8def', 0, tinggiP / 2 + 0.12, zTeks));
+      grp.add(box(sisiPapan, 0.09, 0.16, '#5b8def', 0, -tinggiP / 2 - 0.12, zTeks));
+
+      if (muatDiSampingLogo) {
+        /* MODE 1 \u2014 di samping logo, di dinding belakang */
+        var off = sisiLogo + sisiPapan / 2 + 0.35;
+        var jepit = function (x) {
+          return Math.min(Math.max(x, R.kiri + 0.3 + sisiPapan / 2), xDinding - 0.3 - sisiPapan / 2);
+        };
+        grp.position.set(jepit(R.cx + (def.kiri ? -off : off)), 2.9, zPapan);
+        grp.rotation.y = 0;
+      } else {
+        /* MODE 2 \u2014 dinding samping kiri / kanan, menghadap ke dalam */
+        var mukaKiri = xKiri + 0.5, mukaKanan = xDinding - 0.5;
+        grp.position.set(def.kiri ? mukaKiri + 0.06 : mukaKanan - 0.06, 2.9, zTengahPapan);
+        grp.rotation.y = def.kiri ? Math.PI / 2 : -Math.PI / 2;
+        /* geser sedikit ke belakang supaya tidak menabrak DOCK di sisi kanan */
+        grp.position.z -= Math.min(2.6, R.D * 0.16);
+      }
+      g.add(grp);
     });
+    S.papanRiwayat = muatDiSampingLogo ? 'samping-logo' : 'dinding-samping';
+    /* angkaMCs Decision disimpan supaya bisa diperiksa dari luar (uji & debug)
+       tanpa harus menggambar ulang scene. */
+    S.papanInfo = {
+      ruang: +ruang.toFixed(2), sisiPapan: +sisiPapan.toFixed(2),
+      sisiLogo: sisiLogo, ruangSampingLogo: +(ruang / 2 - sisiLogo).toFixed(2),
+      butuh: +(sisiPapan + 0.35).toFixed(2), R_D: +R.D.toFixed(2),
+      muatDiSampingLogo: !!muatDiSampingLogo
+    };
 
     /* ================= DOCK (satu, di kanan) ================= */
     var dock = new THREE.Group();
