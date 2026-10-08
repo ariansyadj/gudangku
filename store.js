@@ -655,6 +655,9 @@ const GK = (() => {
       }
     });
     logAksi('produk.impor', `${hasil.baru} baru, ${hasil.update} update`);
+    /* Impor massal = perubahan besar. Tanpa backup, satu impor salah
+       hampir tidak bisa dibatalkan (tidak ada tombol undo impor). */
+    backupSimpan('sebelum impor ' + (hasil.baru + hasil.update) + ' produk');
     save();
     return { ok: true, ...hasil };
   }
@@ -761,38 +764,29 @@ const GK = (() => {
      ============================================================ */
   function imporTerpadu(teks, lokasi_id, sumber) {
     if (!lokasi_id) return { ok: false, pesan: 'Pilih lokasi dulu' };
-    const { header, data } = pecahTeks(teks);
-    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
 
-    const kolom = tebakKolomStok(header);
-    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+    /* BACA LEWAT excellen() — pratinjau & impor memakai aggregator yang
+       sama, jadi angka di layar pasti sama dengan yang ditulis. */
+    const x = excellen(teks, lokasi_id);
+    if (!x.ok) return { ok: false, pesan: x.pesan || 'Data kosong' };
+    if (x.kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+    if (!x.baris.length) return { ok: false, pesan: 'Tidak ada baris yang cocok dengan cabang tujuan' };
 
-    // --- 1) produk: impor yang belum ada ---
+    const kolom = x.kolom;
     let produkBaru = 0, produkAda = 0;
     const skuProduk = new Set(db.produk.map(p => p.sku.toLowerCase()));
 
     // --- 2) stok sistem: ganti data lokasi ini ---
-    db.stok_sistem = db.stok_sistem.filter(x => x.lokasi_id !== lokasi_id);
+    db.stok_sistem = db.stok_sistem.filter(v => v.lokasi_id !== lokasi_id);
     const batch = 'S' + Date.now().toString(36).toUpperCase();
 
-    let masuk = 0, jumlahUnit = 0, produkTerpakai = 0;
-    let dipetakan = 0, rakTidakDitemukan = 0;
-    const sudah = new Set();
+    let masuk = 0, jumlahUnit = 0, dipetakan = 0, rakTidakDitemukan = 0;
 
-    data.forEach(r => {
-      const sku = String(r[kolom.sku] || '').trim();
-      if (!sku || sudah.has(sku)) return;
-      sudah.add(sku);
+    x.baris.forEach(e => {
+      const sku = e.sku, nama = e.nama, varian = e.varian, kategori = e.kategori, stok = e.stok;
 
-      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
-      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
-      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
-      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
-      stok = Number(stok) || 0;
-
-      // tambahkan ke master produk kalau belum ada
+      // --- 1) produk: tambah yang belum ada ---
       if (nama && !skuProduk.has(sku.toLowerCase())) {
-        // varian "DUMMY" bukan varian nyata
         const varBersih = /^dummy$/i.test(varian) ? '' : varian;
         db.produk.push({
           id: uid(), sku, nama, varian: varBersih,
@@ -804,24 +798,21 @@ const GK = (() => {
         produkAda++;
       }
 
-      // simpan stok sistem
       db.stok_sistem.push({
         id: uid(), lokasi_id, batch, sku, nama, varian,
         kategori, stok, diimpor: now()
       });
       masuk++;
       jumlahUnit += stok;
-      produkTerpakai++;
 
       // kalau ada kolom RAK → sekalian petakan posisi
       if (kolom.rak !== null) {
-        const kodeRak = String(r[kolom.rak] || '').trim();
+        const kodeRak = e.kodeRak || '';
         if (kodeRak) {
           const rak = rakDariKode(kodeRak, lokasi_id);
           if (rak) {
-            const prod = db.produk.find(x => x.sku.toLowerCase() === sku.toLowerCase());
+            const prod = db.produk.find(y => y.sku.toLowerCase() === sku.toLowerCase());
             if (prod && stok > 0) {
-              // hapus posisi lama produk ini di rak itu, lalu set
               const ada = db.posisi.find(p => p.produk_id === prod.id && p.rak_id === rak.id && Number(p.level) === 1 && !p.slot);
               if (ada) ada.qty = stok;
               else db.posisi.push({ id: uid(), produk_id: prod.id, rak_id: rak.id, level: 1, slot: '', qty: stok });
@@ -842,48 +833,157 @@ const GK = (() => {
     if (db.stok_sistem_meta.length > 50) db.stok_sistem_meta.length = 50;
 
     logAksi('impor.terpadu', `${produkBaru} produk baru, ${masuk} stok sistem, ${dipetakan} dipetakan`);
+    /* impor stok sistem menimpa seluruh stok cabang tsb — wajib backup,
+       tidak ada tombol undo untuk impor */
+    backupSimpan('sebelum impor stok ' + (x.dipakaiCabang || lokasi_id) + ' (' + masuk + ' produk)');
     save();
-    return { ok: true, batch, masuk, jumlahUnit, produkBaru, produkAda, dipetakan, rakTidakDitemukan };
+    return {
+      ok: true, batch, masuk, jumlahUnit, produkBaru, produkAda, dipetakan, rakTidakDitemukan,
+      /* rekonsiliasi: kalau ini tidak sama dengan pratinjau, ada bug */
+      cabangDipakai: x.dipakaiCabang, dicampur: x.dicampur, gabungBaris: x.gabungSku
+    };
   }
 
+
   /* Pratinjau impor terpadu */
-  function imporTerpaduPratinjau(teks) {
+  /* ============================================================
+     SATU SUMBER UNTUK PRATINJAU & IMPOR
+     Semua baris file -> daftar TERAGREGASI per (SKU, varian) per cabang.
+     Dipakai imporTerpaduPratinjau() DAN imporTerpadu() supaya angka yang
+     dilihat user PASTI sama dengan angka yang ditulis. Dulu keduanya
+     menghitung sendiri-sendiri dengan parser berbeda (pratinjau pakai
+     ambilStok, impor pakai replace polos) → "2.193" terbaca 2.193 di impor
+     tapi 2193 di pratinjau.
+     ============================================================ */
+  function tebakKolomLokasi(header) {
+    for (let i = 0; i < header.length; i++) {
+      const t = String(header[i] || '').toLowerCase().trim();
+      if (/^lokasi$|location|^cabang$|^branch$|^gudang$|^toko$/.test(t)) return i;
+    }
+    return null;
+  }
+
+  /* excellen: baris file -> { sku, nama, varian, kategori, stok, lokasi, ... } */
+  function excellen(teks, lokasiId) {
     const p = pecahTeks(teks);
     const { header, data } = p;
-    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
     const kolom = tebakKolomStok(header);
-    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)".' };
+    kolom.lokasi = tebakKolomLokasi(header);
 
-    const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
-    const sudah = new Set();
-    let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0, stokCuriga = 0;
-    let stokKosong = 0;
-    const contoh = [];
+    /* Kumpulkan semua baris lebih dulu —JANGAN buang duplikat di sini.
+       SKU yang sama bisa muncul beberapa kali (mis. 1 baris per cabang,
+       atau 1 baris per zona). Yang benar dijumlahkan, bukan diambil
+       baris pertama — itu sumber angka yang meleset. */
+    const peta = new Map();   /* key = lokasi|sku|varian */
+    const cabangDiFile = new Map();
+    let barisKosong = 0, curiga = 0, gabungSku = 0;
 
     data.forEach(r => {
       const sku = String(r[kolom.sku] || '').trim();
-      if (!sku || sudah.has(sku)) { dilewati++; return; }
-      sudah.add(sku);
+      if (!sku) { barisKosong++; return; }
       const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
       const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
-      const selStok = r[kolom.stok];
-      if (selStok === undefined || String(selStok).trim() === '') stokKosong++;
-      const st = ambilStok(selStok);
-      totalUnit += st.nilai;
-      if (st.curiga) { stokCuriga++; }
-      if (nama && !skuAda.has(sku.toLowerCase())) produkBaru++; else produkAda++;
-      if (contoh.length < 6) contoh.push({ sku, nama, varian, stok: st.nilai });
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      const lokasi = kolom.lokasi !== null ? String(r[kolom.lokasi] || '').trim() : '';
+      if (lokasi) cabangDiFile.set(lokasi, (cabangDiFile.get(lokasi) || 0) + 1);
+
+      const st = ambilStok(r[kolom.stok]);
+      if (st.curiga) curiga++;
+
+      const key = lokasi + '|' + sku.toLowerCase() + '|' + varian.toLowerCase();
+      let e = peta.get(key);
+      if (!e) {
+        e = { sku, nama, varian, kategori, lokasi, stok: 0, baris: 0 };
+        peta.set(key, e);
+      }
+      e.stok += st.nilai;        /* PENJUMLAHAN — bukan menimpa */
+      e.baris++;
+      if (!e.nama && nama) e.nama = nama;
+      if (!e.kategori && kategori) e.kategori = kategori;
+    });
+    peta.forEach(e => { if (e.baris > 1) gabungSku += e.baris - 1; });
+
+    /* --- tentukan cabang tujuan ---
+       Kalau file punya kolom Lokasi dan isinya lebih dari satu cabang,
+       JANGAN pernah mencampur: hanya baris milik cabang tujuan yang
+       dipakai. Baris tanpa nilai cabang di file multi-cabang TIDAK boleh
+       ikut — itu produk tanpa cabang (0 stok) dan akan mengacaukan daftar.
+       Kalau file cuma satu cabang, baris kosong lokasi tetap dipakai:
+       ekspor satu cabang sering membiarkan kolom itu kosong. */
+    const semuaCabang = Array.from(cabangDiFile.keys()).filter(x => x);
+    let dipakaiCabang = '', dicampur = false, tanpaCabang = 0;
+    let baris = Array.from(peta.values());
+    if (semuaCabang.length > 1) {
+      dicampur = true;
+      const tujuan = kodeLokasiTujuan(lokasiId);
+      dipakaiCabang = tujuan || '';
+      const semua = baris;
+      /* Mode ketat: baris tanpa nilai cabang TIDAK boleh ikut. File iNOX
+         multi-cabang punya ratusan baris produk tanpa cabang (stok 0) —
+         kalau ikut, daftar produk cabang ini jadi berantakan. */
+      baris = semua.filter(e => !!e.lokasi && cocokLokasi(e.lokasi, tujuan));
+      tanpaCabang = semua.filter(e => !e.lokasi).length;
+    }
+
+    return {
+      ok: !!(header.length && data.length),
+      pesan: (!header.length || !data.length) ? 'Data kosong' : '',
+      kolom, header, pemisah: p.pemisah,
+      baris,
+      semuaCabang, dipakaiCabang, dicampur,
+      barisKosong, curiga, gabungSku, tanpaCabang,
+      barisDibuang: p.barisDibuang || 0,
+      kolomTidakKonsisten: p.barisDibuang || 0,
+      totalUnit: baris.reduce((s, e) => s + e.stok, 0)
+    };
+  }
+
+  /* kode lokasi tujuan (mis. "KWSN") */
+  function kodeLokasiTujuan(lokasiId) {
+    const l = db.lokasi.find(x => x.id === lokasiId);
+    if (!l) return '';
+    return (l.kode || l.nama || '').trim().toUpperCase();
+  }
+  /* "KWSN - Mega Mas", "KWSN", "Mega Mas" → cocok dengan kode lokasi */
+  function cocokLokasi(teksLokasi, kode) {
+    const a = String(teksLokasi || '').trim().toUpperCase();
+    if (!a || !kode) return true;      /* tidak ada info → jangan menebak, biarkan */
+    return a === kode || a.indexOf(kode) >= 0;
+  }
+
+  function imporTerpaduPratinjau(teks, lokasi_id) {
+    const x = excellen(teks, lokasi_id);
+    if (!x.ok) return { ok: false, pesan: x.pesan };
+
+    const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
+    let produkBaru = 0, produkAda = 0, stokKosong = 0;
+    const contoh = [];
+    x.baris.forEach(e => {
+      if (e.nama && !skuAda.has(e.sku.toLowerCase())) produkBaru++; else produkAda++;
+      if (contoh.length < 6) contoh.push({ sku: e.sku, nama: e.nama, varian: e.varian, stok: e.stok });
     });
 
     const hasil = {
-      ok: true, kolom, header, jumlah: sudah.size, totalUnit,
-      produkBaru, produkAda, dilewati, contoh, stokCuriga,
-      kolomTidakKonsisten: p.barisDibuang || 0, stokKosong,
+      ok: true, kolom: x.kolom, header: x.header, pemisah: x.pemisah,
+      jumlah: x.baris.length, totalUnit: x.totalUnit,
+      produkBaru, produkAda, dilewati: x.barisKosong, contoh, stokCuriga: x.curiga,
+      kolomTidakKonsisten: x.kolomTidakKonsisten,
+      stokKosong: x.baris.some(e => !e.stok && e.baris === 1) ? 1 : 0,
+      /* audit baru — wajib ditampilkan ke user */
+      semuaCabang: x.semuaCabang, dipakaiCabang: x.dipakaiCabang,
+      dicampur: x.dicampur, gabungBaris: x.gabungSku, tanpaCabang: x.tanpaCabang,
       totalProdukSekarang: db.produk.length
     };
     const v = validasiImporStok(hasil);
     hasil.peringatan = v.pesan;
     hasil.bermasalah = v.parah;
+    if (x.dicampur) {
+      hasil.bermasalah = true;
+      hasil.peringatan = hasil.peringatan.concat([
+        `File berisi ${x.semuaCabang.length} cabang (${x.semuaCabang.join(', ')}). ` +
+        `Hanya baris cabang "${x.dipakaiCabang || '?'}" yang akan dipakai — sisanya DIBUANG, bukan dijumlahkan.`
+      ]);
+    }
     return hasil;
   }
 
@@ -2104,7 +2204,7 @@ const GK = (() => {
     // stok sistem (iNOX) & bandingkan
     tebakKolomStok, stokSistemPratinjau, stokSistemImpor, stokSistemList, stokSistemMeta,
     stokSistemBySku, stokSistemHapus, bandingkan,
-    imporTerpadu, imporTerpaduPratinjau,
+    imporTerpadu, imporTerpaduPratinjau, excellen,
     // util
     eksporSemua, imporSemua, ekspor3D, resetSemua, isiContoh,
     setLokasiAktif, getLokasiAktif, setUser, save,

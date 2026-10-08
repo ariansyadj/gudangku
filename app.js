@@ -3856,9 +3856,8 @@ function renderStokSistemInfo() {
   const lok = GK.lokasiList().find(l => l.id === lokId);
   if (!lokId) { toast('⚠️ Pilih cabang dulu'); if (el) el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ Cabang belum dipilih — data sistem harus milik satu cabang.</div></div>`; return; }
   if (!teks.trim()) { toast('Tempel data atau pilih file dulu'); return; }
-  const r = GK.imporTerpaduPratinjau(teks);
-  if (!r.ok) { toast('⚠️ ' + r.pesan); el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ ${esc(r.pesan)}</div></div>`; return; }
-
+  const r = GK.imporTerpaduPratinjau(teks, lokId);
+  if (!r.ok) { toast('⚠️ ' + r.pesan); if (el) el.innerHTML = `<div class="item" style="background:#fee2e2"><div class="item-sub">⚠️ ${esc(r.pesan)}</div></div>`; return; }
   const nm = k => k === null ? '—' : (r.header[k] || '(tanpa nama)');
   el.innerHTML = `
     <div class="item" style="background:var(--biru-muda);border-color:var(--biru-terang)">
@@ -3870,6 +3869,16 @@ function renderStokSistemInfo() {
         🏪 Masuk ke cabang: <b>${esc(lok ? lok.kode + ' · ' + lok.nama : '?')}</b>
         — stok lama cabang ini akan <b>diganti</b>, cabang lain tidak tersentuh.
       </div>
+      ${r.dicampur ? `<div class="item-sub" style="background:#fee2e2;border:1px solid #fca5a5;border-radius:8px;padding:7px;margin-bottom:6px">
+        🚨 File ini berisi <b>${r.semuaCabang.length} cabang</b>: ${r.semuaCabang.map(esc).join(', ')}.<br>
+        Hanya baris <b>${esc(r.dipakaiCabang || '?')}</b> yang dipakai; baris cabang lain
+        <b>dibuang</b>. Sebaiknya ekspor per cabang saja.
+        ${r.tanpaCabang ? `<br>${r.tanpaCabang} baris tanpa nilai cabang juga dilewati (bukan milik cabang mana pun).` : ''}
+      </div>` : ''}
+      ${r.gabungBaris ? `<div class="item-sub" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:7px;margin-bottom:6px">
+        ℹ️ <b>${r.gabungBaris}</b> baris digabung jadi satu karena SKU-nya sama.
+        Nilainya <b>dijumlahkan</b>, bukan ditimpa.
+      </div>` : ''}
       <div class="item-sub">
         Kolom — SKU: <b>${esc(nm(r.kolom.sku))}</b> ·
         Produk: <b>${esc(nm(r.kolom.nama))}</b> ·
@@ -3982,7 +3991,7 @@ function imporStokSistemUI(pfx) {
   /* PAKAI imporTerpaduPratinjau (bukan stokSistemPratinjau): yang ini
      menghitung produkBaru/produkAda. Versi lama tidak punya field itu
      sehingga konfirmasi menulis "undefined produk baru". */
-  const pra = GK.imporTerpaduPratinjau(teks);
+  const pra = GK.imporTerpaduPratinjau(teks, lokId);
   if (!pra.ok) { toast('⚠️ ' + pra.pesan); return; }
 
   const lok = GK.lokasiList().find(l => l.id === lokId);
@@ -3992,7 +4001,12 @@ function imporStokSistemUI(pfx) {
   const lanjut = function () {
     /* sebut nama cabang di JUDUL dialog juga, bukan cuma di isi — supaya
        saat konfirmasi muncul user langsung tahu ini untuk cabang mana */
-    konfirmasi(`Impor data iNOX untuk ${lok ? lok.kode + ' · ' + lok.nama : '?'}?\n\n${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n${pra.produkBaru} produk baru akan ditambahkan\n\nData stok sistem lama untuk ${lok ? lok.kode : 'cabang ini'} akan DIGANTI.`,
+    konfirmasi(`Impor data iNOX untuk ${lok ? lok.kode + ' · ' + lok.nama : '?'}?\n\n` +
+      `${pra.jumlah} produk · ${pra.totalUnit.toLocaleString('id-ID')} unit\n` +
+      `${pra.produkBaru} produk baru akan ditambahkan\n` +
+      (pra.gabungBaris ? `${pra.gabungBaris} baris akan dijumlahkan per SKU\n` : '') +
+      (pra.dicampur ? `\n⚠️ File berisi ${pra.semuaCabang.length} cabang — hanya "${pra.dipakaiCabang}" yang dipakai.\n` : '') +
+      `\nData stok sistem lama untuk ${lok ? lok.kode : 'cabang ini'} akan DIGANTI.`,
       'Impor Stok iNOX → ' + (lok ? lok.kode : '?'), function () {
         const r = GK.imporTerpadu(teks, lokId, 'iNOX');
         if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
@@ -4006,6 +4020,17 @@ function imporStokSistemUI(pfx) {
             </div>
           </div>`;
         toast(`✅ ${r.masuk} produk untuk ${lok ? lok.kode : '?'} · ${r.produkBaru} baru`);
+        /* REKONSILIASI: angka yang ditulis harus sama dengan yang dipratinjau.
+           Kalau beda, tampilkan mencolok — jangan biarkan user percaya. */
+        const beda = (r.jumlahUnit || 0) - pra.totalUnit;
+        const kotakRek = $('#' + pfx + 'HasilImpor');
+        if (kotakRek && beda !== 0) {
+          kotakRek.insertAdjacentHTML('beforeend',
+            `<div class="item" style="background:#fee2e2;border-color:#fca5a5;margin-top:8px">
+              <div class="item-sub">⚠️ <b>Selisih ${beda > 0 ? '+' : ''}${beda} unit</b> —
+              hasil impor tidak sama dengan pratinjau (${pra.totalUnit.toLocaleString('id-ID')}).
+              Jangan pakai data ini sebelum dicek.</div></div>`);
+        }
         $('#' + pfx + 'Teks').value = '';
         renderBanding();
         segarkanLokasiPill();
