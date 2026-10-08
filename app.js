@@ -3698,6 +3698,8 @@ function renderKonsistensi() {
   // hitung mundur saldo awal (stok lama yang tidak punya catatan mutasi)
   const saldoImplisit = angka.totalPosisi - angka.dariMutasi - angka.selisihTransfer;
 
+  const dupeSku = masalah.filter(m => m.jenis === 'sku_duplikat');
+
   let html = `<div class="item" style="background:${adaSelisih ? '#fef3c7' : '#dcfce7'};border-color:${adaSelisih ? '#fcd34d' : '#86efac'}">
     <div class="item-top">
       <div class="item-judul">${adaSelisih ? 'ℹ️ Ada selisih angka' : '✅ Angka cocok'}</div>
@@ -3719,6 +3721,19 @@ function renderKonsistensi() {
   if (!masalah.length) {
     html += '<div class="item"><div class="item-judul">✅ Tidak ditemukan data cacat</div><div class="item-sub">Semua posisi menunjuk produk & rak yang benar, tidak ada qty negatif.</div></div>';
   } else {
+    if (dupeSku.length) {
+      const tot = dupeSku.reduce((s, m) => s + (m.data.length - 1), 0);
+      html += `<div class="item" style="background:#fee2e2;border-color:#fca5a5">
+        <div class="item-top">
+          <div class="item-judul">🔴 SKU dobel: ${dupeSku.length} SKU</div>
+          <span class="badge badge-merah">${tot} baris lebih</span>
+        </div>
+        <div class="item-sub">Satu SKU hanya boleh jadi SATU produk. Selama dobel masih ada,
+        opname &amp; banding bisa menghitung produk yang salah.
+        ${dupeSku.slice(0, 6).map(m => esc(m.pesan)).join('<br>')}</div>
+        <button class="btn-primary" style="margin-top:8px" id="btnGabungSku">🔗 Gabungkan Sekarang</button>
+      </div>`;
+    }
     const jenis = {};
     masalah.forEach(m => { jenis[m.jenis] = (jenis[m.jenis] || 0) + 1; });
     html += `<div class="item"><div class="item-judul">Ditemukan ${masalah.length} masalah</div>
@@ -3729,6 +3744,26 @@ function renderKonsistensi() {
     if (masalah.length > 25) html += `<div class="item"><div class="item-sub">… dan ${masalah.length - 25} lagi</div></div>`;
   }
   el.innerHTML = html;
+
+  const bG = document.getElementById('btnGabungSku');
+  if (bG) bG.onclick = gabungSkuDuplikatUI;
+}
+
+/* Gabungkan produk bereSKU sama. Posisi/barcode ikut pindah ke produk
+   yang dipertahankan supaya stok TIDAK hilang. */
+function gabungSkuDuplikatUI() {
+  const m = GK.cekKonsistensi().filter(x => x.jenis === 'sku_duplikat');
+  if (!m.length) { toast('Tidak ada SKU dobel'); return; }
+  const tot = m.reduce((s, x) => s + (x.data.length - 1), 0);
+  const nama = m.slice(0, 8).map(x => '• ' + esc(x.data[0].sku) + ' — ' + (x.data.length - 1) + ' baris lebih').join('\n');
+  konfirmasi(`Gabungkan ${tot} produk duplikat?\n\n${nama}${m.length > 8 ? '\n…' : ''}\n\n` +
+    'Yang dipertahankan: produk yang punya stok di rak. Baris dobel dihapus, ' +
+    'posisinya dipindahkan — stok tidak berkurang.', 'Gabungkan SKU Dobel', function () {
+      const r = GK.gabungSkuDuplikat();
+      toast(`✅ ${r.dihapus} produk duplikat digabung`);
+      segarkanLokasiPill(); renderProduk(); renderKonsistensi(); renderBeranda();
+      if (typeof Scene3D !== 'undefined' && Scene3D.perbarui) Scene3D.perbarui();
+    }, 'Gabungkan');
 }
 
 function bersihkanCacatUI() {

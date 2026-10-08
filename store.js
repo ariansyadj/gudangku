@@ -1296,8 +1296,16 @@ const GK = (() => {
   }
 
   /* ---------- PRODUK ---------- */
+  /* SKU itu identitas produk — TIDAK BOLEH ada dua produk dengan SKU sama.
+     Guard-nya taruh DI SINI, bukan di tiap pemanggil: beberapa pemanggil
+     lupa mengecek (mis. Tambah Produk manual), dan tiap kelalaian = satu
+     baris dobel yangikin muncul di daftar produk.
+     Kalau SKU sudah ada, kembalikan produk yang sudah ada — bukan bikin baru. */
   function produkTambah(sku, nama, varian, kategori, satuan) {
-    const r = { id: uid(), sku: String(sku).trim(), nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs', barcodes: [] };
+    const s = String(sku || '').trim();
+    const ada = produkBySku(s);
+    if (ada) return ada;
+    const r = { id: uid(), sku: s, nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs', barcodes: [] };
     db.produk.push(r); save(); return r;
   }
 
@@ -1842,6 +1850,24 @@ const GK = (() => {
   function cekKonsistensi() {
     const masalah = [];
 
+    // 0) SKU duplikat — HARUS di paling atas: ini yang bikin daftar produk
+    //    terlihat dobel, dan semua hitungan opname/banding jadi ambigu.
+    const perSku = new Map();
+    db.produk.forEach(p => {
+      const k = String(p.sku || '').trim().toLowerCase();
+      if (!perSku.has(k)) perSku.set(k, []);
+      perSku.get(k).push(p);
+    });
+    perSku.forEach((list, k) => {
+      if (list.length > 1) {
+        masalah.push({
+          jenis: 'sku_duplikat',
+          pesan: `SKU "${list[0].sku}" terdaftar ${list.length}× — ${list.length - 1} baris dobel`,
+          data: list
+        });
+      }
+    });
+
     // 1) qty negatif atau bukan angka
     db.posisi.forEach(p => {
       const q = Number(p.qty);
@@ -1881,6 +1907,56 @@ const GK = (() => {
   }
 
   /* Bersihkan data cacat: hapus posisi qty 0/negatif, posisi yatim */
+  /* Gabungkan produk bereSKU sama jadi satu.
+     Yang DIPERTAHANKAN = yang punya stok (posisi paling banyak), kalau
+     seri ambil yang datanya paling lengkap (ada varian). Sisanya dihapus
+     dan seluruh posisinya dipindah ke produk yang dipertahankan — supaya
+     stok tidak hilang saat duplikat dibersihkan. */
+  function gabungSkuDuplikat() {
+    const perSku = new Map();
+    db.produk.forEach(p => {
+      const k = String(p.sku || '').trim().toLowerCase();
+      if (!perSku.has(k)) perSku.set(k, []);
+      perSku.get(k).push(p);
+    });
+    const detail = [];
+    let dihapus = 0;
+    perSku.forEach(list => {
+      if (list.length < 2) return;
+      list.sort((a, b) => {
+        const sa = db.posisi.filter(p => p.produk_id === a.id).length;
+        const sb = db.posisi.filter(p => p.produk_id === b.id).length;
+        if (sb !== sa) return sb - sa;
+        return (b.varian ? 1 : 0) - (a.varian ? 1 : 0);
+      });
+      const utan = list[0];
+      list.slice(1).forEach(p => {
+        /* pindahkan posisi supaya stok tidak hilang */
+        db.posisi.forEach(pos => { if (pos.produk_id === p.id) pos.produk_id = utan.id; });
+        /* gabungkan barcode */
+        (p.barcodes || []).forEach(bc => {
+          const ada = (utan.barcodes || []).some(x => x.kode === bc.kode);
+          if (!ada) (utan.barcodes = utan.barcodes || []).push(bc);
+        });
+        db.produk = db.produk.filter(x => x.id !== p.id);
+        dihapus++;
+      });
+      if (!utan.varian) { const v = list.map(x => x.varian).filter(Boolean)[0]; utan.varian = v || ''; }
+      detail.push({ sku: utan.sku, dipertahankan: utan.id, dihapus: list.length - 1 });
+    });
+    /* rapikan: dua produk dobel bisa jadi posisi kembar setelah digabung */
+    const gabar = new Map();
+    db.posisi = db.posisi.filter(p => {
+      if (!Number(p.qty) || Number(p.qty) <= 0) return false;
+      const k = p.produk_id + '|' + p.rak_id + '|' + Number(p.level) + '|' + (p.slot || '');
+      if (gabar.has(k)) { db.posisi[gabar.get(k)].qty += Number(p.qty); return false; }
+      gabar.set(k, db.posisi.indexOf(p));
+      return true;
+    });
+    if (dihapus) { logAksi('gabung.sku', dihapus + ' produk duplikat digabung'); save(); }
+    return { dihapus, detail };
+  }
+
   function bersihkanCacat() {
     const sebelum = db.posisi.length;
     const produkIds = new Set(db.produk.map(p => p.id));
@@ -2200,7 +2276,7 @@ const GK = (() => {
     // laporan
     ringkasan, laporanSelisih,
     // cek konsistensi
-    cekKonsistensi, ringkasAngka, bersihkanCacat,
+    cekKonsistensi, ringkasAngka, bersihkanCacat, gabungSkuDuplikat,
     // stok sistem (iNOX) & bandingkan
     tebakKolomStok, stokSistemPratinjau, stokSistemImpor, stokSistemList, stokSistemMeta,
     stokSistemBySku, stokSistemHapus, bandingkan,
