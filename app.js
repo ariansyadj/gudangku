@@ -4754,8 +4754,9 @@ function denahMuat(lokId) {
     tata: r.tata ? { x: r.tata.x, z: r.tata.z, rot: r.tata.rot } : null,
     bentrok: false
   }));
-  DN.pilih = null; DN.drag = null;
+  DN.pilih = null; DN.drag = null; DN.k = 0;
   denahHitungTata();
+  denahHitungTransform();
   denahGambar();
   denahKabar();
 }
@@ -4768,12 +4769,14 @@ function denahMuat(lokId) {
    Ficha: POSISI HIDUP di r.x/r.z/r.rot; ini hanya "muat ulang dari disk". */
 function denahHitungTata() {
   if (!DN.rak.length) return;
-  if (!window.Scene3D || !Scene3D.tataGrid) return;
+  /* Langsung ke store, sama seperti 3D. Sebelumnya lewat Scene3D.tataGrid
+     (yaitu fungsi scene3d) - sehingga denah dan 3D tetap punya dua salinan
+     yang harus dijaga manual. */
   const src = DN.rak.map(r => ({ id: r.id, tata: DN.auto ? null : r.tata }));
-  const out = Scene3D.tataGrid(src);
+  const out = GK.rakTataHitung(src);
   DN.rak.forEach((r, i) => {
-    r.x = out[i]._x; r.z = out[i]._z; r.rot = out[i]._rot;
-    r.sx = out[i]._sx; r.sz = out[i]._sz; r.man = out[i]._manual;
+    r.x = out[i].x; r.z = out[i].z; r.rot = out[i].rot;
+    r.sx = out[i].sx; r.sz = out[i].sz; r.man = out[i].manual;
   });
   denahCekBentrok();
 }
@@ -4786,9 +4789,32 @@ function denahCekBentrok() {
   DN.rak.forEach(r => { r.bentrok = false; });
   for (let i = 0; i < DN.rak.length; i++) {
     for (let j = i + 1; j < DN.rak.length; j++) {
-      if (Scene3D.bentrok(DN.rak[i], DN.rak[j])) { DN.rak[i].bentrok = true; DN.rak[j].bentrok = true; }
+      if (GK.rakTumpang(DN.rak[i], DN.rak[j])) { DN.rak[i].bentrok = true; DN.rak[j].bentrok = true; }
     }
   }
+}
+
+/* ---- transform dunia <-> layar ----
+   Dipisah dari gambar supaya beku saat menggeser. Kunci: DENAH dan 3D
+   memakai arah yang sama - +X ke kanan, +Z ke BAWAH, dan depan gudang
+   (+Z, tempat pintu) ada di BAWAH denah. */
+function denahHitungTransform() {
+  if (!DN.rak.length) { DN.k = 0; return; }
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  DN.rak.forEach(r => {
+    x0 = Math.min(x0, r.x - r.sx / 2); x1 = Math.max(x1, r.x + r.sx / 2);
+    z0 = Math.min(z0, r.z - r.sz / 2); z1 = Math.max(z1, r.z + r.sz / 2);
+  });
+  const cv = $('#denahCv');
+  const W = cv ? (cv.clientWidth || 340) : 340, H = cv ? (cv.clientHeight || 340) : 340;
+  const pad = 22;
+  DN.k = Math.min((W - pad * 2) / Math.max(0.2, x1 - x0), (H - pad * 2) / Math.max(0.2, z1 - z0)) * DN.zoom;
+  DN.cx = (x0 + x1) / 2; DN.cz = (z0 + z1) / 2;
+  /* Batas juga disimpan: gambar grid 1 meter membacanya. Dulu dihitung
+     sebagai variabel lokal `b` di dalam gambar; waktu batas dipindah ke sini,
+     pemanggilnya lupa dan.grid diam-diam memakai objek yang tidak ada -
+     ReferenceError yang HANYA muncul saat denah benar-benar dibuka. */
+  DN.bx0 = x0; DN.bx1 = x1; DN.bz0 = z0; DN.bz1 = z1;
 }
 
 /* ---- gambar ---- */
@@ -4807,32 +4833,31 @@ function denahGambar() {
     g.fillText('Belum ada rak di lokasi ini.', W / 2, H / 2);
     return;
   }
-  /* JANGAN panggil denahHitungTata() di sini. Gambar hanya membaca r.x/r.z;
-     memuat ulang di dalam gambar akan membuang posisi rak yang sedang
-     diseret. */
+  /* JANGAN hitung transform di sini. Kalau k/cx/cz dihitung ulang tiap
+     gambar, memindahkan rak ikut menggeser & mengecilkan tampilan, jadi rak
+     yang sedang dipegang BERgeser dari jarinya ("melorot").
+     Transform hanya dihitung denahHitungTransform() - saat muat, ganti
+     lokasi, atau zoom. */
 
-  /* kotak pembatas seluruh rak */
-  let b = { x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9 };
-  DN.rak.forEach(r => {
-    b.x0 = Math.min(b.x0, r.x - r.sx / 2); b.x1 = Math.max(b.x1, r.x + r.sx / 2);
-    b.z0 = Math.min(b.z0, r.z - r.sz / 2); b.z1 = Math.max(b.z1, r.z + r.sz / 2);
-  });
-  const pad = 22;
-  const k = Math.min((W - pad * 2) / Math.max(0.2, b.x1 - b.x0), (H - pad * 2) / Math.max(0.2, b.z1 - b.z0)) * DN.zoom;
-  DN.k = k; DN.cx = (b.x0 + b.x1) / 2; DN.cz = (b.z0 + b.z1) / 2;
-  const SX = wx => W / 2 + (wx - DN.cx) * k;
-  const SZ = wz => H / 2 + (wz - DN.cz) * k;
+  if (!DN.k) denahHitungTransform();
+  const k = DN.k, cx = DN.cx, cz = DN.cz;
+  const SX = wx => W / 2 + (wx - cx) * k;
+  const SZ = wz => H / 2 + (wz - cz) * k;
 
   /* grid 1 meter */
   g.strokeStyle = 'rgba(100,116,139,.18)'; g.lineWidth = 1;
   g.beginPath();
-  for (let m = Math.ceil(b.x0); m <= b.x1; m++) { g.moveTo(SX(m), 0); g.lineTo(SX(m), H); }
-  for (let m = Math.ceil(b.z0); m <= b.z1; m++) { g.moveTo(0, SZ(m)); g.lineTo(W, SZ(m)); }
+  for (let m = Math.ceil(DN.bx0); m <= DN.bx1; m++) { g.moveTo(SX(m), 0); g.lineTo(SX(m), H); }
+  for (let m = Math.ceil(DN.bz0); m <= DN.bz1; m++) { g.moveTo(0, SZ(m)); g.lineTo(W, SZ(m)); }
   g.stroke();
 
-  /* penanda arah (depan gudang) */
-  g.fillStyle = 'rgba(100,116,139,.55)'; g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
-  g.fillText('↑ depan gudang', 6, 12);
+  /* Arah denah HARUS sama dengan 3D: di 3D kamera berdiri di sisi +Z, jadi
+     depan gudang (pintu) ada di +Z dan denah menaruhnya di BAWAH.
+     Label ini pernah terbalik ("↑ depan gudang") padahal 3D sebaliknya. */
+  g.fillStyle = 'rgba(100,116,139,.6)'; g.font = '10px system-ui, sans-serif';
+  g.textAlign = 'left'; g.textBaseline = 'bottom';
+  g.fillText('↓ depan gudang (pintu)', 6, H - 6);
+  g.textBaseline = 'alphabetic';
 
   /* rak */
   DN.rak.forEach(r => {
@@ -4868,7 +4893,8 @@ function denahGambar() {
     const manual = DN.rak.filter(r => r.man && !DN.auto).length;
     const bentrok = DN.rak.filter(r => r.bentrok).length;
     info.textContent = DN.auto ? 'GRID OTOMATIS (pratinjau)'
-      : (manual ? manual + '/' + DN.rak.length + ' manual' : 'semua grid');
+      : (bentrok ? '\u26a0 ' + bentrok + ' TUMPANG TINDIH'
+        : (manual ? manual + '/' + DN.rak.length + ' manual' : 'semua grid'));
     info.style.background = bentrok ? '#fee2e2' : '#dbeafe';
     info.style.color = bentrok ? '#b91c1c' : '#1e40af';
   }
@@ -4977,11 +5003,16 @@ function denahPasang() {
     denahGambar(); denahKabar();
   });
   cv.addEventListener('pointercancel', () => { DN.drag = null; });
+  /* Ukuran kanvas berubah (HP diputar / panel dibuka) -> skala px per meter
+     jadi salah, rak terlihat di tempat yang tidak sama dengan 3D. */
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { denahHitungTransform(); denahGambar(); }).observe(cv);
+  }
 
   const bind = (sel, fn) => { const b = $(sel); if (b) b.onclick = fn; };
-  bind('#dnAuto', () => { DN.auto = !DN.auto; denahHitungTata(); denahGambar(); denahKabar(); });
-  bind('#dnIn', () => { DN.zoom = Math.min(3, DN.zoom * 1.25); denahGambar(); });
-  bind('#dnOut', () => { DN.zoom = Math.max(0.35, DN.zoom / 1.25); denahGambar(); });
+  bind('#dnAuto', () => { DN.auto = !DN.auto; denahHitungTata(); denahHitungTransform(); denahGambar(); denahKabar(); });
+  bind('#dnIn', () => { DN.zoom = Math.min(3, DN.zoom * 1.25); denahHitungTransform(); denahGambar(); });
+  bind('#dnOut', () => { DN.zoom = Math.max(0.35, DN.zoom / 1.25); denahHitungTransform(); denahGambar(); });
   bind('#dnRot', () => {
     if (DN.auto) return toast('\u2137\ufe0f Ketuk GRID dulu');
     const r = dnPilih();

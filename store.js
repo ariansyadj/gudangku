@@ -1309,6 +1309,12 @@ const GK = (() => {
      pemanggil. Cek tumpang tindih TIDAK di sini: butuh ukuran rak, itu
      urusan lapisan 3D. */
   const TATA_SNAP = 0.05, TATA_MAX = 60;
+  /* Dimensi rak = SATU sumber kebenaran. Sebelumnya ada di scene3d.js dan
+     denah butuh angka yang sama; begitu scene3d diubah, denah diam-diam
+     berbeda. Sekarang scene3d & denah membacanya dari sini. */
+  const RAK_DIM = { COLS: 8, RX: 1.55, RZ: 0.80, GAPX: 0.42, GAPZ: 1.50, LVL: 0.44 };
+  function rakDim() { return RAK_DIM; }
+
   function rapikanTata(t) {
     if (!t || typeof t !== 'object') return null;
     const x = Number(t.x), z = Number(t.z);
@@ -1321,13 +1327,82 @@ const GK = (() => {
       rot: (Number(t.rot) || 0) ? 1 : 0
     };
   }
+  /* ===== MESIN TATA LETAK =====
+     Satu fungsi yang mengubah daftar rak menjadi posisi dunia + bentrok.
+     Dipakai oleh: 3D (scene3d), denah 2D (app.js), dan pengecekan simpan.
+     Kalau tiga tempat punya rumus sendiri, mereka pasti akan berbeda
+    wenewaktu salah satu diubah - dan itu yang terjadi: bentrok tidak pernah
+     terdeteksi karena denah memakai x/sx sedangkan scene3d memakai _x/_sx. */
+  function rakTataHitung(daftar) {
+    const D = RAK_DIM;
+    const rows = Math.max(1, Math.ceil((daftar || []).length / D.COLS));
+    const SX = D.RX + D.GAPX, SZ = D.RZ + D.GAPZ;
+    return (daftar || []).map((r, i) => {
+      const t = rapikanTata(r.tata);
+      const rot = t ? t.rot : 0;
+      return {
+        id: r.id, manual: !!t, rot,
+        x: t ? t.x : (i % D.COLS - (D.COLS - 1) / 2) * SX,
+        z: t ? t.z : (Math.floor(i / D.COLS) - (rows - 1) / 2) * SZ,
+        sx: rot ? D.RZ : D.RX,
+        sz: rot ? D.RX : D.RZ
+      };
+    });
+  }
+  /* Dua kotak footprint beririsan? Sengaja tidak memakai _x/_sx: objek rak
+     di scene3d dan di denah punya nama field berbeda, dan{-/+} underscore
+     itu dulu membuat semua perbandingan NaN sehingga bentrok tidak pernah
+     terdeteksi. Sekarang semua lapisan memakai x/z/sx/sz yang sama. */
+  function rakTumpang(a, b) {
+    if (!a || !b || a.id === b.id) return false;
+    const ax = (a.sx || RAK_DIM.RX) / 2, az = (a.sz || RAK_DIM.RZ) / 2;
+    const bx = (b.sx || RAK_DIM.RX) / 2, bz = (b.sz || RAK_DIM.RZ) / 2;
+    if ([a.x, a.z, b.x, b.z].some(v => typeof v !== 'number' || !isFinite(v))) return false;
+    return Math.abs(a.x - b.x) < (ax + bx) - 0.001 && Math.abs(a.z - b.z) < (az + bz) - 0.001;
+  }
+  /* Rak pertama yang akan ditimpa bila rak_id diletakkan di tataBaru.
+     Ini penjaga terakhir: denah boleh salah gambar, tapi data tidak boleh rusak. */
+  function rakTataBentrokDengan(rak_id, tataBaru) {
+    const lok = lokasiDariRak(rak_id);
+    const daftar = (lok ? rakListLokasi(lok) : db.rak).map(r => ({ id: r.id, tata: r.tata }));
+    const idx = daftar.findIndex(r => r.id === rak_id);
+    if (idx < 0) return null;
+    const baru = rapikanTata(tataBaru);
+    /* null = kembali ke grid, jadi hitung ulang dengan tata dikosongkan
+       (indeks rak tidak berubah, urutan daftar sama). */
+    const hit = baru
+      ? rakTataHitung(daftar)
+      : rakTataHitung(daftar.map((r, i) => (i === idx ? { id: r.id, tata: null } : r)));
+    let uji;
+    if (baru) {
+      uji = { id: rak_id, x: baru.x, z: baru.z,
+              sx: baru.rot ? RAK_DIM.RZ : RAK_DIM.RX, sz: baru.rot ? RAK_DIM.RX : RAK_DIM.RZ };
+    } else {
+      uji = hit[idx];
+    }
+    for (let i = 0; i < hit.length; i++) {
+      if (hit[i].id === rak_id) continue;
+      if (rakTumpang(uji, hit[i])) {
+        const r = db.rak.find(x => x.id === hit[i].id);
+        return { kode: r ? r.kode : '?', label: r ? rakLabel(r) : hit[i].id };
+      }
+    }
+    return null;
+  }
+
   /* Tata rak untuk UI (denah / geser). Semua rak di satu lokasi. */
   function rakTataSemua(lokasi_id) {
-    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
-    return daftar.map(r => ({
-      id: r.id, kode: r.kode, nama: r.nama, label: rakLabel(r),
-      zona_id: r.zona_id, level_count: Number(r.level_count) || 1,
-      tata: rapikanTata(r.tata)
+    /* WAJIB lewat petaRak(), bukan rakListLokasi(). Urutan rak menentukan
+       slot grid (slot ke-i = posisi ke-i). petaRak() mengurutkan berdasarkan
+       label; rakListLokasi() tidak. Kalau dua pemanggil memakai urutan
+       berbeda, rak otomatis di denah menduduki slot yang BERBEDA dari 3D -
+       denah dan 3D terlihat tidak sinkron padahal tidak ada bug sama sekali.
+       Dengan lewat petaRak, urutannya dijamin sama oleh konstruksi. */
+    const peta = petaRak(lokasi_id);
+    return peta.map(p => ({
+      id: p.rak.id, kode: p.rak.kode, nama: p.rak.nama, label: p.label,
+      zona_id: p.rak.zona_id, level_count: Number(p.rak.level_count) || 1,
+      tata: rapikanTata(p.rak.tata)
     }));
   }
   /* Simpan posisi satu rak.`tata` null/{} → kembali ke grid otomatis. */
@@ -1338,6 +1413,12 @@ const GK = (() => {
     const bersih = rapikanTata(tata);
     if (tata && !bersih) return { ok: false, pesan: 'Posisi tidak valid' };
     if (bersih && JSON.stringify(bersih) === JSON.stringify(rapikanTata(r.tata))) return { ok: true, rak: r, berubah: false };
+    /* Penjaga terakhir. Dulu pengecekan bentrok hanya ada di denah, jadi
+       jalur simpan lain (impor, skrip, panggilan langsung) bisa menumpuk
+       dua rak tanpa pernah dicegat. Di data itu berarti 3D menampilkan
+       rak bertumpuk dan area itu tidak bisa diketuk. */
+    const tabrak = rakTataBentrokDengan(r.id, bersih);
+    if (tabrak) return { ok: false, pesan: 'Menimpa rak ' + tabrak.kode + ' (' + tabrak.label + ') \u2014 rak tidak boleh tumpang tindih', bentrok: tabrak };
     r.tata = bersih;
     logAksi('rak.tata', `${r.kode} ${bersih ? JSON.stringify(bersih) : 'grid'}`);
     save();
@@ -1358,6 +1439,13 @@ const GK = (() => {
        posisi manual ikut hilang. */
     const ada = target.filter(r => rapikanTata(r.tata));
     if (!ada.length) return { ok: true, jumlah: 0 };
+    /* Kembali ke grid pun bisa menimpa: rak manual mungkin sedang berdiri
+       persis di slot grid milik rak ini. Tolak dulu, baru ratakan sisanya. */
+    const tabrak = ada.map(r => ({ r, t: rakTataBentrokDengan(r.id, null) })).filter(x => x.t);
+    if (tabrak.length) {
+      const p = tabrak[0];
+      return { ok: false, pesan: 'Rak ' + p.r.kode + ' akan menimpa ' + p.t.kode + ' \u2014 pindahkan dulu rak ' + p.t.kode, bentrok: tabrak.map(x => ({ kode: x.r.kode, tabrak: x.t.kode })) };
+    }
     backupSimpan('sebelum meratakan tata rak');
     ada.forEach(r => { r.tata = null; });
     logAksi('rak.tata.reset', `${ada.length} rak`);
@@ -2346,6 +2434,7 @@ const GK = (() => {
     rakTambah, rakTambahMassal, rakStandarBuat, rakList, rakListLokasi, rakDariKode,
     rakHapus, rakLabel, rakLengkap, petaRak, petakanCepat, sudahDipetakan,
     // tata rak (posisi manual: denah 2D + geser di 3D)
+    rakDim, rakTataHitung, rakTumpang, rakTataBentrokDengan,
     rapikanTata, rakTataSemua, rakTataSimpan, rakTataReset, rakTataManual,
     // produk
     produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,

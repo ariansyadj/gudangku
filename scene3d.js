@@ -91,7 +91,10 @@
   }
 
   /* ---------- geometri ---------- */
+  /* Dimensi rak dari store - satu sumber kebenaran, sama dengan yang dipakai
+     denah 2D. Nilai di sini hanya cadangan kalau GK belum ada. */
   var COLS = 8, RX = 1.55, RZ = 0.8, GAPX = 0.42, GAPZ = 1.5, LVL = 0.44;
+  if (typeof GK !== 'undefined' && GK.rakDim) { var D0 = GK.rakDim(); COLS = D0.COLS; RX = D0.RX; RZ = D0.RZ; GAPX = D0.GAPX; GAPZ = D0.GAPZ; LVL = D0.LVL; }
   var BOX = null, matCache = {};
   function mat(c) {
     return matCache[c] || (matCache[c] = new THREE.MeshLambertMaterial({ color: c }));
@@ -419,39 +422,32 @@
      saja) — jadi menggeser satu rak tidak membuat rak lain ikut melompat.
      Yang automatik kalau satu rak dipindah = ada satu slot kosong di sana. */
   function hitungTata(rak, tataById) {
-    var rows = Math.max(1, Math.ceil(rak.length / COLS));
-    var SX = RX + GAPX, SZ = RZ + GAPZ;
+    /* SEMUA perhitungan posisi lewat rakTataHitung() di store - sama dengan
+       yang dipakai denah 2D dan pengecekan bentrok. Sebelumnya scene3d punya
+       rumus sendiri; begitu rumus denah menyimpang sedikit, dua tampilan
+       menunjukkan hal berbeda tanpa error apa pun. */
+    var hit = GK.rakTataHitung(rak);
     rak.forEach(function (r, i) {
+      var h = hit[i];
       r._i = i;
-      var t = (tataById || r).tata;
-      if (t) {
-        r._x = t.x; r._z = t.z; r._rot = t.rot ? 1 : 0; r._manual = true;
-      } else {
-        r._x = (i % COLS - (COLS - 1) / 2) * SX;
-        r._z = (Math.floor(i / COLS) - (rows - 1) / 2) * SZ;
-        r._rot = 0; r._manual = false;
-      }
-      /* footprint setelah rotate — dipakai batas, proxy, sorot, denah */
-      r._sx = r._rot ? RZ : RX;
-      r._sz = r._rot ? RX : RZ;
+      r._x = h.x; r._z = h.z; r._rot = h.rot; r._manual = h.manual;
+      r._sx = h.sx; r._sz = h.sz;
     });
     return rak;
   }
-  /* tabrak? dua kotak footprint beririsan. Dipakai denah 2D & geser 3D
-     supaya rak tidak pernah ditumpuk di atas rak lain. */
+  /* Tumpang tindih: definisinya di store (satu tempat).
+     Objek rak DI DALAM scene3d memakai _x/_z/_sx/_sz, sedangkan store & denah
+     memakai x/z/sx/sz. Adapter di sini, dan TIDAK longgarkan rakTumpang di
+     store: kalau rakTumpang dibuat mau membaca dua nama sekaligus, dia
+     kembali menjadi tempat rumus yang ambigu - persis jebakan yang pernah
+     terjadi, ketika denah dan 3D diam-diam punya definisi berbeda. */
   function rakBentrok(a, b) {
-    if (!a || !b || a.id === b.id) return false;
-    /* Dua pemanggil memakai dua nama field: scene3d memakai _x/_z/_sx/_sz
-       (hasil hitungTata), denah 2D memakai x/z/sx/sz. Kalau hanya salah satu
-       dibaca, a._x jadi undefined -> semua perbandingan NaN < x = false ->
-       tumpang tindih TIDAK PERNAH terdeteksi dan rak bisa ditumpuk diam-diam.
-       Jadi baca keduanya di sini, satu-satunya tempat yang perlu tahu. */
-    var g = function (o, k) { return o[k] != null ? o[k] : o[k.replace(/^_/, '')]; };
-    var ax = (g(a, '_sx') || RX) / 2, az = (g(a, '_sz') || RZ) / 2;
-    var bx = (g(b, '_sx') || RX) / 2, bz = (g(b, '_sz') || RZ) / 2;
-    var dx = g(a, '_x'), dz = g(a, '_z'), ex = g(b, '_x'), ez = g(b, '_z');
-    if (dx == null || dz == null || ex == null || ez == null) return false;
-    return Math.abs(dx - ex) < (ax + bx) - 0.001 && Math.abs(dz - ez) < (az + bz) - 0.001;
+    var n = function (r) {
+      if (!r) return r;
+      return { id: r.id, x: r.x != null ? r.x : r._x, z: r.z != null ? r.z : r._z,
+               sx: r.sx != null ? r.sx : r._sx, sz: r.sz != null ? r.sz : r._sz };
+    };
+    return GK.rakTumpang(n(a), n(b));
   }
 
   /* ============================================================

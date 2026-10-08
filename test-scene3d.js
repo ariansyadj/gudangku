@@ -202,8 +202,30 @@ rak.slice(0, 20).forEach((r, i) => {
   /* isi 1 level per rak */
   dbPosisi.push({ id: 'X' + i, produk_id: pid, rak_id: r.id, level: 1 + (i % r.level_count), slot: i % 3 === 0 ? 'A' : '', qty: 5 + i });
 });
+/* Store DIJALANKAN sungguhan dalam sandbox, lalu fungsi tata rak-nya dipinjam
+   ke stub GK. Kalau stubnya menyalin rumus sendiri, test ini justru
+   menguji salinan - bukan kode yang benar-benar dipakai aplikasi. */
+const REAL = (function () {
+  const src = fs.readFileSync(path.join(DIR, 'store.js'), 'utf8');
+  const sb = {
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    console, setTimeout, clearTimeout,
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() { } },
+    navigator: { userAgent: 'node' }, location: { href: 'file://' },
+    FileReader: function () { this.readAsText = () => { } }, TextDecoder: global.TextDecoder
+  };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb);
+  vm.runInContext(src + '\n;globalThis.__GK = GK;', sb, { filename: 'store.js' });
+  return sb.__GK;
+})();
+
 const GK = {
   _sesiOpname: [], _itemOpname: [],
+  /* fungsi tata letak ASLI dari store.js */
+  rakDim: REAL.rakDim,
+  rakTataHitung: REAL.rakTataHitung,
+  rakTumpang: REAL.rakTumpang,
   getLokasiAktif: () => 'L1',
   lokasiBoleh: () => lokasi,
   lokasiList: () => lokasi,
