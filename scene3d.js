@@ -355,9 +355,16 @@
 
   /* bidang bertekstur (papan / cat lantai / jendela) */
   function bidang(tex, w, h, x, y, z, rx, ry, opts) {
+    /* polygonOffset WAJIB: semua papan (logo, subjudul, 2 papan riwayat) adalah
+       PlaneGeometry yang menempel pada kotak bingkai.Plane dan muka kotak yang
+       coplanar → z-fighting → logo berkedip/bergaris (glitch yang dilutionggukan
+       user). OffsetWS → bidang selalu digambar DI DEPAN kotak pakusnya. */
     var m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial(Object.assign({ map: tex, transparent: true, side: THREE.DoubleSide }, opts || {}))
+      new THREE.MeshBasicMaterial(Object.assign({
+        map: tex, transparent: true, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
+      }, opts || {}))
     );
     m.position.set(x, y, z);
     m.rotation.set(rx || 0, ry || 0, 0);
@@ -726,27 +733,41 @@
     papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, 5.95, zPapan + 0.12));
     papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, -0.15, zPapan + 0.12));
     if (logoTex) {
-      var lg = bidang(logoTex, 5.0, 5.02, R.cx, 2.92, zPapan + 0.20);
+      /* Logo diperkecil (5,0 → 4,3) lalu DIGESER NAIK. Aslinya 5,0 m sehingga
+         tulisan "REPAIR" yang sudah tercetak di gambar logo menimpa
+         subjudul "GUDANG · SPAREPART & LAYER" di bawahnya — dua tulisan
+         bertumpuk dan sama-sama tak terbaca. */
+      var lg = bidang(logoTex, 4.3, 4.32, R.cx, 3.28, zPapan + 0.26);
       papan.add(lg);
     } else {
       var fb = teksPapan('iNOX', 5.0, 2.1, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
-      fb.position.set(R.cx, 3.5, zPapan + 0.20);
+      fb.position.set(R.cx, 3.7, zPapan + 0.26);
       papan.add(fb);
     }
     var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.2, 0.54, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
-    sub.position.set(R.cx, 0.5, zPapan + 0.19);
+    /* Subjudul tadinya di zPanan + 0.19 — itu DI DALAM panel gelap yang
+       membentang 0.04..0.20, jadi teksnya tertimpa panel. */
+    sub.position.set(R.cx, 0.5, zPapan + 0.24);
     papan.add(sub);
     g.add(papan);
 
     /* ===== PAPAN RIWAYAT STOK: kiri = per produk, kanan = per rak ===== */
-    var sisiPapan = Math.max(2.4, Math.min(4.2, W * 0.26));
+    /* Papan riwayat TIDAK PERNAH dilewati. Dulu ada guards
+       "kalau keluar dinding ↔ return" — di ruangan kecil (hanya 2 rak)
+       kedua papan hilang tanpa jejak, padahal informasinya penting.
+       Sekarang: ukuran ikut mengecil dan posisi DIJEPIT ke dalam dinding. */
+    var ruangPapan = Math.max(2.0, (xDinding - 0.6) - (R.kiri + 0.6));
+    var sisiPapan = Math.max(1.5, Math.min(4.2, ruangPapan / 2.7));
     var tinggiP = sisiPapan * 0.92;
-    var geser = 3.6 + sisiPapan / 2;
+    var geser = Math.min(3.6 + sisiPapan / 2, Math.max(0, ruangPapan / 2 - sisiPapan / 2));
+    /*clamp: pastikan papan tidak pernah keluar dinding belakang */
+    var jepit = function (x) {
+      return Math.min(Math.max(x, R.kiri + 0.3 + sisiPapan / 2), xDinding - 0.3 - sisiPapan / 2);
+    };
     [
-      { judul: 'RIWAYAT STOK · PRODUK', x: R.cx - geser, data: riwayatProduk(7) },
-      { judul: 'PERGERAKAN · PER RAK', x: R.cx + geser, data: riwayatRak(7) }
+      { judul: 'RIWAYAT STOK · PRODUK', x: jepit(R.cx - geser), data: riwayatProduk(7) },
+      { judul: 'PERGERAKAN · PER RAK', x: jepit(R.cx + geser), data: riwayatRak(7) }
     ].forEach(function (def) {
-      if (def.x - sisiPapan / 2 < R.kiri + 0.3 || def.x + sisiPapan / 2 > xDinding - 0.3) return;  /* jangan keluar dinding */
       var p = canvasPapan(512, Math.round(512 * tinggiP / sisiPapan), def.judul);
       tulisBaris(p, def.data);
       var tx = new THREE.CanvasTexture(p.cv);

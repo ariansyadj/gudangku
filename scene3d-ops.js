@@ -145,8 +145,63 @@
      elemen) supaya tetap bekerja walau form digambar ulang — dan tetap hidup
      walau listener hilang saat innerHTML diganti. */
   var scanDelegasiPasang = false;
-  function pasangScan(rakId, pilihkan) {
+  /* ============================================================
+     PENCARIAN BARANG \u2014 berlaku di SEMUA form 3D: Pindah, Pindah Level,
+     Masuk, Keluar, Retur (dan Opname lewat form yang sama).
+     Dulu hanya cocok SKU atau barcode PERSIS, jadi mengetik NAMA produk
+     sering tidak ketemu padahal produknya ada di rak itu juga.
+     Urutan kecocokan (skor tinggi lebih dulu):
+       100 SKU persis > 95 barcode persis > 80 nama diawali
+        70 SKU diawali > 60 varian diawali > 50 muncul di field mana pun
+     Dropdown "Barang" juga ikut DISARING, jadi hasilnya bisa dipilih
+     tanpa scroll panjang. */
+  function cariProduk(teks) {
+    var semua = (G().produkList ? G().produkList() : []) || [];
+    var k = String(teks == null ? '' : teks).trim().toLowerCase();
+    if (!k) return [];
+    var hasil = [];
+    semua.forEach(function (x) {
+      var sku = String(x.sku || '').toLowerCase();
+      var nama = String(x.nama || '').toLowerCase();
+      var varian = String(x.varian || '').toLowerCase();
+      var kat = String(x.kategori || '').toLowerCase();
+      var gabung = [sku, nama, varian, kat].join(' · ');
+      var skor = 0;
+      if (sku === k) skor = 100;
+      else if (String(x.barcode || '') === String(teks).trim()) skor = 95;
+      else if (nama.indexOf(k) === 0) skor = 80;
+      else if (sku.indexOf(k) === 0) skor = 70;
+      else if (varian.indexOf(k) === 0) skor = 60;
+      else if (gabung.indexOf(k) >= 0) skor = 50;
+      if (skor) hasil.push({ p: x, s: skor });
+    });
+    hasil.sort(function (a, b) { return b.s - a.s; });
+    return hasil.map(function (h) { return h.p; });
+  }
+
+  /* Saring <option> dropdown Barang, dan KEMBALIKAN pilihan sebelumnya kalau
+     produk itu masih ada di daftar baru. */
+  function saringOpsiBarang(selId, daftar, maks) {
+    var sel = document.getElementById(selId);
+    if (!sel) return null;
+    var sebelumnya = sel.value;
+    var banyak = Math.min(daftar.length, maks || 60);
+    var html = '';
+    for (var i = 0; i < banyak; i++) {
+      var x = daftar[i];
+      html += '<option value="' + esc(x.id) + '">' +
+        esc([x.sku, x.nama, x.varian].filter(Boolean).join(' · ')) + '</option>';
+    }
+    if (!daftar.length) html = '<option value="">— tidak ada produk cocok —</option>';
+    sel.innerHTML = html;
+    if (sebelumnya && Array.prototype.some.call(sel.options,
+        function (o) { return o.value === String(sebelumnya); })) sel.value = String(sebelumnya);
+    return daftar.length === 1 ? daftar[0] : null;
+  }
+
+  function pasangScan(rakId, pilihkan, selBarang) {
     SCAN.rak = rakId; SCAN.pilih = pilihkan;
+    SCAN.selBarang = selBarang || SCAN.selBarang;
     if (scanDelegasiPasang) return;
     scanDelegasiPasang = true;
     var w = document.getElementById('modalBody');
@@ -162,32 +217,41 @@
       if (e.target && e.target.id === 's3dScan' && e.key === 'Enter') { e.preventDefault(); jalankanScan(); }
     });
   }
-  var SCAN = { rak: null, pilih: null, jalankan: function () {
+  var SCAN = { rak: null, pilih: null, selBarang: null, jalankan: function () {
     var el = document.getElementById('s3dScan');
     if (!el) return;
-    var q = String(el.value || '').trim().toLowerCase();
-    if (q.length < 1) return;
-    var prod = (G().produkList ? G().produkList() : []).filter(function (x) {
-      return String(x.sku || '').toLowerCase() === q || String(x.barcode || '') === q ||
-        String(x.nama || '').toLowerCase().indexOf(q) >= 0;
-    })[0];
-    if (!prod && G().produkByBarcode) prod = G().produkByBarcode(el.value.trim());
-    if (!prod) { toast('⚠️ SKU tidak ditemukan'); return; }
-    var per = (S().D.isi[SCAN.rak] || {});
-    var lv = 0, sl = '';
-    for (var i = 1; i <= 99; i++) {
-      var arr = per[i] || [];
-      for (var j = 0; j < arr.length; j++) {
-        if (arr[j].produk_id === prod.id) { lv = i; sl = arr[j].slot || ''; break; }
-      }
-      if (lv) break;
+    var ketik = String(el.value || '').trim();
+    if (!ketik) return;
+    /* Cari by SKU / barcode / NAMA / VARIAN / KATEGORI — bukan cuma SKU. */
+    var daftar = cariProduk(ketik);
+    if (!daftar.length && G().produkByBarcode) {
+      var byBar = G().produkByBarcode(ketik);
+      if (byBar) daftar = [byBar];
     }
-    setPilihan({ pid: prod.id, level: lv, slot: sl });
-    toast('✅ Dipilih: ' + prod.sku + (lv ? ' (L' + lv + ')' : ' (belum ada di rak ini)'));
-    if (SCAN.pilih) SCAN.pilih(prod.id, lv, sl);
+    /* Saring dropdown Barang. Kalau hasilnya tepat satu, langsung pilih
+       supaya tidak perlu ketuk lagi. */
+    var tunggal = null;
+    if (SCAN.selBarang) tunggal = saringOpsiBarang(SCAN.selBarang, daftar);
+    var prod = tunggal || daftar[0];
+    if (!prod) {
+      if (SCAN.selBarang) saringOpsiBarang(SCAN.selBarang, []);
+      toast('⚠️ "' + ketik + '" tidak cocok SKU, barcode, maupun nama produk');
+      return;
+    }
+    if (daftar.length > 1) toast(daftar.length + ' produk cocok — pilih dari daftar Barang');
+    /* Level tempat produk itu berada (terendah yang terisi), supaya kolom
+       Level Asal langsung terisi sesuai kenyataan rak. */
+    var Lv = null;
+    var per = (S().D.isi[SCAN.rak] || {});
+    var id = prod.id || prod.sku;
+    Object.keys(per).forEach(function (lv) {
+      if (per[lv].some(function (p) { return (p.produk_id || p.sku) === id; })) {
+        if (Lv === null || Number(lv) < Number(Lv)) Lv = Number(lv);
+      }
+    });
+    SCAN.pilih && SCAN.pilih(id, Lv);
   } };
 
-  /* pasang scan (versi lama, dipertahankan untuk form yang sudah terpasang) */
   function pasangScanLegacy(rakId, pilihkan) {
     setTimeout(function () {
       var el = document.getElementById('s3dScan');
@@ -219,6 +283,19 @@
     }, 45);
   }
   /* pasang pilihan otomatis untuk sebuah select */
+  /* Bangun ulang <option> sebuah select Level TETAP MEMULIHKAN pilihan yang
+     sedang aktif kalau level itu masih ada. Tanpa ini, setiap building ulang
+     (ganti barang, hasil scan, timer) memaksa balik ke level PERTAMA \u2014 user
+     sudah pilih L2 tapi sistem tetap memakai L1.
+     Dipakai di semua form 3D: Pindah, Pindah Level, Masuk, Keluar, Retur. */
+  function isiOpsiLevel(sel, html) {
+    if (!sel) return;
+    var sebelumnya = sel.value;
+    sel.innerHTML = html;
+    if (sebelumnya && Array.prototype.some.call(sel.options || [],
+        function (o) { return o.value === String(sebelumnya); })) sel.value = String(sebelumnya);
+  }
+
   function pasangOpsi(id, pid) {
     setTimeout(function () {
       var el = document.getElementById(id);
@@ -264,7 +341,7 @@
     form('Pindah barang', 'Level &amp; kotak asal dipertahankan — barang pindah ke level yang sama di rak tujuan. ' +
       'Pilih level asal: barang yang sama bisa ada di beberapa level.',
       [
-        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
+        { id: 's3dScan', label: 'Scan / ketik SKU atau nama produk', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan / ketik SKU, barcode, atau NAMA PRODUK…">' },
         { id: 's3dPR', label: 'Barang', html: '<select id="s3dPR">' + opsiProduk(rakId, 'rak') + '</select>' },
         { id: 's3dPQ', label: 'Jumlah', html: '<input id="s3dPQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
         { id: 's3dPL', label: 'Dari level (wajib)', html: '<select id="s3dPL">' + opsiLevelIsi(rakId, awal) + '</select>' },
@@ -295,7 +372,7 @@
         var s = n ? qtyDiLevel(rakId, b.value, n) : 0;
         if (q) { q.max = Math.max(1, s); q.value = Math.min(Number(q.value) || 1, Math.max(1, s)); }
       };
-      b.addEventListener('change', function () { lv.innerHTML = opsiLevelIsi(rakId, b.value); set(); });
+      b.addEventListener('change', function () { isiOpsiLevel(lv, opsiLevelIsi(rakId, b.value)); set(); });
       if (lv && lv.addEventListener) lv.addEventListener('change', set);
       /* rak tujuan berubah -> level tujuan ikut dibangun ulang (tiap rak beda tinggi) */
       var d = document.getElementById('s3dPD'), lt = document.getElementById('s3dPT');
@@ -304,7 +381,7 @@
       });
       set();
     }, 60);
-    pasangScan(rakId, function (pid) { pasangOpsi('s3dPR', pid); });
+    pasangScan(rakId, function (pid) { pasangOpsi('s3dPR', pid); }, 's3dPR');
     if (pil && pil.pid) pasangOpsi('s3dPR', pil.pid);
   }
 
@@ -313,7 +390,7 @@
     setPilihan(pil);
     form('Pindah level dalam rak', 'Barang tetap di rak yang sama, hanya level yang berubah. Level asal terisi dari yang diketuk.',
       [
-        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
+        { id: 's3dScan', label: 'Scan / ketik SKU atau nama produk', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan / ketik SKU, barcode, atau NAMA PRODUK…">' },
         { id: 's3dL1', label: 'Barang', html: '<select id="s3dL1">' + opsiProduk(rakId, 'rak') + '</select>', focus: false },
         { id: 's3dLF', label: 'Dari level', html: '<select id="s3dLF"></select>', focus: false },
         { id: 's3dLT', label: 'Ke level', html: '<select id="s3dLT"></select>', focus: false },
@@ -330,35 +407,50 @@
         var r = G().pindahLevel(v.s3dL1, rakId, Number(v.s3dLF), Number(v.s3dLT), q, 'Dari 3D');
         return r && r.ok ? { pesan: r.qty + ' pcs: L' + v.s3dLF + ' → L' + v.s3dLT } : r;
       }, 'Pindahkan');
-    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dL1', pid); setTimeout(function () { samakanLevel(rakId); }, 50); });
+    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dL1', pid); setTimeout(function () { samakanLevel(rakId); }, 50); }, 's3dL1');
     if (pil && pil.pid) { setTimeout(function () { pasangOpsi('s3dL1', pil.pid); }, 45); setTimeout(function () { samakanLevel(rakId); }, 70); }
     /* samakan pilihan level dengan level tempat barang benar-benar ada */
     setTimeout(function () { samakanLevel(rakId); }, 50);
   }
 
-  /* Samakan "Dari level" dan "Ke level" dengan level tempat barang benar-benar ada. */
+  /* Samakan "Dari level" dan "Ke level" dengan level tempat barang benar-benar ada.
+
+     ⚠️ Dulu fungsi ini dipanggil 3× (mount, hasil scan, dan pil.pid) dan
+     SETIAP call membangun ulang <select> dari nol — sehingga pilihan user yang
+     sudah terisi loncat balik ke level pertama. Gejalanya persis seperti laporan
+     user: "Level Asal sudah terisi di kolom kok sistem tetap pilih level dulu".
+     Dua perbaikan, keduanya wajib:
+     · lewat isiOpsiLevel() — pilihan yang masih valid dipulihkan, tidak
+       dipaksa ke option pertama.
+     · listener dipasang SEKALI per elemen. Dulu tiap call menambah listener
+       baru, jadi satu ketukan memicu handler berkali-kali. */
   function samakanLevel(rakId) {
     setTimeout(function () {
       var sel = document.getElementById('s3dL1'); if (!sel) return;
       var f = document.getElementById('s3dLF');
+      var t = document.getElementById('s3dLT');
       var samakan = function () {
         var lv = levelProduk(rakId, sel.value);
-        var t = document.getElementById('s3dLT');
         /* "Dari level" = HANYA level tempat barang benar-benar ada (allow-list).
            Kalau semua level ditampilkan, user bisa pilih level yang kosong lalu
            GK.pindahLevel gagal — perlu 2 ketuk untuk hal yang harusnya 1. */
         var asal = lv.map(String);
-        if (f) f.innerHTML = asal.length
+        if (f) isiOpsiLevel(f, asal.length
           ? asal.map(function (v) { return '<option value="' + v + '">L' + v + '</option>'; }).join('')
-          : '<option value="">— tidak ada —</option>';
+          : '<option value="">— tidak ada —</option>');
         var dipakai = f && f.value ? [Number(f.value)] : asal.map(Number);
-        if (t) t.innerHTML = opsiLevel(levelCount(rakId), dipakai);
+        if (t) isiOpsiLevel(t, opsiLevel(levelCount(rakId), dipakai));
       };
-      if (sel.addEventListener) sel.addEventListener('change', samakan);
-      if (f && f.addEventListener) f.addEventListener('change', function () {
-        var t2 = document.getElementById('s3dLT');
-        if (t2) t2.innerHTML = opsiLevel(levelCount(rakId), f.value ? [Number(f.value)] : []);
-      });
+      if (sel.addEventListener && !sel.__s3dSamakan) {
+        sel.addEventListener('change', samakan); sel.__s3dSamakan = 1;
+      }
+      if (f && f.addEventListener && !f.__s3dSamakan) {
+        f.addEventListener('change', function () {
+          var t2 = document.getElementById('s3dLT');
+          if (t2) isiOpsiLevel(t2, opsiLevel(levelCount(rakId), f.value ? [Number(f.value)] : []));
+        });
+        f.__s3dSamakan = 1;
+      }
       samakan();
     }, 20);
   }
@@ -369,7 +461,7 @@
     var n = levelCount(rakId);
     form('Barang masuk', 'Menambah stok ke level yang dipilih.',
       [
-        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
+        { id: 's3dScan', label: 'Scan / ketik SKU atau nama produk', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan / ketik SKU, barcode, atau NAMA PRODUK…">' },
         { id: 's3dIP', label: 'Barang', html: '<select id="s3dIP">' + opsiProduk(rakId, 'semua') + '</select>' },
         { id: 's3dIQ', label: 'Jumlah', html: '<input id="s3dIQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
         { id: 's3dIL', label: 'Level', html: '<select id="s3dIL">' + opsiLevel(n) + '</select>' }
@@ -384,7 +476,7 @@
         G().mutasiTambahMasuk(v.s3dIP, rakId, Number(v.s3dIL) || 1, q, 'Dari 3D');
         return { pesan: q + ' pcs masuk ke L' + (v.s3dIL || 1) };
       }, 'Tambah');
-    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dIP', pid); if (lv) pasangOpsi('s3dIL', lv); });
+    pasangScan(rakId, function (pid, lv) { pasangOpsi('s3dIP', pid); if (lv) pasangOpsi('s3dIL', lv); }, 's3dIP');
     if (pil && pil.pid) pasangOpsi('s3dIP', pil.pid);
     if (pil && pil.level) pasangOpsi('s3dIL', pil.level);
   }
@@ -406,7 +498,7 @@
       };
       form('Barang keluar', 'Level &amp; kotak asal ikut berkurang, dicatat sebagai mutasi keluar.',
         [
-          { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
+          { id: 's3dScan', label: 'Scan / ketik SKU atau nama produk', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan / ketik SKU, barcode, atau NAMA PRODUK…">' },
           { id: 's3dXP', label: 'Barang', html: '<select id="s3dXP">' + opsiProduk(rakId, 'rak') + '</select>' },
           baris,
           { id: 's3dXQ', label: 'Jumlah', html: '<input id="s3dXQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
@@ -436,7 +528,7 @@
           if (q) { q.max = Math.max(1, sisa); q.value = Math.min(Number(q.value) || 1, Math.max(1, sisa)); }
         };
         sel.addEventListener('change', function () {
-          lvSel.innerHTML = opsiLevelKeluar3D(rakId, sel.value);
+          isiOpsiLevel(lvSel, opsiLevelKeluar3D(rakId, sel.value));
           set();
         });
         if (lvSel) lvSel.addEventListener('change', set);
@@ -444,7 +536,7 @@
       }, 60);
     };
     bukaFormKeluar();
-    pasangScan(rakId, function (pid) { pasangOpsi('s3dXP', pid); });
+    pasangScan(rakId, function (pid) { pasangOpsi('s3dXP', pid); }, 's3dXP');
     if (pil && pil.pid) pasangOpsi('s3dXP', pil.pid);
   }
 
@@ -810,7 +902,7 @@
       form('Catat retur masuk',
         'Barang pindah ke rak karantina dan menunggu cek (Layak / Cacat / Tolak).',
         [
-          { id: 's3dRScan', label: 'Scan / ketik SKU', html: '<input id="s3dRScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU\u2026">' },
+          { id: 's3dRScan', label: 'Scan / ketik SKU atau nama produk', html: '<input id="s3dRScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU\u2026">' },
           { id: 's3dRP', label: 'Barang', html: '<select id="s3dRP">' + opsiProduk(rakId, 'rak') + '</select>' },
           { id: 's3dRK', label: 'Ke rak karantina', html: '<select id="s3dRK">' +
             karantina.map(function (r) { return '<option value="' + r.rak.id + '">' + esc(G().rakLengkap(r.rak.id).label) + '</option>'; }).join('') + '</select>' },
@@ -833,8 +925,19 @@
           if (!r.ok) return { ok: false, pesan: r.pesan };
           return { ok: true, pesan: r.retur.kode + ' dicatat \u2014 menunggu cek', tutup: true };
         }, 'Catat Retur');
+      setTimeout(function () {
+        var pr = document.getElementById('s3dRP');
+        if (pr && pr.addEventListener && !pr.__s3dFilter) {
+          pr.addEventListener('change', function () {
+            isiOpsiLevel(document.getElementById('s3dRLv'), opsiLevelKeluar3D(rakId, pr.value));
+          });
+          pr.__s3dFilter = 1;
+        }
+      }, 60);
     };
     bukaFormRetur();
+    pasangScan(rakId, function (pid) { pasangOpsi('s3dRP', pid); }, 's3dRP');
+    if (pil && pil.pid) pasangOpsi('s3dRP', pil.pid);
   }
 
   /* Peta aksi. Kunci di sini HARUS sama persis dengan nilai data-aksi di
@@ -865,6 +968,11 @@
     /* pilihan terakhir (dipakai uji & debugging) */
     pilihan: function () { return PILIH; },
     /* daftar aksi yang tersedia — dipakai uji & tombol baru */
-    aksi: Object.keys(PETA)
+    aksi: Object.keys(PETA),
+    /* hook uji — fungsi internal yang tidak punya jalan lain dipanggil dari UI */
+    _ujiSamakanLevel: samakanLevel,
+    _ujiCariProduk: cariProduk,
+    _ujiSaringOpsiBarang: saringOpsiBarang,
+    _ujiIsiOpsiLevel: isiOpsiLevel
   };
 })();

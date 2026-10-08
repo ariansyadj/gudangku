@@ -44,7 +44,10 @@ function mkEl(tag) {
     focus() {}
   };
   /* parser super sederhana: hanya butuh anak <button class="brg" data-rak data-pid> */
+  /* configurable:true — stub <select> perlu menimpa setter ini supaya
+     memasang <option> baru ikut me-RESET value seperti browser sungguhan. */
   Object.defineProperty(e, 'innerHTML', {
+    configurable: true,
     get() { return this._html; },
     set(v) {
       this._html = String(v);
@@ -832,6 +835,162 @@ if (!fatal) {
   if (iv) iv.fn();
   ok(renderCalls > before, 'jaring pengaman setInterval tetap merender (' + before + '→' + renderCalls + ')');
   S3.tutup();
+
+  /* ============================================================
+     UJI FORM 3D: level yang dipilih user tidak boleh ditimpa, dan
+     pencarian harus jalan lewat NAMA produk (bukan cuma SKU/barcode).
+
+     Laporan user:
+       "Level Asal sudah terisi dikolom kok kenapa sistem baca tetap pilih
+        level asal dulu"
+       "Di kolom pencariannya jangan hanya SKU atau barcode, tambahkan juga
+        pencarian berdasarkan nama produk"
+     ============================================================ */
+  {
+    const Ops = sandbox.Scene3DOps;
+
+    /* <select> yang FEDUH dengan browser: memasang <option> baru ME-RESET
+       value ke option pertama \u2014 justru itulah yang membuat bug lama muncul.
+       Stub bawaan test tidak begitu, jadi harus dibuat sendiri di sini. */
+    const mkSelect = (id, html) => {
+      const el = mkEl('select');
+      el.id = id;
+      Object.defineProperty(el, 'options', {
+        get() { return el._opsiCache || []; }
+      });
+      /* pasang <option> baru harus Me-RESET value ke option pertama —
+         itulah perilaku browser sungguhan, dan justru itu yang membuat bug
+         lama muncul. Stub harus menirunya, kalau tidak test jadi lolos
+         tanpa menguji apa pun. */
+      /* Tiap kali <option> diganti, value ME-RESET ke option pertama —
+         itulah perilaku browser sungguhan. Stub harus menirunya, kalau tidak
+         "pilihan user tertimpa" tidak akan pernah terdeteksi. */
+      const htmlAsli = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el) || {}, 'innerHTML');
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return el._html; },
+        set(v) {
+          el._html = String(v);
+          const out = []; let m;
+          const re = /<option value="([^"]*)"/g;
+          while ((m = re.exec(el._html))) out.push({ value: m[1] });
+          el._opsiCache = out;
+          el.value = out.length ? out[0].value : '';
+        }
+      });
+      el.innerHTML = html;
+      return el;
+    };
+    const Opsi = (id) => Array.prototype.map.call(els[id].options, (o) => o.value);
+    const mock = 'ORI';
+    if (!els['_mockIzi']) els['_mockIzi'] = mkEl('div');
+    const SAFER = function (html) { return html; };
+
+    /* ---------- A. Level Asal tidak boleh loncat balik ---------- */
+    /* PENTING: id produk harus NYATA dari data uji. Kalau tidak,
+       levelProduk() tidak mencari apa-apa dan <select> kosong — testnya jadi
+       tidak menguji apa pun (itu bukan berarti kodenya benar). */
+    const rakUji = (S.D.rak || []).filter((r) =>
+      Object.keys(S.D.isi[r.id] || {}).length > 0)[0];
+    ok(!!rakUji, 'rak uji berisi barang tersedia untuk uji level');
+    if (rakUji) {
+      const isi = S.D.isi[rakUji.id];
+      const lvAwal = Object.keys(isi);
+      const pid0 = (isi[lvAwal[0]] || [])[0].produk_id;
+      /* produk uji harus ada di DUA level supaya kasus "pilihan user loncat
+         ke level pertama" benar-benar bisa terjadi. */
+      if (!lvAwal.some((v) => Number(v) !== Number(lvAwal[0]))) {
+        const lvLain = String(Number(lvAwal[0]) + 1);
+        isi[lvLain] = isi[lvLain] || [];
+        isi[lvLain].push({ produk_id: pid0, sku: (isi[lvAwal[0]] || [])[0].sku, qty: 5 });
+      }
+      const semuaLv = Object.keys(isi).sort((x, y) => Number(x) - Number(y));
+      const lv2 = semuaLv[1];
+      ok(!!lv2, 'produk uji ada di 2 level (' + semuaLv.join(',') + ')');
+
+      els['s3dL1'] = mkSelect('s3dL1', '<option value="' + pid0 + '">barang uji</option>');
+      els['s3dLF'] = mkSelect('s3dLF',
+        '<option value="1">L1</option><option value="' + lv2 + '">L' + lv2 + '</option>');
+      els['s3dLT'] = mkSelect('s3dLT',
+        '<option value="1">L1</option><option value="' + (Number(lv2) + 1) + '">L' + (Number(lv2) + 1) + '</option>');
+
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      ok(Opsi('s3dLF').length === 2 && Opsi('s3dLF').indexOf(String(lv2)) >= 0,
+        'opsi "Dari level" hanya berisi level yang benar-benar berisi (' + Opsi('s3dLF').join(',') + ')');
+
+      /* user memilih Level Asal = level kedua */
+      els['s3dLF'].value = String(lv2);
+      ok(els['s3dLF'].value === String(lv2), 'prasyarat: user sudah memilih L' + lv2);
+
+      /* samakanLevel dipanggil LAGI (dalam app nyata dipanggil 3x:
+         saat mount, setelah scan, dan saat pil.pid) */
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      ok(els['s3dLF'].value === '2',
+        'Level Asal TETAP L' + lv2 + ' setelah samakanLevel dipanggil ulang (dari: ' + els['s3dLF'].value + ')');
+
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      ok(els['s3dLF'].value === '2',
+        'Level Asal TETAP L' + lv2 + ' setelah 4x panggilan berturut-turut (dari: ' + els['s3dLF'].value + ')');
+
+      /* listener change tidak boleh menumpuk tiap panggilan */
+      const n0 = (els['s3dL1']._ha || {}).change ? els['s3dL1']._ha.change.length : 0;
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      Ops._ujiSamakanLevel && Ops._ujiSamakanLevel(rakUji.id);   /* WAJIB ada rakId */
+      const n1 = (els['s3dL1']._ha || {}).change ? els['s3dL1']._ha.change.length : 0;
+      ok(n1 === n0, 'listener change tidak menumpuk (' + n0 + ' \u2192 ' + n1 + ')');
+
+      /* isiOpsiLevel: kalau level lama tidak ada lagi, baru boleh pindah */
+      const htmlOK = '<option value="1">L1</option><option value="3">L3</option>';
+      els['s3dLF'].value = '3';
+      Ops._ujiIsiOpsiLevel && Ops._ujiIsiOpsiLevel(els['s3dLF'], htmlOK);
+      ok(els['s3dLF'].value === '3', 'isiOpsiLevel memulihkan pilihan yang masih valid');
+      Ops._ujiIsiOpsiLevel && Ops._ujiIsiOpsiLevel(els['s3dLF'], htmlOK);
+      Ops._ujiIsiOpsiLevel && Ops._ujiIsiOpsiLevel(els['s3dLF'], htmlOK);
+      ok(els['s3dLF'].value === '3', 'nilai bertahan walau html identik dipasang ulang');
+      Ops._ujiIsiOpsiLevel && Ops._ujiIsiOpsiLevel(els['s3dLF'], '<option value="7">L7</option>');
+      ok(els['s3dLF'].value === '7',
+        'kalau level lama hilang, barulah pindah ke pilihan pertama yang tersedia');
+    }
+
+    /* ---------- B. pencarian by NAMA / VARIAN ---------- */
+    produk.push({ id: 'PN1', sku: 'INX9001-1', nama: 'Battery iPhone 13', varian: 'LF PP', kategori: 'BAT' });
+    produk.push({ id: 'PN2', sku: 'INX9002-3', nama: 'LCD iPhone 11 Pro Max', varian: 'OG', kategori: 'LCD' });
+    produk.push({ id: 'PN3', sku: 'INX9003-6', nama: 'LCD iPhone 12', varian: 'BPT', kategori: 'LCD', barcode: '8991234' });
+
+    const cari = (t) => (Ops._ujiCariProduk ? Ops._ujiCariProduk(t).map((x) => x.sku) : []);
+    ok(cari('INX9001-1').indexOf('INX9001-1') >= 0, 'cari: SKU persis tetap jalan');
+    ok(cari('8991234').indexOf('INX9003-6') >= 0, 'cari: barcode persis jalan');
+    ok(cari('battery').indexOf('INX9001-1') >= 0, 'cari: NAMA produk huruf kecil ketemu');
+    ok(cari('Battery').indexOf('INX9001-1') >= 0, 'cari: NAMA produk huruf besar juga ketemu');
+    ok(cari('lcd iphone 11').indexOf('INX9002-3') >= 0, 'cari: sebagian NAMA ("lcd iphone 11") ketemu');
+    ok(cari('iphone 12').indexOf('INX9003-6') >= 0, 'cari: sebagian NAMA ("iphone 12") ketemu');
+    ok(cari('BPT').indexOf('INX9003-6') >= 0, 'cari: VARIAN (BPT) ketemu');
+    ok(cari('BAT').indexOf('INX9001-1') >= 0, 'cari: kategori (BAT) ketemu');
+    ok(cari('lcd').length >= 2, 'cari: satu kata kunci \u2192 semua produk cocok (' + cari('lcd').length + ')');
+    ok(cari('zzzzzz').length === 0, 'cari: tidak ada \u2192 daftar kosong');
+    ok(cari('').length === 0, 'cari: teks kosong \u2192 tidak mencari');
+    /* ranking: SKU persis harus di atas hasil "muncul di field lain" */
+    const rank = (Ops._ujiCariProduk ? Ops._ujiCariProduk('INX9001-1') : []);
+    ok(rank.length && rank[0].sku === 'INX9001-1', 'cari: hasil teratas adalah kecocokan paling kuat');
+
+    /* ---------- C. saring dropdown Barang ---------- */
+    els['s3dXP'] = mkSelect('s3dXP', '<option value="PN9">produk lama</option>');
+    const satu = Ops._ujiSaringOpsiBarang && Ops._ujiSaringOpsiBarang('s3dXP', [
+      { id: 'PN1', sku: 'INX9001-1', nama: 'Battery iPhone 13', varian: 'LF PP' }
+    ]);
+    ok(els['s3dXP'].options.length === 1 && els['s3dXP'].options[0].value === 'PN1',
+      'saring: dropdown Barang mengikuti pencarian');
+    ok(satu && satu.id === 'PN1', 'saring: hasil tunggal dikembalikan untuk auto-pilih');
+    const banyak = Ops._ujiSaringOpsiBarang && Ops._ujiSaringOpsiBarang('s3dXP', [
+      { id: 'PN2', sku: 'INX9002-3', nama: 'LCD iPhone 11', varian: 'OG' },
+      { id: 'PN3', sku: 'INX9003-6', nama: 'LCD iPhone 12', varian: 'BPT' }
+    ]);
+    ok(!banyak, 'saring: lebih dari satu hasil \u2192 tidak auto-pilih (user memilih sendiri)');
+    ok(els['s3dXP'].options.length === 2, 'saring: 2 pilihan ditampilkan');
+    Ops._ujiSaringOpsiBarang && Ops._ujiSaringOpsiBarang('s3dXP', []);
+    ok(els['s3dXP'].options.length === 1 && els['s3dXP'].options[0].value === '',
+      'saring: tidak ada cocok \u2192 dropdown dikosongkan, bukan diisi produk lama');
+  }
 
   /* ============================================================
      UJI: papan (logo + riwayat) tidak boleh TENANAM DI DALAM dinding.
