@@ -564,13 +564,23 @@
       if (x.waktu > acc[k].terakhir) acc[k].terakhir = x.waktu;
     });
     return Object.keys(acc).map(function (k) {
-      var p = prod[k] || {};
+      var p = prod[k];
+      /* Produk yang sudah dihapus (mutasi yatim) DULU ditulis sebagai id mentah
+         — di papan 3D mucul seperti "muvyrw9s6zmfql · ?" yang tidak ada
+         artinya bagi user. Sekarang ditandai jelas dan DITARUH DI BAWAH, supaya
+         papan tetap berguna dan masalahnya kelihatan. */
+      var hilang = !p;
       return {
-        a: (p.sku || k) + ' · ' + (p.nama || '?'),
+        a: hilang ? '⚠️ produk terhapus (' + String(k).slice(-6) + ')'
+                  : (p.sku + ' · ' + (p.nama || '')),
         b: (acc[k].q > 0 ? '+' : '') + acc[k].q,
-        warna: acc[k].q >= 0 ? '#3ddc84' : '#ff6b6b'
+        hilang: hilang,
+        warna: hilang ? '#f59e0b' : (acc[k].q >= 0 ? '#3ddc84' : '#ff6b6b')
       };
-    }).sort(function (x, y) { return Math.abs(parseInt(y.b, 10)) - Math.abs(parseInt(x.b, 10)); }).slice(0, n);
+    }).sort(function (x, y) {
+      if (x.hilang !== y.hilang) return x.hilang ? 1 : -1;      /* yang utuh di atas */
+      return Math.abs(parseInt(y.b, 10)) - Math.abs(parseInt(x.b, 10));
+    }).slice(0, n);
   }
   /* kumpulkan N pergerakan terakhir per rak */
   function riwayatRak(n) {
@@ -642,21 +652,15 @@
     var mS = batch(zs, DINDING);
     if (mS) { mS.castShadow = false; g.add(mS); }
 
-    /* ================= PILAR: warna zona, tipis & bersih ================= */
-    /* Hanya 4 pilar di sudut — tidak pernah di x=0 (menutupi logo). */
-    /* Pilar hanya setinggi rak + sedikit, ramping, di sudut — bukanMenara.
-       (Versi lama H penuh + 0,55 lebar terlihat seperti slab raksasa.) */
-    var aksen = Object.keys(ZONE_COL).map(function (c) { return ZONE_COL[c]; });
-    var tinggiRak = 1.2;
-    (S.D.rak || []).forEach(function (r) { if (r.level_count > tinggiRak) tinggiRak = r.level_count; });
-    var HP = Math.min(H, tinggiRak * LVL + 1.15);
-    var px4 = [R.kiri + 0.6, R.kanan - 0.6, R.kiri + 0.6, R.kanan - 0.6];
-    var pz4 = [R.depan - 0.6, R.depan - 0.6, R.belakang + 0.6, R.belakang + 0.6];
-    for (i = 0; i < 4; i++) {
-      var wc = aksen[i % aksen.length] || '#9aa5b0';
-      g.add(box(0.34, HP, 0.34, wc, px4[i], HP / 2, pz4[i]));
-      g.add(box(0.46, 0.08, 0.46, '#ffffff', px4[i], 0.04, pz4[i]));
-    }
+    /* ================= PILAR SUDUT: DIHAPUS =================
+       Dulu ada 4 pilar berwarna (warna zona) di sudut ruangan. selain
+       Partners dekoratif, pilar di x = R.kiri + 0.6 (lebar 0,34 →
+       0,43..0,77) TEPAT menutupi papan riwayat yang ditempel di dinding
+       samping kiri pada x ≈ 0,56. Akibatnya papan hanya terlihat
+       setengah — persis laporan user: "bagian papannya hanya setengah
+       tampil, kehalang dinding".
+       Jadi dihapus, bukan cuma dipindah. Warna zona tetap terbaca lewat
+       pad lantai + label rak, jadi informasi tidak hilang. */
 
     /* ================= ZONA DI LANTAI: warna = peta ================= */
     S.D.zona.forEach(function (zn, zi) {
@@ -801,8 +805,11 @@
         grp.rotation.y = 0;
       } else {
         /* MODE 2 \u2014 dinding samping kiri / kanan, menghadap ke dalam */
+        /* JARAK AMAN dari muka dinding. Dulu hanya +0,06 — bingkai papan
+           (tebal 0,1) masih nempel di 0,01 m dari dinding, jadi dari sudut
+           pandang mana pun sebagian papan tertutup dinding. */
         var mukaKiri = xKiri + 0.5, mukaKanan = xDinding - 0.5;
-        grp.position.set(def.kiri ? mukaKiri + 0.06 : mukaKanan - 0.06, 2.9, zTengahPapan);
+        grp.position.set(def.kiri ? mukaKiri + 0.17 : mukaKanan - 0.17, 2.9, zTengahPapan);
         grp.rotation.y = def.kiri ? Math.PI / 2 : -Math.PI / 2;
         /* geser sedikit ke belakang supaya tidak menabrak DOCK di sisi kanan */
         grp.position.z -= Math.min(2.6, R.D * 0.16);
