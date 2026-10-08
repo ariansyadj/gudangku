@@ -1080,6 +1080,10 @@ const GK = (() => {
     const opnameIds = opnames.map(o => o.id);
     const fisikMap = {};   // sku → total fisik
     db.opname_item.filter(x => opnameIds.includes(x.opname_id)).forEach(x => {
+      /*只有 rak milik lokasi ini yang boleh ikut. Data lama bisa saja punya
+         item dari rak lokasi lain — kalau ikut dijumlahkan, hasil banding
+         lokasi A jadi tercampur lokasi B tanpa jejak. */
+      if (!rakMilikLokasi(x.rak_id, lokasi_id)) return;
       const p = db.produk.find(y => y.id === x.produk_id);
       if (!p) return;
       fisikMap[p.sku] = (fisikMap[p.sku] || 0) + Number(x.qty_fisik);
@@ -1928,13 +1932,29 @@ const GK = (() => {
     };
     db.opname.unshift(o); logAksi('opname.mulai', o.kode); save(); return o;
   }
-  function opnameList() { return db.opname; }
+  /* WAJIB per lokasi. Dulu mengembalikan SEMUA sesi tanpa filter, sehingga
+     sesi lokasi A ikut tampil di lokasi B — dan karena nama kedua lokasi
+     sama-sama "KWSN · Mega Mas", user melihat satu sesi seolah ada di dua
+     lokasi sekaligus.Bkode sesi juga diulang per lokasi (OPN-2026-001 ada di
+     keduanya), jadi tampilan tanpa nama lokasi yang tegas menyesatkan.
+     lokasi_id kosong = data lama sebelum lokasi wajib; tetap ditampilkan
+     supaya tidak hilang, tapi ditandai supaya user tahu asal-usulnya. */
+  function opnameList(lokasi_id) {
+    if (!lokasi_id) return db.opname;
+    return db.opname.filter(o => (o.lokasi_id || '') === lokasi_id);
+  }
+  /* Lokasi yang benar-benar punya sesi — dipakai untuk badge jumlah. */
+  function opnameJumlahLokasi(lokasi_id) {
+    return db.opname.filter(o => (o.lokasi_id || '') === lokasi_id).length;
+  }
   /* level & slot WAJIB ikut menentukan identitas item opname.
      Satu produk bisa ada di beberapa level; kalau identitasnya cuma
      (opname, produk, rak) maka setiap level saling menimpa dan angka
      "sistem" yang ditampilkan jadi ambigu. Data lama tanpa field level
      tetap bisa dibaca (level kosong dianggap level 0). */
   function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
     const lv = Number(level) || 0, sl = slot || '';
     const it = {
       id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl,
@@ -1949,6 +1969,8 @@ const GK = (() => {
      Dipakai mode scan bertambah — supaya cepat kalau di-scan puluhan kali.
      Mengembalikan { item, baru } */
   function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
     const lv = Number(level) || 0, sl = slot || '';
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
@@ -1967,6 +1989,8 @@ const GK = (() => {
 
   /* tambah +1 dalam satu operasi (khusus mode scan) */
   function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null, baru: false };
     const lv = Number(level) || 0, sl = slot || '';
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
@@ -1997,7 +2021,10 @@ const GK = (() => {
   function opnameProgres(opname_id, lokasi_id) {
     const items = opnameItem(opname_id);
     const per = {};                      /* {zona_id: {total, sudah, cocok, selisih}} */
-    const peta = petaRak(lokasi_id || (db.meta.lokasi_aktif));
+    /* Lokasi WAJIB dari sesi. Dulu jatuh ke lokasi_aktif kalau argumen
+       kosong, jadi progres sesi lokasi A bisa dihitung memakai rak lokasi B. */
+    const lokId = lokasi_id || (db.opname.find(x => x.id === opname_id) || {}).lokasi_id || db.meta.lokasi_aktif;
+    const peta = petaRak(lokId);
     (peta || []).forEach(pr => {
       const zonaId = pr.rak.zona_id;
       const g = per[zonaId] || (per[zonaId] = { zona_id: zonaId, label: pr.label, total: 0, sudah: 0, cocok: 0, selisih: 0 });
@@ -2018,6 +2045,25 @@ const GK = (() => {
     return { zona: daftar, total: tot, persen: tot.total ? Math.round(100 * tot.sudah / tot.total) : 0 };
   }
   function opnameItem(opname_id) { return db.opname_item.filter(x => x.opname_id === opname_id); }
+
+  /* ── PENJAGA LOKASI ──────────────────────────────
+     Satu sesi opname HANYA boleh berisi rak milik lokasi-nya sendiri.
+     Tanpa penjaga ini, sesi lokasi A bisa diisi hasil hitung rak lokasi B
+     (mis. user membuka sesi lama saat lokasi aktif sudahberganti), dan
+     angka sessions itu ikut terhitung di_bandingan_ lokasi yang salah. */
+  function rakMilikLokasi(rak_id, lokasi_id) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return false;
+    const z = db.zona.find(x => x.id === r.zona_id);
+    return !!z && !!lokasi_id && z.lokasi_id === lokasi_id;
+  }
+  function opnameCekLokasi(opname_id, rak_id) {
+    const o = db.opname.find(x => x.id === opname_id);
+    if (!o) return { ok: false, pesan: '⚠️ Sesi opname tidak ditemukan' };
+    if (!rakMilikLokasi(rak_id, o.lokasi_id))
+      return { ok: false, pesan: '⚠️ Rak ini bukan milik lokasi sesi — ditolak agar angka tidak tercampur antar lokasi' };
+    return { ok: true, sesi: o };
+  }
   function opnameItemHapus(id) {
     const ids = Array.isArray(id) ? id : [id];
     db.opname_item = db.opname_item.filter(x => !ids.includes(x.id));
@@ -2078,6 +2124,38 @@ const GK = (() => {
       if (rak && Number(p.level) > Number(rak.level_count))
         masalah.push({ jenis: 'level_lebih', pesan: `Level ${p.level} melebihi jumlah level rak (${rak.level_count})`, data: p });
     });
+
+    // 3b) item opname yang menunjuk rak yang sudah dihapus / lokasi tidak cocok
+    /* Ini yang membuat satu sesi opname "baca" ke lokasi yang salah: itemnya
+       milik rak lokasi lain (atau rak yang sudah dihapus) tapi tetap ikut
+       terjumlah. Deteksi di sini supaya user tahu dan bisa membersihkannya. */
+    const opnameRusak = [];
+    db.opname_item.forEach(x => {
+      const o = db.opname.find(y => y.id === x.opname_id);
+      if (!o) { opnameRusak.push({ item: x, sebab: 'sesi opname tidak ada' }); return; }
+      const r = db.rak.find(y => y.id === x.rak_id);
+      if (!r) { opnameRusak.push({ item: x, sebab: 'rak tidak ada' }); return; }
+      const z = db.zona.find(y => y.id === r.zona_id);
+      if (!z || z.lokasi_id !== o.lokasi_id) {
+        opnameRusak.push({ item: x, sebab: 'rak bukan milik lokasi sesi' });
+      }
+    });
+    if (opnameRusak.length) {
+      masalah.push({
+        jenis: 'opname_lokasi_salah',
+        pesan: `${opnameRusak.length} item opname menunjuk rak yang bukan milik lokasi sesinya (${opnameRusak[0].sebab}) — dikecualikan dari hitungan banding`,
+        data: opnameRusak
+      });
+    }
+    // sesi opname tanpa lokasi_id (data lama sebelum lokasi wajib)
+    const tanpaLok = db.opname.filter(o => !o.lokasi_id);
+    if (tanpaLok.length) {
+      masalah.push({
+        jenis: 'opname_tanpa_lokasi',
+        pesan: `${tanpaLok.length} sesi opname tidak punya lokasi_id — tidak muncul di daftar lokasi mana pun`,
+        data: tanpaLok
+      });
+    }
 
     // 4) transfer item menunjuk transfer yang tidak ada
     db.transfer_item.forEach(ti => {
@@ -2451,7 +2529,7 @@ const GK = (() => {
     // pindah level (dalam rak)
     pindahLevel, isiRakPerLevel, riwayatPindahLevel,
     // opname
-    opnameMulai, opnameList, opnameProgres, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
+    opnameMulai, opnameList, opnameJumlahLokasi, opnameCekLokasi, rakMilikLokasi, opnameProgres, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
     // transfer
     TRF, transferBuat, transferItemTambah, transferItem, transferList, transferAmbil,
     transferTerima, transferBatal, transferRingkas,

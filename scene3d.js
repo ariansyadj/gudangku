@@ -603,6 +603,14 @@
     var xDinding = Math.round(R.kanan);
     var xKiri = Math.round(R.kiri);
     var zDepan = Math.round(R.depan);
+    /* SEMUA papan (logo, riwayat) menempel di MUKA dinding belakang.
+       Dinding belakang dibuat dari blok BoxGeometry(1,1,1) yang pusatnya di
+       zBelakang → muka depannya di zBelakang + 0.5. Papan yang diletakkan
+       di zBelakang + 0.04..0.16 artinya TERANAM DI DALAM blok dinding dan
+       tidak pernah terlihat. Offset dihitung dari muka dinding, bukan dari
+       titik pusatnya, jadi kalau ketebalan dinding berubah papan tetap
+       menempel di permukaannya. */
+    var mukaDinding = zBelakang + 0.5;
     var H = 5.6;
     var i, k;
 
@@ -708,21 +716,22 @@
 
     /* ================= PAPAN LOGO iNOX (satu titik fokus) ================= */
     var papan = new THREE.Group();
+    var zPapan = mukaDinding + 0.02;   /* semuanya menempel di muka dinding */
     /* bingkai putih tipis supaya logo terbaca jelas di dinding hitam */
-    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', R.cx, 2.9, zBelakang + 0.08));
-    papan.add(box(5.9, 5.9, 0.12, '#1b2430', R.cx, 2.9, zBelakang + 0.04));
-    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, 5.95, zBelakang + 0.08));
-    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, -0.15, zBelakang + 0.08));
+    papan.add(box(5.6, 5.6, 0.16, '#f2f4f7', R.cx, 2.9, zPapan + 0.12));
+    papan.add(box(5.9, 5.9, 0.12, '#1b2430', R.cx, 2.9, zPapan + 0.08));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, 5.95, zPapan + 0.12));
+    papan.add(box(6.3, 0.12, 0.2, '#2d8fd5', R.cx, -0.15, zPapan + 0.12));
     if (logoTex) {
-      var lg = bidang(logoTex, 5.0, 5.02, R.cx, 2.92, zBelakang + 0.16);
+      var lg = bidang(logoTex, 5.0, 5.02, R.cx, 2.92, zPapan + 0.20);
       papan.add(lg);
     } else {
       var fb = teksPapan('iNOX', 5.0, 2.1, { px: 512, fg: '#ffffff', font: 'Arial Black, Arial, sans-serif', skala: 0.6 });
-      fb.position.set(R.cx, 3.5, zBelakang + 0.16);
+      fb.position.set(R.cx, 3.5, zPapan + 0.20);
       papan.add(fb);
     }
     var sub = teksPapan('GUDANG · SPAREPART & LAYER', 5.2, 0.54, { px: 768, fg: '#8fc6f0', font: 'Arial, sans-serif', skala: 0.4 });
-    sub.position.set(R.cx, 0.5, zBelakang + 0.15);
+    sub.position.set(R.cx, 0.5, zPapan + 0.19);
     papan.add(sub);
     g.add(papan);
 
@@ -739,12 +748,12 @@
       tulisBaris(p, def.data);
       var tx = new THREE.CanvasTexture(p.cv);
       tx.needsUpdate = true;
-      var mesh = bidang(tx, sisiPapan, tinggiP, def.x, 2.9, zBelakang + 0.12);
+      var mesh = bidang(tx, sisiPapan, tinggiP, def.x, 2.9, zPapan + 0.16);
       g.add(mesh);
       /* bingkai tipis */
-      g.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', def.x, 2.9, zBelakang + 0.06));
-      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 + tinggiP / 2 + 0.12, zBelakang + 0.1));
-      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 - tinggiP / 2 - 0.12, zBelakang + 0.1));
+      g.add(box(sisiPapan + 0.16, tinggiP + 0.16, 0.1, '#2b3542', def.x, 2.9, zPapan + 0.10));
+      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 + tinggiP / 2 + 0.12, zPapan + 0.18));
+      g.add(box(sisiPapan, 0.09, 0.16, '#5b8def', def.x, 2.9 - tinggiP / 2 - 0.12, zPapan + 0.18));
     });
 
     /* ================= DOCK (satu, di kanan) ================= */
@@ -958,6 +967,10 @@
 
     /* ---- environment: atap, pilar, cat lantai, papan logo, pintu, props ---- */
     bangunLingkungan(g);
+    /* Disimpan untuk TES: satu-satunya cara membuktikan tidak ada papan
+       yang terkubur di dalam blok dinding. Rak tidak termasuk di sini, jadi
+       yang dihitung benar-benar hanya isi lingkungan. */
+    S.ling = g;
 
     /* ---- proxy pick per rak ---- */
     D.rak.forEach(function (r) {

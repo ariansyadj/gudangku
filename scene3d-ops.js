@@ -720,7 +720,7 @@
         var res = window.opnameTambah
           ? window.opnameTambah(rakId, prod.id, lvKunci === '' ? null : lvKunci, '', sesi.id)
           : null;
-        if (!res) { G().opnameItemTambahSatu(sesi.id, prod.id, rakId, qtyDiRak(rakId, prod.id), 'Dari 3D'); }
+        if (!res) { const rr = G().opnameItemTambahSatu(sesi.id, prod.id, rakId, qtyDiRak(rakId, prod.id), 'Dari 3D'); if (rr && rr.ok === false) G().toast(rr.pesan); }
         else if (!res.adaDiRak) {
           /* barang tidak terdaftar di rak ini — tetap dicatat sebagai kejujuran */
           toast('⚠️ ' + prod.nama + ' tidak terdaftar di rak ini');
@@ -762,7 +762,7 @@
           var lv = Number(btn.getAttribute('data-lv')) || 0, sl = btn.getAttribute('data-sl') || '';
           var sistem = qtyPosisi(rakId, pid, lv, sl);
           if (window.opnameTambah) window.opnameTambah(rakId, pid, lv, sl, sesi.id);
-          else G().opnameItemTambahSatu(sesi.id, pid, rakId, sistem, 'Dari 3D', lv, sl);
+          else { const rr = G().opnameItemTambahSatu(sesi.id, pid, rakId, sistem, 'Dari 3D', lv, sl); if (rr && rr.ok === false) G().toast(rr.pesan); }
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
           setTimeout(function () { tampilOpname(rakId, sesi); }, 20);
         };

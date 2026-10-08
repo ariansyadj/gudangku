@@ -597,6 +597,9 @@ function opnameTambah(rakId, pid, lv, sl, sesiId) {
     adaDiRak ? '' : 'Barang tidak terdaftar di rak ini',
     adaDiRak ? (Number(pos.level) || 0) : 0, adaDiRak ? (pos.slot || '') : ''
   );
+  /* Penjaga lokasi di store bisa menolak — 반드시 ditampilkan, bukan
+     diam-diam diabaikan (duluuser mengira barangnya gagal scan). */
+  if (r && r.ok === false) { toast(r.pesan); return { item: null, baru: false, sistem: 0, pos: null, adaDiRak: false, ditolak: true }; }
   return { item: r.item, baru: r.baru, sistem: adaDiRak ? Number(pos.qty) : 0, pos: p, adaDiRak };
 }
 
@@ -608,6 +611,7 @@ function opnameSet(rakId, pid, lv, sl, fisik, sesiId) {
   const sistem = pos ? Number(pos.qty) : 0;
   const r = GK.opnameItemSet(id, pid, rakId, sistem, Number(fisik) || 0, '',
     Number(lv) || 0, sl || '');
+  if (r && r.ok === false) { toast(r.pesan); return { item: null, sistem: 0, ditolak: true }; }
   return { item: r.item, sistem };
 }
 
@@ -667,7 +671,14 @@ function bukaHitungRak(opnameId, rakId) {
 }
 
 function renderOpname() {
-  const list = GK.opnameList();
+  /* WAJIB per lokasi. Dulu semua sesi (lokasi A + B) ditampilkan bersama,
+     padahal setiap sesi milik satu lokasi. Karena kedua lokasi user sama-sama
+     bernama "KWSN · Mega Mas", hasilnya terlihat seperti satu opname ada di
+     dua lokasi sekaligus — persis keluhan user. */
+  const lokId = GK.getLokasiAktif();
+  const semua = GK.opnameList();
+  const list = GK.opnameList(lokId);
+  const lain = semua.filter(o => (o.lokasi_id || '') !== lokId);
   const aktif = list.filter(o => o.status === 'Berjalan');
 
   $('#opnameAktif').innerHTML = aktif.length
@@ -702,6 +713,18 @@ function renderOpname() {
         </div>`;
       }).join('')
     : '<div class="empty">Belum ada sesi selesai.</div>';
+
+  /* Sesi lokasi lain sengaja disembunyikan, tapi TIDAK hilang — kalau user
+    (session) tidak tahu Gujarat ada sesi di lokasi lain, dia mengira sesinya
+     hilang. */
+  const elNote = $('#opnameCatatanLokasi');
+  if (elNote) {
+    elNote.style.display = lain.length ? '' : 'none';
+    elNote.innerHTML = lain.length
+      ? 'ℹ️ Ada <b>' + lain.length + '</b> sesi opname di lokasi lain — tidak ditampilkan di sini. ' +
+        'Setiap sesi hanya berlaku untuk satu lokasi.'
+      : '';
+  }
 }
 
 function mulaiOpname(zonaId, rakId) {
@@ -735,7 +758,17 @@ function bukaKerjaOpname(id) {
   $('#opnameKerjaJudul').textContent = 'Hitung — ' + o.kode;
   /* Rak pertama yang BENERAN ada isinya. Kalau tidak, daftar Hitung kosong
      padahal rak ada — user mengira sesi-nya rusak. */
-  isiPilihanRak($('#opnameRak'), null, GK.getLokasiAktif());
+  /* Rak列表 harus dari LOKASI SESI, bukan lokasi aktif. Kalau user membuka
+     sesi lama saat lokasi aktif sudahberganti, dia akan menghitung rak
+     lokasi yang salah ke dalam sesi ini. Lokasi aktif ikut dikejar supaya
+     semua yang tampil (rak, denah, 3D) konsisten dengan sesi. */
+  if (o.lokasi_id && o.lokasi_id !== GK.getLokasiAktif()) {
+    GK.setLokasiAktif(o.lokasi_id);
+    segarkanLokasiPill && segarkanLokasiPill();
+    toast('⇄ Lokasi aktif diganti ke lokasi sesi ' + o.kode);
+  }
+  const lokSesi = o.lokasi_id || GK.getLokasiAktif();
+  isiPilihanRak($('#opnameRak'), null, lokSesi);
   const adaIsi = Array.from($('#opnameRak').options).find(o2 =>
     GK.posisiDiRak(o2.value).some(p => Number(p.qty) > 0));
   if (adaIsi) $('#opnameRak').value = adaIsi.value;
@@ -744,7 +777,7 @@ function bukaKerjaOpname(id) {
   if (radioTambah) radioTambah.checked = true;
   gantiModeOpname(true);
   /* kalau sesi bercakupan rak tertentu → langsung arahkan ke rak itu */
-  const rSesi = (GK.rakListLokasi ? GK.rakListLokasi(GK.getLokasiAktif()) : [])
+  const rSesi = (GK.rakListLokasi ? GK.rakListLokasi(lokSesi) : [])
     .find(r => r.id === o.cakupan_id);
   if (rSesi && Array.from($('#opnameRak').options).some(x => x.value === rSesi.id)) {
     $('#opnameRak').value = rSesi.id;

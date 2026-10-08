@@ -832,6 +832,30 @@ if (!fatal) {
   if (iv) iv.fn();
   ok(renderCalls > before, 'jaring pengaman setInterval tetap merender (' + before + '→' + renderCalls + ')');
   S3.tutup();
+
+  /* ============================================================
+     UJI: papan (logo + riwayat) tidak boleh TENANAM DI DALAM dinding.
+     Dinding belakang = blok BoxGeometry(1,1,1) berpusat di zBelakang, jadi
+     bloknya membentang zBelakang-0.5 .. zBelakang+0.5. Papan pernah
+     diletakkan di zBelakang+0.04..0.16 — di DALAM blok itu, jadi tidak
+     pernah terlihat meski ada di scene.
+     Uji geometrik (THREE.Box3) dijalankan di browser karena stub THREE di
+     file ini tidak punya bounding box; di sini cukup penjaga teks supaya
+     penempatan yang sama tidak balik lagi tanpa terlihat.
+     ============================================================ */
+  {
+    const polos = fs.readFileSync(__dirname + '/scene3d.js', 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const salah = polos.match(/zBelakang\s*\+\s*0\.(?!5\b)\d+/g) || [];
+    ok(salah.length === 0,
+      'tidak ada penempatan di zBelakang + desimal kecil (harus lewat zPapan)' +
+      (salah.length ? ' — ditemukan: ' + salah.join(', ') : ''));
+    ok(/mukaDinding\s*=\s*zBelakang\s*\+\s*0\.5/.test(polos),
+      'mukaDinding dihitung dari muka dinding (zBelakang + 0.5), bukan pusatnya');
+    const titik = polos.match(/zPapan\s*\+\s*0\.\d+/g) || [];
+    ok(titik.length >= 8, 'semua papan memakai zPapan (' + titik.length + ' titik)');
+  }
 }
 
 /* ---------- hasil ---------- */
