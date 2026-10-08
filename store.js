@@ -1681,7 +1681,11 @@ const GK = (() => {
      Tidak ada status transit, tidak mungkin ada selisih —
      karena orang yang sama memindahkan.
      -------------------------------------------------------- */
-  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan, level) {
+  /* Level asal & level tujuan opsional.
+       level        → barang diambil dari level ini saja (kosong = terendah)
+       levelTujuan  → ditaruh di level ini di rak tujuan
+                      (kosong = sama dengan level asal, perilaku lama) */
+  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan, level, levelTujuan) {
     const q = Number(qty);
     if (!produk_id || !rak_asal || !rak_tujuan) return { ok: false, pesan: 'Data tidak lengkap' };
     if (rak_asal === rak_tujuan) return { ok: false, pesan: 'Rak asal dan tujuan sama' };
@@ -1693,16 +1697,28 @@ const GK = (() => {
     if (!izin('ubah', lokAsal) || !izin('ubah', lokTujuan))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
 
-    // kurangi dari rak asal. Level opsional — kalau diisi, hanya barang di
-    // level itu yang dipindah (menu 3D selalu mengirimnya). Kalau kosong,
-    // perilaku lama: ambil dari level terendah.
+    /* Validasi level tujuan DI AWAL, sebelum stok digurangi. Kalau dicek
+       setelah kurangStok(), rak asal sudah terlanjur berkurang lalu harus
+       "dikembalikan" — rawan Half-Turun kalau salah. */
+    const adaTujuan = (levelTujuan !== undefined && levelTujuan !== null && levelTujuan !== '');
+    if (adaTujuan) {
+      const rk = db.rak.find(r => r.id === rak_tujuan);
+      const maks = rk ? (Number(rk.level_count) || 1) : 1;
+      const nT = Number(levelTujuan);
+      if (!(nT >= 1) || nT > maks) return { ok: false, pesan: `Rak tujuan hanya punya level 1-${maks}` };
+    }
+
+    /* kurangi dari rak asal. Level opsional — kalau diisi, hanya barang di
+       level itu yang dipindah (menu 3D selalu mengirimnya). Kalau kosong,
+       perilaku lama: ambil dari level terendah. */
     const kurang = kurangStok(produk_id, rak_asal, q,
       (level === undefined || level === null || level === '') ? undefined : Number(level));
     if (!kurang.ok) return { ok: false, pesan: kurang.pesan };
 
-    // tambah ke rak tujuan, PERTAHANKAN level & kotak asal
+    // tambah ke rak tujuan. Level tujuan: kalau tidak diberi, ikut level asal
+    // (perilaku lama: "level asal dipertahankan").
     kurang.rincian.forEach(r => {
-      tambahStok(produk_id, rak_tujuan, r.level, r.diambil, r.slot);
+      tambahStok(produk_id, rak_tujuan, adaTujuan ? Number(levelTujuan) : r.level, r.diambil, r.slot);
     });
 
     // 3) catat riwayat

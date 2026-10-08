@@ -517,7 +517,7 @@ if (!fatal) {
   /* rebuild di atas mengosongkan panel → pilih rak lagi dulu */
   S3._showRak(rakIsi.id);
   const htmlPanel = els.s3dBody.innerHTML;
-  const AKSI = ['nav-pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'];
+  const AKSI = ['pindah', 'level', 'masuk', 'keluar', 'opname', 'peta'];
   AKSI.forEach((a) => {
     ok(htmlPanel.indexOf('data-aksi="' + a + '"') >= 0, 'tombol aksi tersedia: ' + a);
   });
@@ -563,11 +563,27 @@ if (!fatal) {
   ok(stopDipanggil, 'klik tombol aksi menghentikan event (tidak trigger sorot barang)');
   ok(dipanggil && dipanggil[0] === 'pindah' && dipanggil[1] === 'R1', 'klik tombol aksi -> Scene3DOps.buka("pindah", rakId)');
   sandbox.Scene3DOps.buka = asli;
-  /* nav-pindah harus memanggil pindahPage('pindah') — bukan diam-diam */
+  /* REGRESSION: tombol "↔ Pindah" di 3D harus membuka POPUP di 3D, bukan
+     melompat ke halaman menu — sama seperti Masuk/Keluar/Level.
+     Dulu tombolnya data-aksi="nav-pindah" -> navKe('pindah') -> pindahPage,
+     jadi orang harus balik ke menu untuk mengisi form. */
   let halaman = null;
   sandbox.pindahPage = function (h) { halaman = h; };
-  sandbox.Scene3DOps.buka('nav-pindah', rakIsi.id);
-  ok(halaman === 'pindah', 'tombol nav-pindah -> pindahPage("pindah") (dapat "' + halaman + '")');
+  const popupPindah = (function () {
+    const modalLama = sandbox.modal;
+    let judul = null;
+    sandbox.modal = function (j) { judul = j; };
+    sandbox.Scene3DOps.buka('pindah', rakIsi.id, null);
+    sandbox.modal = modalLama;
+    return judul;
+  })();
+  ok(popupPindah !== null, 'tombol Pindah -> popup di 3D (bukan pindahPage). dapat ' + popupPindah);
+  ok(halaman === null, 'tombol Pindah TIDAK melompat ke halaman menu');
+  const fsPindah = fs.readFileSync(path.join(DIR, 'scene3d.js'), 'utf8');
+  ok(fsPindah.indexOf('data-aksi="pindah"') >= 0, 'tombol rak memakai data-aksi="pindah" (popup)');
+  ok(fsPindah.indexOf('data-aksi="nav-pindah"') < 0, 'tidak ada lagi data-aksi="nav-pindah" di tombol rak');
+  /* level tujuan saat pindah */
+  ok(sandbox.Scene3DOps.aksi.indexOf('pindah') >= 0, 'aksi "pindah" terdaftar (membuka popup)');
   halaman = null;
   sandbox.Scene3DOps.buka('peta', rakIsi.id);
   ok(halaman === 'peta', 'tombol peta -> pindahPage("peta") (dapat "' + halaman + '")');

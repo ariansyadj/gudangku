@@ -237,6 +237,16 @@
     return arr.filter(function (p) { return (p.produk_id || p.sku) === pid; })
       .reduce(function (t, p) { return t + (Number(p.qty) || 0); }, 0);
   }
+  /* Level TUJUAN di rak tujuan. Opsi pertama = "sama dengan level asal"
+     supaya perilaku lama (level asal dipertahankan) tetap jadi bawaan. */
+  function opsiLevelTujuan(rakAsal) {
+    var tujuan = (S().D.rak || []).filter(function (r) { return r.id !== rakAsal; })[0];
+    var n = tujuan ? (tujuan.level_count || 1) : 1;
+    var out = '<option value="">Sama dengan level asal</option>';
+    for (var i = 1; i <= n; i++) out += '<option value="' + i + '">Level ' + i + '</option>';
+    return out;
+  }
+
   /* <option> level yang benar-benar berisi produk ini di rak tsb */
   function opsiLevelIsi(rakId, pid) {
     if (!pid) return '<option value="">— pilih barang dulu —</option>';
@@ -258,7 +268,8 @@
         { id: 's3dPR', label: 'Barang', html: '<select id="s3dPR">' + opsiProduk(rakId, 'rak') + '</select>' },
         { id: 's3dPQ', label: 'Jumlah', html: '<input id="s3dPQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
         { id: 's3dPL', label: 'Dari level (wajib)', html: '<select id="s3dPL">' + opsiLevelIsi(rakId, awal) + '</select>' },
-        { id: 's3dPD', label: 'Ke rak', html: '<select id="s3dPD">' + opsiRak(rakId) + '</select>' }
+        { id: 's3dPD', label: 'Ke rak', html: '<select id="s3dPD">' + opsiRak(rakId) + '</select>' },
+        { id: 's3dPT', label: 'Ke level', html: '<select id="s3dPT">' + opsiLevelTujuan(rakId, awal) + '</select>' }
       ],
       function (v) {
         var q = Number(v.s3dPQ) || 0;
@@ -270,8 +281,10 @@
         var sisa = qtyDiLevel(rakId, v.s3dPR, lv);
         if (!sisa) return { ok: false, pesan: 'Barang ini tidak ada di L' + lv };
         if (q > sisa) return { ok: false, pesan: 'Stok di L' + lv + ' hanya ' + sisa + ' pcs' };
-        var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D', lv);
-        return r && r.ok ? { pesan: r.qty + ' pcs L' + lv + ' ' + r.dari + ' → ' + r.ke } : r;
+        var lvT = (v.s3dPT === '' || v.s3dPT === undefined) ? '' : Number(v.s3dPT);
+        var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D', lv, lvT);
+        if (!r || !r.ok) return r;
+        return { pesan: r.qty + ' pcs L' + lv + ' ' + r.dari + ' → ' + r.ke + ' L' + (lvT || lv) };
       }, 'Pindahkan');
     /* jumlah dibatasi sisa di level yang dipilih */
     setTimeout(function () {
@@ -284,6 +297,11 @@
       };
       b.addEventListener('change', function () { lv.innerHTML = opsiLevelIsi(rakId, b.value); set(); });
       if (lv && lv.addEventListener) lv.addEventListener('change', set);
+      /* rak tujuan berubah -> level tujuan ikut dibangun ulang (tiap rak beda tinggi) */
+      var d = document.getElementById('s3dPD'), lt = document.getElementById('s3dPT');
+      if (d && lt && d.addEventListener) d.addEventListener('change', function () {
+        lt.innerHTML = opsiLevelTujuan(d.value);
+      });
       set();
     }, 60);
     pasangScan(rakId, function (pid) { pasangOpsi('s3dPR', pid); });
@@ -779,8 +797,7 @@
     /* operasi tulis (form di 3D) */
     'pindah': pindahRak, 'level': pindahLevel, 'masuk': masuk,
     'keluar': keluar, 'opname': opname,
-    /* lompat ke menu */
-    'nav-pindah': function () { return navKe('pindah'); },
+    /* lompat ke menu (dipakai tombol lain yang memang navigasi) */
     'nav-peta': function () { return navKe('peta'); },
     'nav-opname': function () { return navKe('opname'); },
     'nav-level': function () { return navKe('pindah'); },

@@ -1229,7 +1229,7 @@
     html += '<span id="s3dSlotTerpilih"></span>';
     /* ===== BARIS AKSI: semua operasi menulis lewat GK.* (satu jalur) ===== */
     html += '<div class="s3d-aksi">' +
-      '<button type="button" data-aksi="nav-pindah" data-rak="' + rakId + '">↔ Pindah</button>' +
+      '<button type="button" data-aksi="pindah" data-rak="' + rakId + '">↔ Pindah</button>' +
       '<button type="button" data-aksi="level" data-rak="' + rakId + '">⇅ Level</button>' +
       '<button type="button" data-aksi="masuk" data-rak="' + rakId + '">＋ Masuk</button>' +
       '<button type="button" data-aksi="keluar" data-rak="' + rakId + '">− Keluar</button>' +
