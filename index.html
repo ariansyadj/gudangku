@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=109">
-<link rel="stylesheet" href="scene3d.css?v=109">
+<link rel="stylesheet" href="style.css?v=110">
+<link rel="stylesheet" href="scene3d.css?v=110">
 </head>
 <body>
 
@@ -681,6 +681,13 @@
       <button class="btn-primary" id="btnProdukTambah">Tambah Produk</button>
     </div>
     <div class="card">
+      <div class="tab-row">
+        <button class="tab-btn active" data-tab="imp-produk">Produk Saja</button>
+        <button class="tab-btn" data-tab="imp-sistem">Data Sistem (per Cabang)</button>
+      </div>
+    </div>
+
+    <div class="card tab-pane active" id="pane-imp-produk">
       <div class="card-head"><h2>📥 Impor Produk Saja</h2></div>
       <p class="hint" style="margin-top:0">
         Isi <b>master produk</b> saja (SKU, nama, varian, kategori) —
@@ -707,7 +714,7 @@
       <div id="imporHasil" style="margin-top:12px"></div>
     </div>
 
-    <div class="card">
+    <div class="card tab-pane" id="pane-imp-sistem">
       <div class="card-head"><h2>🏪 Impor Data Sistem (per Cabang)</h2></div>
       <p class="hint" style="margin-top:0">
         Impor <b>angka stok resmi</b> milik <b>satu cabang</b>. Data stok
@@ -982,19 +989,19 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=109"></script>
-<script src="xlsx-baca.js?v=109"></script>
-<script src="barcode.js?v=109"></script>
-<script src="suara.js?v=109"></script>
-<script src="qr.js?v=109"></script>
-<script src="store.js?v=109"></script>
-<script src="lib/three.min.js?v=109"></script>
-<script src="lib/OrbitControls.js?v=109"></script>
-<script src="gambar/logo-inox-data.js?v=109"></script>
-<script src="scene3d.js?v=109"></script>
-<script src="scene3d-ops.js?v=109"></script>
-<script src="alur.js?v=109"></script>
-<script src="pwa.js?v=109"></script>
-<script src="app.js?v=109"></script>
+<script src="xlsx.js?v=110"></script>
+<script src="xlsx-baca.js?v=110"></script>
+<script src="barcode.js?v=110"></script>
+<script src="suara.js?v=110"></script>
+<script src="qr.js?v=110"></script>
+<script src="store.js?v=110"></script>
+<script src="lib/three.min.js?v=110"></script>
+<script src="lib/OrbitControls.js?v=110"></script>
+<script src="gambar/logo-inox-data.js?v=110"></script>
+<script src="scene3d.js?v=110"></script>
+<script src="scene3d-ops.js?v=110"></script>
+<script src="alur.js?v=110"></script>
+<script src="pwa.js?v=110"></script>
+<script src="app.js?v=110"></script>
 </body>
 </html>

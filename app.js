@@ -1201,9 +1201,15 @@ function lihatOpname(id) {
 }
 
 /* ---------- MASTER RAK ---------- */
+/* WAJIB di-scope ke halaman yang sedang aktif.
+   Dulu selector-nya global ($$('.tab-btn')), jadi memanggil tab di satu
+   halaman ikut mematikan tab halaman lain — Master Rak kehilangan tabnya
+   begitu saja dan tidak pulih, karena renderRak() tidak me-reset tab.
+   Akar masalahnya di sini, bukan di pemanggilnya. */
 function pindahTab(tab) {
-  $$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  $$('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+  const scope = document.querySelector('.page.active') || document;
+  scope.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  scope.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
 }
 
 function renderRak() {
@@ -1372,8 +1378,9 @@ function gambarQR(el, teks) {
 
 /* ---------- PRODUK ---------- */
 function renderProduk() {
-  /* dropdown cabang untuk impor data sistem. Pakai LOKASI AKTIF sebagai
-     pilihan, dan tampilkanstatusnya supaya user tahu ke mana data masuk. */
+  /* Tidak mereset tab: pindahTab() sudah di-scope ke halaman aktif, jadi
+     tab ini tidak bisa diganggu halaman lain. Kalau di-reset, user yang
+     sedang import data sistem kehilangan tempatnya begitu saja. */
   isiPilihanLokasi($('#isLokasi'), GK.getLokasiAktif());
   segarkanInfoLokasiSistem();
   $('#jmlProduk').textContent = GK.produkList().length;
