@@ -229,13 +229,35 @@
   }
 
   /* ---------- 1. PINDAH RAK ---------- */
+  /* total qty satu produk di SATU level (termasuk yang di kotak).
+     Dipakai Keluar & Pindah: tanpa ini, "stok tidak cukup" dibandingkan
+     dengan total rak — user bisa輸入 melebihi L2 dan sisanya diambil L1. */
+  function qtyDiLevel(rakId, pid, lv) {
+    var arr = (S().D.isi[rakId] || {})[lv] || [];
+    return arr.filter(function (p) { return (p.produk_id || p.sku) === pid; })
+      .reduce(function (t, p) { return t + (Number(p.qty) || 0); }, 0);
+  }
+  /* <option> level yang benar-benar berisi produk ini di rak tsb */
+  function opsiLevelIsi(rakId, pid) {
+    if (!pid) return '<option value="">— pilih barang dulu —</option>';
+    var lv = levelProduk(rakId, pid);
+    if (!lv.length) return '<option value="">— barang ini tidak ada di rak ini —</option>';
+    return lv.map(function (n) {
+      return '<option value="' + n + '">L' + n + ' · ' + qtyDiLevel(rakId, pid, n) + ' pcs</option>';
+    }).join('');
+  }
+
+  /* ---------- 1. PINDAH RAK ---------- */
   function pindahRak(rakId, pil) {
     setPilihan(pil);
-    form('Pindah barang', 'Level &amp; kotak asal dipertahankan. Kurang dari rak asal lalu tambah ke rak tujuan dalam satu langkah — tidak mungkin selisih.',
+    var awal = (pil && pil.pid) || (S().pilih && S().pilih.pid) || '';
+    form('Pindah barang', 'Level &amp; kotak asal dipertahankan — barang pindah ke level yang sama di rak tujuan. ' +
+      'Pilih level asal: barang yang sama bisa ada di beberapa level.',
       [
         { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
         { id: 's3dPR', label: 'Barang', html: '<select id="s3dPR">' + opsiProduk(rakId, 'rak') + '</select>' },
         { id: 's3dPQ', label: 'Jumlah', html: '<input id="s3dPQ" type="number" inputmode="numeric" min="1" step="1" value="1">' },
+        { id: 's3dPL', label: 'Dari level (wajib)', html: '<select id="s3dPL">' + opsiLevelIsi(rakId, awal) + '</select>' },
         { id: 's3dPD', label: 'Ke rak', html: '<select id="s3dPD">' + opsiRak(rakId) + '</select>' }
       ],
       function (v) {
@@ -243,9 +265,27 @@
         if (!v.s3dPR) return { ok: false, pesan: 'Pilih barang dulu' };
         if (!v.s3dPD) return { ok: false, pesan: 'Pilih rak tujuan' };
         if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
-        var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D');
-        return r && r.ok ? { pesan: r.qty + ' pcs ' + r.dari + ' → ' + r.ke } : r;
+        var lv = Number(v.s3dPL);
+        if (!lv) return { ok: false, pesan: 'Pilih level asal dulu' };
+        var sisa = qtyDiLevel(rakId, v.s3dPR, lv);
+        if (!sisa) return { ok: false, pesan: 'Barang ini tidak ada di L' + lv };
+        if (q > sisa) return { ok: false, pesan: 'Stok di L' + lv + ' hanya ' + sisa + ' pcs' };
+        var r = G().pindahRak(v.s3dPR, rakId, v.s3dPD, q, 'Dari 3D', lv);
+        return r && r.ok ? { pesan: r.qty + ' pcs L' + lv + ' ' + r.dari + ' → ' + r.ke } : r;
       }, 'Pindahkan');
+    /* jumlah dibatasi sisa di level yang dipilih */
+    setTimeout(function () {
+      var b = document.getElementById('s3dPR'), q = document.getElementById('s3dPQ'), lv = document.getElementById('s3dPL');
+      if (!b || !b.addEventListener) return;
+      var set = function () {
+        var n = Number(lv && lv.value) || 0;
+        var s = n ? qtyDiLevel(rakId, b.value, n) : 0;
+        if (q) { q.max = Math.max(1, s); q.value = Math.min(Number(q.value) || 1, Math.max(1, s)); }
+      };
+      b.addEventListener('change', function () { lv.innerHTML = opsiLevelIsi(rakId, b.value); set(); });
+      if (lv && lv.addEventListener) lv.addEventListener('change', set);
+      set();
+    }, 60);
     pasangScan(rakId, function (pid) { pasangOpsi('s3dPR', pid); });
     if (pil && pil.pid) pasangOpsi('s3dPR', pil.pid);
   }
@@ -362,11 +402,8 @@
           var s = S();
           if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
             return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
-          var diLevel = qtyPosisi(rakId, v.s3dXP, lvNum, '');
-          var adaKotak = (S().D.isi[rakId] || {})[lvNum] || [];
-          var diLevelKotak = adaKotak.filter(function (p) { return p.produk_id === v.s3dXP; })
-            .reduce(function (t, p) { return t + (Number(p.qty) || 0); }, 0);
-          var sisa = diLevel + diLevelKotak;
+          var sisa = qtyDiLevel(rakId, v.s3dXP, lvNum);
+          if (!sisa) return { ok: false, pesan: 'Barang ini tidak ada di L' + lvNum };
           if (q > sisa) return { ok: false, pesan: 'Stok di L' + lvNum + ' hanya ' + sisa + ' pcs' };
           var r = G().mutasiTambah(v.s3dXP, rakId, G().TIPE.KELUAR, q, '', 'Dari 3D', lvNum);
           return r && r.ok === false ? r : { pesan: q + ' pcs keluar dari L' + lvNum };
@@ -377,9 +414,7 @@
         if (!sel || !sel.addEventListener) return;
         var set = function () {
           var lv = Number(lvSel && lvSel.value) || 0;
-          var sisa = 0;
-          var arr = (S().D.isi[rakId] || {})[lv] || [];
-          arr.forEach(function (p) { if (p.produk_id === sel.value) sisa += Number(p.qty) || 0; });
+          var sisa = lv ? qtyDiLevel(rakId, sel.value, lv) : 0;
           if (q) { q.max = Math.max(1, sisa); q.value = Math.min(Number(q.value) || 1, Math.max(1, sisa)); }
         };
         sel.addEventListener('change', function () {

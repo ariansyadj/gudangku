@@ -1681,7 +1681,7 @@ const GK = (() => {
      Tidak ada status transit, tidak mungkin ada selisih —
      karena orang yang sama memindahkan.
      -------------------------------------------------------- */
-  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan) {
+  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan, level) {
     const q = Number(qty);
     if (!produk_id || !rak_asal || !rak_tujuan) return { ok: false, pesan: 'Data tidak lengkap' };
     if (rak_asal === rak_tujuan) return { ok: false, pesan: 'Rak asal dan tujuan sama' };
@@ -1693,8 +1693,11 @@ const GK = (() => {
     if (!izin('ubah', lokAsal) || !izin('ubah', lokTujuan))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
 
-    // kurangi dari rak asal (menelusuri semua level)
-    const kurang = kurangStok(produk_id, rak_asal, q);
+    // kurangi dari rak asal. Level opsional — kalau diisi, hanya barang di
+    // level itu yang dipindah (menu 3D selalu mengirimnya). Kalau kosong,
+    // perilaku lama: ambil dari level terendah.
+    const kurang = kurangStok(produk_id, rak_asal, q,
+      (level === undefined || level === null || level === '') ? undefined : Number(level));
     if (!kurang.ok) return { ok: false, pesan: kurang.pesan };
 
     // tambah ke rak tujuan, PERTAHANKAN level & kotak asal
