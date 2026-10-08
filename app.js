@@ -3429,6 +3429,7 @@ function pasangScanRak() {
     renderPetaIsi();
     pkRakTerpilih = '';
     renderPetakanRak();
+    denahMuat($('#petaLokasi').value);
   });
   if ($('#pkRakPilih')) $('#pkRakPilih').addEventListener('change', () => {
     pkRakTerpilih = $('#pkRakPilih').value;
@@ -4280,6 +4281,8 @@ function renderPeta() {
   pkBarang = {};
   renderPetaIsi();
   renderPetakanRak();
+  denahPasang();
+  denahMuat($('#petaLokasi') ? $('#petaLokasi').value : GK.getLokasiAktif());
 }
 
 function renderPetaIsi() {
@@ -4716,3 +4719,318 @@ function pilihCabang(lokasiId) {
 
 /* pill di header kini hanya menampilkan kode + ikon */
 
+
+/* ============================================================
+   DENAH 2D + TATA RAK
+   ------------------------------------------------------------
+   Bekerja di METER, sama seperti 3D. Fungsi hitungTata() milik
+   scene3d dipakai lewat Scene3D.tataGrid() — kalau app.js punya
+   rumus sendiri, denah dan 3D akan diam-diam berbeda begitu
+   RX/GAPX diubah, dan user merapikan denah tapi 3D tetap meleset.
+   ============================================================ */
+const DN = {
+  lok: null, rak: [], zona: [], pilih: null, drag: null,
+  auto: false, zoom: 1, k: 1, cx: 0, cz: 0, warnaZona: [], sentuh: false
+};
+const DN_SNAP = 0.05;
+
+function dnPalet(i) {
+  const w = ['#2f6fd0', '#0f9d58', '#f0821e', '#9334e6', '#e11d48', '#0891b2', '#65a30d', '#c026d3'];
+  return w[i % w.length];
+}
+function dnBulat(v) { return Math.round(v / DN_SNAP) * DN_SNAP; }
+
+/* ---- memuat state dari store ---- */
+function denahMuat(lokId) {
+  const cv = $('#denahCv');
+  if (!cv || !lokId) return;
+  DN.lok = lokId;
+  DN.zona = GK.zonaList(lokId) || [];
+  DN.warnaZona = DN.zona.map((z, i) => ({ id: z.id, kode: z.kode, nama: z.nama, w: dnPalet(i) }));
+  const zc = {}; DN.warnaZona.forEach(z => { zc[z.id] = z.w; });
+  DN.rak = (GK.rakTataSemua(lokId) || []).map(r => ({
+    id: r.id, kode: r.kode, label: r.label, zona_id: r.zona_id,
+    level_count: r.level_count, w: zc[r.zona_id] || '#64748b',
+    tata: r.tata ? { x: r.tata.x, z: r.tata.z, rot: r.tata.rot } : null,
+    bentrok: false
+  }));
+  DN.pilih = null; DN.drag = null;
+  denahHitungTata();
+  denahGambar();
+  denahKabar();
+}
+
+/* ---- (1) turunkan posisi dari `tata` yang TERSIMPAN ----
+   HANYA dipanggil saat memuat, saat pindah ke mode pratinjau GRID, dan
+   setelah ragukan dibatalkan. JANGAN dipanggil saat sedang menggeser atau
+   memutar — fungsi ini menimpa r.x/r.z/r.rot dari r.tata, sehingga
+   perubahan yang sedang dibuat hilang seketika (terbukti: ↻ Putar diam).
+   Ficha: POSISI HIDUP di r.x/r.z/r.rot; ini hanya "muat ulang dari disk". */
+function denahHitungTata() {
+  if (!DN.rak.length) return;
+  if (!window.Scene3D || !Scene3D.tataGrid) return;
+  const src = DN.rak.map(r => ({ id: r.id, tata: DN.auto ? null : r.tata }));
+  const out = Scene3D.tataGrid(src);
+  DN.rak.forEach((r, i) => {
+    r.x = out[i]._x; r.z = out[i]._z; r.rot = out[i]._rot;
+    r.sx = out[i]._sx; r.sz = out[i]._sz; r.man = out[i]._manual;
+  });
+  denahCekBentrok();
+}
+
+/* ---- (2) cek tumpang tindih, TANPA menyentuh posisi ----
+   Dipisah dari denahHitungTata() tepat karenareason itu: geser & putar
+   butuh memeriksa bentrok pada posisi yang baru, tanpa memuat ulang
+   posisi lama. */
+function denahCekBentrok() {
+  DN.rak.forEach(r => { r.bentrok = false; });
+  for (let i = 0; i < DN.rak.length; i++) {
+    for (let j = i + 1; j < DN.rak.length; j++) {
+      if (Scene3D.bentrok(DN.rak[i], DN.rak[j])) { DN.rak[i].bentrok = true; DN.rak[j].bentrok = true; }
+    }
+  }
+}
+
+/* ---- gambar ---- */
+function denahGambar() {
+  const cv = $('#denahCv');
+  if (!cv) return;
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const W = cv.clientWidth || 340, H = cv.clientHeight || 340;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+
+  if (!DN.rak.length) {
+    g.fillStyle = '#64748b'; g.font = '14px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText('Belum ada rak di lokasi ini.', W / 2, H / 2);
+    return;
+  }
+  /* JANGAN panggil denahHitungTata() di sini. Gambar hanya membaca r.x/r.z;
+     memuat ulang di dalam gambar akan membuang posisi rak yang sedang
+     diseret. */
+
+  /* kotak pembatas seluruh rak */
+  let b = { x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9 };
+  DN.rak.forEach(r => {
+    b.x0 = Math.min(b.x0, r.x - r.sx / 2); b.x1 = Math.max(b.x1, r.x + r.sx / 2);
+    b.z0 = Math.min(b.z0, r.z - r.sz / 2); b.z1 = Math.max(b.z1, r.z + r.sz / 2);
+  });
+  const pad = 22;
+  const k = Math.min((W - pad * 2) / Math.max(0.2, b.x1 - b.x0), (H - pad * 2) / Math.max(0.2, b.z1 - b.z0)) * DN.zoom;
+  DN.k = k; DN.cx = (b.x0 + b.x1) / 2; DN.cz = (b.z0 + b.z1) / 2;
+  const SX = wx => W / 2 + (wx - DN.cx) * k;
+  const SZ = wz => H / 2 + (wz - DN.cz) * k;
+
+  /* grid 1 meter */
+  g.strokeStyle = 'rgba(100,116,139,.18)'; g.lineWidth = 1;
+  g.beginPath();
+  for (let m = Math.ceil(b.x0); m <= b.x1; m++) { g.moveTo(SX(m), 0); g.lineTo(SX(m), H); }
+  for (let m = Math.ceil(b.z0); m <= b.z1; m++) { g.moveTo(0, SZ(m)); g.lineTo(W, SZ(m)); }
+  g.stroke();
+
+  /* penanda arah (depan gudang) */
+  g.fillStyle = 'rgba(100,116,139,.55)'; g.font = '10px system-ui, sans-serif'; g.textAlign = 'left';
+  g.fillText('↑ depan gudang', 6, 12);
+
+  /* rak */
+  DN.rak.forEach(r => {
+    const px = SX(r.x - r.sx / 2), pz = SZ(r.z - r.sz / 2);
+    const pw = r.sx * k, ph = r.sz * k;
+    const dip = (DN.pilih === r.id);
+    g.fillStyle = r.bentrok ? '#e5484d' : (dip ? r.w : r.w + 'cc');
+    g.fillRect(px, pz, pw, ph);
+    g.strokeStyle = dip ? '#0f172a' : 'rgba(15,23,42,.45)';
+    g.lineWidth = dip ? 2.5 : 1;
+    g.strokeRect(px + .5, pz + .5, pw - 1, ph - 1);
+    /* tanda rak manual / diputar */
+    if (r.rot) {
+      g.strokeStyle = '#fff'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(px + 4, pz + ph - 4); g.lineTo(px + 4, pz + 4); g.lineTo(px + pw - 4, pz + 4); g.stroke();
+    }
+    if (r.man && !dip) {
+      g.fillStyle = '#fbbf24';
+      g.beginPath(); g.arc(px + pw - 6, pz + 6, 3, 0, 6.3); g.fill();
+    }
+    /* kode rak */
+    g.fillStyle = dip ? '#fff' : 'rgba(15,23,42,.82)';
+    g.font = (pw > 34 ? '11px' : '9px') + ' system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save();
+    if (ph > 15 && pw < 46) { g.translate(px + pw / 2, pz + ph / 2); g.rotate(-Math.PI / 2); g.fillText(r.kode, 0, 0); }
+    else g.fillText(r.kode, px + pw / 2, pz + ph / 2);
+    g.restore();
+  });
+
+  const info = $('#denahInfo');
+  if (info) {
+    const manual = DN.rak.filter(r => r.man && !DN.auto).length;
+    const bentrok = DN.rak.filter(r => r.bentrok).length;
+    info.textContent = DN.auto ? 'GRID OTOMATIS (pratinjau)'
+      : (manual ? manual + '/' + DN.rak.length + ' manual' : 'semua grid');
+    info.style.background = bentrok ? '#fee2e2' : '#dbeafe';
+    info.style.color = bentrok ? '#b91c1c' : '#1e40af';
+  }
+}
+
+/* ---- kabar / info ---- */
+function denahKabar() {
+  const el = $('#denahKabar');
+  if (!el) return;
+  const bentrok = DN.rak.filter(r => r.bentrok);
+  if (DN.auto) {
+    el.innerHTML = '\u2137\ufe0f <b>Pratinjau grid otomatis.</b> Ini tampilan tanpa tata manual — belum ada yang disimpan. Ketuk GRID lagi untuk kembali ke tata rakmu.';
+    el.style.background = '#fef3c7'; el.style.border = '1px solid #fcd34d';
+    return;
+  }
+  if (bentrok.length) {
+    const nama = bentrok.map(r => r.kode).join(', ');
+    el.innerHTML = '\u26a0\ufe0f <b>Rak tumpang tindih:</b> ' + nama + '. Geser supaya tidak menimpa rak lain.';
+    el.style.background = '#fee2e2'; el.style.border = '1px solid #fca5a5';
+    return;
+  }
+  const r = DN.rak.find(x => x.id === DN.pilih);
+  if (r) {
+    el.innerHTML = '<b>' + esc(r.label) + '</b> \u00b7 ' + r.level_count + ' level \u00b7 ' +
+      (r.man ? 'posisi manual ' + r.x.toFixed(2) + 'm / ' + r.z.toFixed(2) + 'm' + (r.rot ? ' \u00b7 diputar 90\u00b0' : '')
+        : 'masih di grid otomatis');
+    el.style.background = '#eff6ff'; el.style.border = '1px solid #bfdbfe';
+    return;
+  }
+  el.innerHTML = '👉 Ketuk satu rak untuk lihat detailnya, lalu <b>seret</b> untuk memindah.';
+  el.style.background = '#f1f5f9'; el.style.border = '1px solid #cbd5e1';
+}
+
+/* ---- simpan ---- */
+function denahSimpanRak(r) {
+  const bentrokLain = DN.rak.some(o => o !== r && o.bentrok);
+  if (bentrokLain || r.bentrok) {
+    toast('\u26a0\ufe0f ' + r.kode + ' menimpa rak lain \u2014 geser dulu');
+    return false;
+  }
+  const res = GK.rakTataSimpan(r.id, { x: r.x, z: r.z, rot: r.rot });
+  if (!res.ok) { toast('\u274c ' + res.pesan); return false; }
+  r.tata = { x: r.x, z: r.z, rot: r.rot };
+  if (window.Scene3D) Scene3D.perbarui();
+  return true;
+}
+function dnPilih() { return DN.rak.find(r => r.id === DN.pilih); }
+
+function denahPasang() {
+  const cv = $('#denahCv');
+  if (!cv || cv.__dn) return;
+  cv.__dn = true;
+
+  const keTata = e => {
+    const rect = cv.getBoundingClientRect();
+    return { px: e.clientX - rect.left, pz: e.clientY - rect.top };
+  };
+  const keRak = (px, pz) => {
+    const wx = DN.cx + (px - cv.clientWidth / 2) / DN.k;
+    const wz = DN.cz + (pz - cv.clientHeight / 2) / DN.k;
+    for (let i = DN.rak.length - 1; i >= 0; i--) {
+      const r = DN.rak[i];
+      if (Math.abs(wx - r.x) <= r.sx / 2 && Math.abs(wz - r.z) <= r.sz / 2) return r;
+    }
+    return null;
+  };
+
+  cv.addEventListener('pointerdown', e => {
+    if (DN.auto) { toast('\u2137\ufe0f Mode pratinjau \u2014 ketuk GRID dulu untuk bisa menggeser'); return; }
+    const { px, pz } = keTata(e);
+    const r = keRak(px, pz);
+    DN.pilih = r ? r.id : null;
+    if (r) {
+      const wx = DN.cx + (px - cv.clientWidth / 2) / DN.k;
+      const wz = DN.cz + (pz - cv.clientHeight / 2) / DN.k;
+      DN.drag = { r, dx: r.x - wx, dz: r.z - wz, geser: false };
+      cv.setPointerCapture(e.pointerId);
+    }
+    denahGambar(); denahKabar();
+  });
+
+  cv.addEventListener('pointermove', e => {
+    if (!DN.drag) return;
+    e.preventDefault();
+    const { px, pz } = keTata(e);
+    const r = DN.drag.r;
+    r.x = dnBulat(DN.cx + (px - cv.clientWidth / 2) / DN.k + DN.drag.dx);
+    r.z = dnBulat(DN.cz + (pz - cv.clientHeight / 2) / DN.k + DN.drag.dz);
+    DN.drag.geser = true;
+    denahCekBentrok();          /* merah langsung saat sedang diseret */
+    denahGambar();
+  });
+
+  cv.addEventListener('pointerup', e => {
+    const d = DN.drag;
+    DN.drag = null;
+    if (!d) return;
+    try { cv.releasePointerCapture(e.pointerId); } catch (_) { }
+    if (d.geser) {
+      denahCekBentrok();
+      if (d.r.bentrok) {
+        toast('\u26a0\ufe0f ' + d.r.kode + ' menimpa rak lain \u2014 tidak disimpan');
+        denahMuat(DN.lok);
+      } else denahSimpanRak(d.r);
+    }
+    denahGambar(); denahKabar();
+  });
+  cv.addEventListener('pointercancel', () => { DN.drag = null; });
+
+  const bind = (sel, fn) => { const b = $(sel); if (b) b.onclick = fn; };
+  bind('#dnAuto', () => { DN.auto = !DN.auto; denahHitungTata(); denahGambar(); denahKabar(); });
+  bind('#dnIn', () => { DN.zoom = Math.min(3, DN.zoom * 1.25); denahGambar(); });
+  bind('#dnOut', () => { DN.zoom = Math.max(0.35, DN.zoom / 1.25); denahGambar(); });
+  bind('#dnRot', () => {
+    if (DN.auto) return toast('\u2137\ufe0f Ketuk GRID dulu');
+    const r = dnPilih();
+    if (!r) return toast('👇 Pilih rak dulu');
+    const lama = { x: r.x, z: r.z, rot: r.rot };
+    r.rot = r.rot ? 0 : 1;
+    /* rot menukar footprint -> _sx/_sz ikut ditukar SEBELUM cek bentrok,
+       kalau tidak ceknya memakai ukuran lama dan bentrok lolos. */
+    const D = Scene3D.dimRak();
+    r.sx = r.rot ? D.RZ : D.RX; r.sz = r.rot ? D.RX : D.RZ;
+    denahCekBentrok();
+    if (r.bentrok) {
+      r.x = lama.x; r.z = lama.z; r.rot = lama.rot;
+      r.sx = lama.rot ? D.RZ : D.RX; r.sz = lama.rot ? D.RX : D.RZ;
+      denahCekBentrok(); denahGambar(); denahKabar();
+      return toast('\u26a0\ufe0f Diputar \u2192 menimpa rak lain');
+    }
+    denahSimpanRak(r); denahGambar(); denahKabar();
+  });
+  bind('#dnReset1', () => {
+    if (DN.auto) return toast('\u2137\ufe0f Ketuk GRID dulu');
+    const r = dnPilih();
+    if (!r) return toast('👇 Pilih rak dulu');
+    const res = GK.rakTataReset(r.id);
+    if (!res.ok) return toast('\u274c ' + res.pesan);
+    toast('\u21ba ' + r.kode + ' kembali ke grid');
+    denahMuat(DN.lok);
+    if (window.Scene3D) Scene3D.perbarui();
+  });
+  /* konfirmasi() di app.js berbasis CALLBACK (bukan Promise) — kalau
+     dipanggil dengan await,ze evaluation selalu lanjut dan reset terjadi
+     tanpa user mengonfirmasi. */
+  bind('#dnResetAll', () => {
+    if (DN.auto) return toast('\u2137\ufe0f Ketuk GRID dulu');
+    konfirmasi('Semua posisi manual di lokasi ini dihapus dan kembali ke grid otomatis. Bisa dikembalikan lewat backup.', 'Ratakan Semua Rak?', () => {
+      const res = GK.rakTataReset(null, DN.lok);
+      if (!res.ok) return toast('\u274c ' + res.pesan);
+      toast('\u21ba ' + res.jumlah + ' rak kembali ke grid');
+      denahMuat(DN.lok);
+      if (window.Scene3D) Scene3D.perbarui();
+    }, '\u232b Ratakan');
+  });
+  bind('#dnSimpan', () => {
+    if (DN.auto) return toast('\u2137\ufe0f Ketuk GRID dulu');
+    const bentrok = DN.rak.filter(r => r.bentrok);
+    if (bentrok.length) return toast('\u26a0\ufe0f Ada rak tumpang tindih: ' + bentrok.map(r => r.kode).join(', '));
+    let n = 0;
+    DN.rak.forEach(r => { if (r.man && denahSimpanRak(r)) n++; });
+    denahGambar(); denahKabar();
+    toast(n ? '\u2705 ' + n + ' rak disimpan' : '\u2713 Semua rak sudah tersimpan');
+  });
+}

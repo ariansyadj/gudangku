@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=121">
-<link rel="stylesheet" href="scene3d.css?v=121">
+<link rel="stylesheet" href="style.css?v=123">
+<link rel="stylesheet" href="scene3d.css?v=123">
 </head>
 <body>
 
@@ -227,6 +227,28 @@
       <label>Lokasi</label>
       <select id="petaLokasi"></select>
       <div class="stat-grid" id="petaStat" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>🧭 Denah &amp; Tata Rak</h2>
+        <span class="badge badge-biru" id="denahInfo">—</span>
+      </div>
+      <p class="hint" style="margin-top:0">
+        Geser rak untuk memindah, <b>↻ Putar</b> untuk memutar 90°.
+        Semua rak mulai dari <b>grid otomatis</b> — yang kamu ubah saja yang disimpan.
+      </p>
+      <canvas id="denahCv"></canvas>
+      <div class="denah-bar">
+        <button class="btn-mini" id="dnAuto" title="lihat grid otomatis (tidak disimpan)">⌗ GRID</button>
+        <button class="btn-mini" id="dnRot">↻ PUTAR</button>
+        <button class="btn-mini" id="dnReset1">↺ RAK INI</button>
+        <button class="btn-mini" id="dnResetAll">⌫ SEMUA</button>
+        <button class="btn-mini" id="dnOut">−</button>
+        <button class="btn-mini" id="dnIn">+</button>
+      </div>
+      <button class="btn-primary" id="dnSimpan" style="width:100%;margin-top:10px">💾 Simpan Tata Rak</button>
+      <div id="denahKabar" class="info-box" style="margin-top:10px"></div>
     </div>
 
     <div class="card">
@@ -993,19 +1015,19 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=121"></script>
-<script src="xlsx-baca.js?v=121"></script>
-<script src="barcode.js?v=121"></script>
-<script src="suara.js?v=121"></script>
-<script src="qr.js?v=121"></script>
-<script src="store.js?v=121"></script>
-<script src="lib/three.min.js?v=121"></script>
-<script src="lib/OrbitControls.js?v=121"></script>
-<script src="gambar/logo-inox-data.js?v=121"></script>
-<script src="scene3d.js?v=121"></script>
-<script src="scene3d-ops.js?v=121"></script>
-<script src="alur.js?v=121"></script>
-<script src="pwa.js?v=121"></script>
-<script src="app.js?v=121"></script>
+<script src="xlsx.js?v=123"></script>
+<script src="xlsx-baca.js?v=123"></script>
+<script src="barcode.js?v=123"></script>
+<script src="suara.js?v=123"></script>
+<script src="qr.js?v=123"></script>
+<script src="store.js?v=123"></script>
+<script src="lib/three.min.js?v=123"></script>
+<script src="lib/OrbitControls.js?v=123"></script>
+<script src="gambar/logo-inox-data.js?v=123"></script>
+<script src="scene3d.js?v=123"></script>
+<script src="scene3d-ops.js?v=123"></script>
+<script src="alur.js?v=123"></script>
+<script src="pwa.js?v=123"></script>
+<script src="app.js?v=123"></script>
 </body>
 </html>

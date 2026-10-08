@@ -1159,7 +1159,9 @@ const GK = (() => {
 
   /* ---------- RAK ---------- */
   function rakTambah(zona_id, kode, nama, level_count) {
-    const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1 };
+    /* tata = null → posisi dihitung grid otomatis di 3D.
+       tata = {x, z, rot} → posisi manual (denah 2D / geser di 3D). */
+    const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1, tata: null };
     db.rak.push(r); logAksi('rak.tambah', r.kode); save(); return r;
   }
 
@@ -1177,7 +1179,7 @@ const GK = (() => {
       if (adaKode.has(kode.toUpperCase())) { dilewati++; continue; }
       db.rak.push({
         id: uid(), zona_id, kode,
-        nama: 'Rak ' + kode, level_count: Number(level_count) || 1
+        nama: 'Rak ' + kode, level_count: Number(level_count) || 1, tata: null
       });
       adaKode.add(kode.toUpperCase());
       dibuat++;
@@ -1293,6 +1295,79 @@ const GK = (() => {
     const zona = db.zona.find(z => z.id === rak.zona_id) || null;
     const lokasi = zona ? db.lokasi.find(l => l.id === zona.lokasi_id) || null : null;
     return { rak, zona, lokasi, label: rakLabel(rak) };
+  }
+
+  /* ---------- TATA RAK (posisi manual) ----------
+     Rak TIDAK punya koordinat bawaan di data — 3D menghitungnya jadi grid
+     otomatis. Field `tata` hanya berisi OVERRIDE:
+        null            → pakai grid otomatis (rak lama, & hasil reset)
+        {x, z, rot}     → posisi manual dalam METER (rot: 0 atau 1 = 90°)
+     Kenapa override, bukan ganti grid: semua rak lama tanpa `tata` tetap
+     persis seperti sekarang → nol risiko data.
+     Normalisasi (bulat ke SNAP, batasi jarak) di sini supaya denah 2D, geser
+     3D, dan hasil baca semua lewat SATU pintu — tidak bisa berbeda antar
+     pemanggil. Cek tumpang tindih TIDAK di sini: butuh ukuran rak, itu
+     urusan lapisan 3D. */
+  const TATA_SNAP = 0.05, TATA_MAX = 60;
+  function rapikanTata(t) {
+    if (!t || typeof t !== 'object') return null;
+    const x = Number(t.x), z = Number(t.z);
+    if (!isFinite(x) || !isFinite(z)) return null;
+    const bulat = v => Math.round(v / TATA_SNAP) * TATA_SNAP;
+    const clamp = v => Math.max(-TATA_MAX, Math.min(TATA_MAX, v));
+    return {
+      x: Number(clamp(bulat(x)).toFixed(2)),
+      z: Number(clamp(bulat(z)).toFixed(2)),
+      rot: (Number(t.rot) || 0) ? 1 : 0
+    };
+  }
+  /* Tata rak untuk UI (denah / geser). Semua rak di satu lokasi. */
+  function rakTataSemua(lokasi_id) {
+    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
+    return daftar.map(r => ({
+      id: r.id, kode: r.kode, nama: r.nama, label: rakLabel(r),
+      zona_id: r.zona_id, level_count: Number(r.level_count) || 1,
+      tata: rapikanTata(r.tata)
+    }));
+  }
+  /* Simpan posisi satu rak.`tata` null/{} → kembali ke grid otomatis. */
+  function rakTataSimpan(rak_id, tata) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    if (!izin('ubah', lokasiDariRak(r.id))) return { ok: false, pesan: 'Tidak berhak mengubah tata rak cabang ini' };
+    const bersih = rapikanTata(tata);
+    if (tata && !bersih) return { ok: false, pesan: 'Posisi tidak valid' };
+    if (bersih && JSON.stringify(bersih) === JSON.stringify(rapikanTata(r.tata))) return { ok: true, rak: r, berubah: false };
+    r.tata = bersih;
+    logAksi('rak.tata', `${r.kode} ${bersih ? JSON.stringify(bersih) : 'grid'}`);
+    save();
+    return { ok: true, rak: r, berubah: true };
+  }
+  /* Kembalikan ke grid otomatis — satu rak, atau semua rak di satu lokasi
+     (dipakai tombol "Ratakan Lagi" di denah 2D). Backup dulu karena ini
+     operation yang menghapus hasil kerja tangan yang bisa lama. */
+  function rakTataReset(rak_id, lokasi_id) {
+    if (!rak_id && !lokasi_id) return { ok: false, pesan: 'Tidak ada yang diratakan' };
+    if (!izin('ubah', lokasi_id || lokasiDariRak(rak_id))) return { ok: false, pesan: 'Tidak berhak meratakan tata rak' };
+    const target = rak_id ? db.rak.filter(r => r.id === rak_id)
+      : db.rak.filter(r => lokasiDariRak(r.id) === lokasi_id);
+    if (!target.length) return { ok: false, pesan: 'Tidak ada rak yang diratakan' };
+    /* Hanya rak yang BENAR-BENAR punya tata manual yang dihitung. Kalau
+       ikut menghitung semua rak, toast bilang "6 rak kembali ke grid"
+       padahal cuma 2 yang pernah digeser — user lalu mengira 4 rak
+       posisi manual ikut hilang. */
+    const ada = target.filter(r => rapikanTata(r.tata));
+    if (!ada.length) return { ok: true, jumlah: 0 };
+    backupSimpan('sebelum meratakan tata rak');
+    ada.forEach(r => { r.tata = null; });
+    logAksi('rak.tata.reset', `${ada.length} rak`);
+    save();
+    return { ok: true, jumlah: ada.length };
+  }
+  /* Berapa rak yang sudah punya posisi manual (info di denah) */
+  function rakTataManual(lokasi_id) {
+    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
+    return daftar.filter(r => rapikanTata(r.tata)).length;
   }
 
   /* ---------- PRODUK ---------- */
@@ -2270,6 +2345,8 @@ const GK = (() => {
     // rak
     rakTambah, rakTambahMassal, rakStandarBuat, rakList, rakListLokasi, rakDariKode,
     rakHapus, rakLabel, rakLengkap, petaRak, petakanCepat, sudahDipetakan,
+    // tata rak (posisi manual: denah 2D + geser di 3D)
+    rapikanTata, rakTataSemua, rakTataSimpan, rakTataReset, rakTataManual,
     // produk
     produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,
     barcodeList, barcodeTambah, barcodeHapus, barcodeUbah, barcodeSemua, SUMBER_BARCODE,

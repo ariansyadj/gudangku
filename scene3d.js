@@ -174,7 +174,8 @@
     var rak = peta.map(function (p) {
       return {
         id: p.rak.id, kode: p.rak.kode, level_count: Number(p.rak.level_count) || 1,
-        zona_id: p.rak.zona_id, label: p.label
+        zona_id: p.rak.zona_id, label: p.label,
+        tata: (typeof GK.rapikanTata === 'function') ? GK.rapikanTata(p.rak.tata) : null
       };
     });
     var isi = {};
@@ -391,12 +392,66 @@
     if (!rs.length) {
       return { minX: -totalW / 2 - RX, maxX: totalW / 2 + RX, minZ: -totalD / 2 - RZ, maxZ: totalD / 2 + RZ };
     }
-    return {
-      minX: Math.min.apply(null, rs.map(function (r) { return r._x; })) - RX,
-      maxX: Math.max.apply(null, rs.map(function (r) { return r._x; })) + RX,
-      minZ: Math.min.apply(null, rs.map(function (r) { return r._z; })) - RZ,
-      maxZ: Math.max.apply(null, rs.map(function (r) { return r._z; })) + RZ
-    };
+    /* Pakai _sx/_sz (footprint SEHARUSNYA setelah rotate), bukan RX/RZ.
+       Kalau masih pakai RX/RZ, rak yang diputar 90° membuat kamera & dinding
+       terlalu sempit → rak sisi terpotong. */
+    var xs = rs.map(function (r) { return r._x; });
+    var zs = rs.map(function (r) { return r._z; });
+    var hx = rs.map(function (r) { return (r._sx || RX) / 2; });
+    var hz = rs.map(function (r) { return (r._sz || RZ) / 2; });
+    var minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (var i = 0; i < rs.length; i++) {
+      minX = Math.min(minX, xs[i] - hx[i]); maxX = Math.max(maxX, xs[i] + hx[i]);
+      minZ = Math.min(minZ, zs[i] - hz[i]); maxZ = Math.max(maxZ, zs[i] + hz[i]);
+    }
+    return { minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ };
+  }
+
+  /* ---------- TATA LETAK RAK ----------
+     Rak tanpa `tata` → grid otomatis (perilaku lama, tidak berubah).
+     Rak dengan `tata` → posisi manual dalam meter, rot 0/1 (0°/90°).
+
+     SATU fungsi ini yang menetapkan _x/_z/_rot/_sx/_sz. Denah 2D, geser di
+     3D, fitCam, pad zona, dan proxy pick semua membaca hasilnya, jadi tidak
+     mungkin antar bagian berbedaOpinions.
+
+     Slot grid memakai indeks rak SEBAGIAN pun (bukan indeks rak otomatis
+     saja) — jadi menggeser satu rak tidak membuat rak lain ikut melompat.
+     Yang automatik kalau satu rak dipindah = ada satu slot kosong di sana. */
+  function hitungTata(rak, tataById) {
+    var rows = Math.max(1, Math.ceil(rak.length / COLS));
+    var SX = RX + GAPX, SZ = RZ + GAPZ;
+    rak.forEach(function (r, i) {
+      r._i = i;
+      var t = (tataById || r).tata;
+      if (t) {
+        r._x = t.x; r._z = t.z; r._rot = t.rot ? 1 : 0; r._manual = true;
+      } else {
+        r._x = (i % COLS - (COLS - 1) / 2) * SX;
+        r._z = (Math.floor(i / COLS) - (rows - 1) / 2) * SZ;
+        r._rot = 0; r._manual = false;
+      }
+      /* footprint setelah rotate — dipakai batas, proxy, sorot, denah */
+      r._sx = r._rot ? RZ : RX;
+      r._sz = r._rot ? RX : RZ;
+    });
+    return rak;
+  }
+  /* tabrak? dua kotak footprint beririsan. Dipakai denah 2D & geser 3D
+     supaya rak tidak pernah ditumpuk di atas rak lain. */
+  function rakBentrok(a, b) {
+    if (!a || !b || a.id === b.id) return false;
+    /* Dua pemanggil memakai dua nama field: scene3d memakai _x/_z/_sx/_sz
+       (hasil hitungTata), denah 2D memakai x/z/sx/sz. Kalau hanya salah satu
+       dibaca, a._x jadi undefined -> semua perbandingan NaN < x = false ->
+       tumpang tindih TIDAK PERNAH terdeteksi dan rak bisa ditumpuk diam-diam.
+       Jadi baca keduanya di sini, satu-satunya tempat yang perlu tahu. */
+    var g = function (o, k) { return o[k] != null ? o[k] : o[k.replace(/^_/, '')]; };
+    var ax = (g(a, '_sx') || RX) / 2, az = (g(a, '_sz') || RZ) / 2;
+    var bx = (g(b, '_sx') || RX) / 2, bz = (g(b, '_sz') || RZ) / 2;
+    var dx = g(a, '_x'), dz = g(a, '_z'), ex = g(b, '_x'), ez = g(b, '_z');
+    if (dx == null || dz == null || ex == null || ez == null) return false;
+    return Math.abs(dx - ex) < (ax + bx) - 0.001 && Math.abs(dz - ez) < (az + bz) - 0.001;
   }
 
   /* ============================================================
@@ -596,17 +651,24 @@
     S.D.zona.forEach(function (zn, zi) {
       var rs = S.D.rak.filter(function (r) { return r.zona_id === zn.id; });
       if (!rs.length) return;
-      var cx = rs.reduce(function (a, r) { return a + r._x; }, 0) / rs.length;
-      var cz = rs.reduce(function (a, r) { return a + r._z; }, 0) / rs.length;
+      var cx, cz, halfW, halfD;
+      /* Batas zona ikut rak yang digeser / diputar. Dulu dihitung dari
+         "rs.length * (RX + GAPX)" — cuma benar saat semua rak grid rapat.
+         Begitu ada tata manual, pad melebar ke ruang kosong dan menutupi
+         rak tetangga. */
+      var BZ = batasRak(rs);
+      cx = (BZ.minX + BZ.maxX) / 2;
+      cz = (BZ.minZ + BZ.maxZ) / 2;
+      halfW = (BZ.maxX - BZ.minX) / 2 + GAPX * 0.45;
+      halfD = (BZ.maxZ - BZ.minZ) / 2 + GAPZ * 0.45;
       var wc = zonaWarna(zn.kode, zi);
       /* alas warna lembut di bawah zona */
-      var pad = box(rs.length * (RX + GAPX) * 0.98, 0.05, (RZ + GAPZ) * 0.9, null, cx, 0.03, cz,
+      var pad = box(halfW * 2, 0.05, halfD * 2, null, cx, 0.03, cz,
         basic(wc, { transparent: true, opacity: 0.16 }));
       pad.castShadow = false;
       g.add(pad);
       /* garis batas tipis — memisahkan zona dengan tegas, tetapsederhana */
       var garis = [];
-      var halfW = rs.length * (RX + GAPX) * 0.49, halfD = (RZ + GAPZ) * 0.45;
       garis.push([cx, 0.06, cz - halfD, halfW * 2, 0.012, 0.06]);
       garis.push([cx, 0.06, cz + halfD, halfW * 2, 0.012, 0.06]);
       garis.push([cx - halfW, 0.06, cz, 0.06, 0.012, halfD * 2]);
@@ -734,14 +796,10 @@
     S.scene.add(g);
 
     var i = 0;
-    D.rak.forEach(function (r) {
-      r._i = i++;
-      var col = r._i % COLS, row = Math.floor(r._i / COLS);
-      r._x = (col - (COLS - 1) / 2) * (RX + GAPX);
-      r._z = (row - (Math.ceil(D.rak.length / COLS) - 1) / 2) * (RZ + GAPZ);
-    });
-    totalW = COLS * (RX + GAPX);
-    totalD = Math.ceil(D.rak.length / COLS) * (RZ + GAPZ);
+    hitungTata(D.rak);
+    var B0 = batasRak(D.rak);
+    totalW = B0.maxX - B0.minX;
+    totalD = B0.maxZ - B0.minZ;
 
     /* ---- lantai beton terang ---- */
     var tiles = new THREE.BoxGeometry(0.98, 0.2, 0.98);
@@ -773,14 +831,16 @@
       im.instanceMatrix.needsUpdate = true;
       g.add(im);
     });
-    /* marka jalan (pita kuning) */
-    var gang = [];
-    for (var rr = 0; rr < Math.ceil(D.rak.length / COLS); rr++) {
-      var zz = (rr - (Math.ceil(D.rak.length / COLS) - 1) / 2) * (RZ + GAPZ) - (RZ + GAPZ) / 2;
-      gang.push(zz);
-    }
+    /* marka jalan (pita kuning) — satu pita per BARIS rak yang masih di
+       grid otomatis. Dulu dihitung dari index/COLS, jadi begitu ada rak
+       digeser ke tempat lain, pitanya masih di baris lama (melayang di
+       ruang kosong). Sekarang diturunkan dari _z baris yang benar-benar ada. */
+    var barisUnik = [];
+    D.rak.forEach(function (r) { if (barisUnik.indexOf(r._z) < 0) barisUnik.push(r._z); });
+    barisUnik.sort(function (a, b) { return a - b; });
+    var gang = barisUnik.map(function (zz) { return zz - (RZ + GAPZ) / 2; });
     gang.forEach(function (zz) {
-      var strip = box(totalW * 0.96, 0.03, 0.16, basic('#f2c94c'), 0, 0.02, zz);
+      var strip = box(totalW * 0.96, 0.03, 0.16, basic('#f2c94c'), B0.minX + totalW / 2, 0.02, zz);
       strip.castShadow = false;
       g.add(strip);
     });
@@ -789,10 +849,15 @@
     D.zona.forEach(function (zn, zi) {
       var rs = D.rak.filter(function (r) { return r.zona_id === zn.id; });
       if (!rs.length) return;
-      var cx = rs.reduce(function (s, r) { return s + r._x; }, 0) / rs.length;
-      var cz = rs.reduce(function (s, r) { return s + r._z; }, 0) / rs.length;
+      /* Ukuran pad dari BOUNDING BOX rak zona ini, bukan jumlah rak.
+         Dulu boleh karena semua rak grid rapat; begitu ada rak digeser /
+         diputar, "rs.length * (RX+GAPX)" jadi melebar ke ruang kosong dan
+         pad menutupi rak lain. */
+      var BZ = batasRak(rs);
+      var cx = (BZ.minX + BZ.maxX) / 2;
+      var cz = (BZ.minZ + BZ.maxZ) / 2;
       var wc = zonaWarna(zn.kode, zi);
-      var pad = box(rs.length * (RX + GAPX) * 0.95, 0.06, (RZ + GAPZ) * 0.86, null, cx, 0.03, cz,
+      var pad = box((BZ.maxX - BZ.minX) + GAPX * 0.9, 0.06, (BZ.maxZ - BZ.minZ) + GAPZ * 0.9, null, cx, 0.03, cz,
         basic(wc, { transparent: true, opacity: 0.16 }));
       pad.castShadow = false;
       g.add(pad);
@@ -812,6 +877,10 @@
       var H = r.level_count * LVL + 0.28;
       var node = new THREE.Group();
       node.position.set(r._x, 0, r._z);
+      /* Rotate 90° = memutar seluruh group, bukan tiap mesh. Semua anak
+         (tiang, papan, isi, label) ikut berputar tanpa duplikasi kode.
+         Footprint (_sx/_sz) sudah ditukar di hitungTata(). */
+      if (r._rot) node.rotation.y = Math.PI / 2;
 
       [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (p) {
         node.add(box(0.13, H, 0.13, '#7d8894', p[0] * (RX / 2 - 0.07), H / 2, p[1] * (RZ / 2 - 0.07)));
@@ -898,7 +967,10 @@
     D.rak.forEach(function (r) {
       var H = r.level_count * LVL + 0.28;
       var p = new THREE.Mesh(BOX, new THREE.MeshBasicMaterial({ visible: false }));
-      p.scale.set(RX, H, RZ);
+      /* skalanya _sx/_sz, bukan RX/RZ — kalau rak diputar, kotak pick harus
+         ikut membesar memanjang, kalau tidak rak yang diputar jadi tidak
+         bisa diketuk (atau kepakai batas rak sebelah). */
+      p.scale.set(r._sx || RX, H, r._sz || RZ);
       p.position.set(r._x, H / 2, r._z);
       p.userData.rakId = r.id;
       S.scene.add(punya(p));
@@ -1312,8 +1384,11 @@
     Object.keys(rakIds).forEach(function (rid) {
       var n = S.rak[rid];
       if (!n) return;
-      var h = box(RX + 0.12, n.H + 0.12, RZ + 0.12, null, n.rak._x, n.H / 2, n.rak._z,
+      /* kotak sorot ikut rotate — kalau tidak, rak yang diputar disorot
+         dengan kotak yang lebih panjang ke arah lain (melintang). */
+      var h = box((n.rak._sx || RX) + 0.12, n.H + 0.12, (n.rak._sz || RZ) + 0.12, null, n.rak._x, n.H / 2, n.rak._z,
         basic('#1f8fd6', { wireframe: true, transparent: true, opacity: 0.95 }));
+      if (n.rak._rot) h.rotation.y = Math.PI / 2;
       h.castShadow = false; h.receiveShadow = false;
       S.scene.add(punya(h));
       S.hit.push(h);
@@ -1585,6 +1660,13 @@
       focusRak(rakId);
       return true;
     },
+    /* Denah 2D (app.js) memakai DIMENSI YANG SAMA PERSIS dengan 3D.
+       Kalau app.js menyalin angka sendiri, denah dan 3D diam-diam berbeda
+       begitu RX/GAPX diubah — rak terlihat cocok di denah tapi meleset di 3D. */
+    dimRak: function () { return { COLS: COLS, RX: RX, RZ: RZ, GAPX: GAPX, GAPZ: GAPZ, LVL: LVL }; },
+    /* hitungTata dipakai denah supaya posisi grid di denah == posisi grid di 3D */
+    tataGrid: function (rak) { return hitungTata(rak.slice()); },
+    bentrok: function (a, b) { return rakBentrok(a, b); },
     /* untuk uji headless */
     _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui
   };
