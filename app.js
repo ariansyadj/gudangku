@@ -351,6 +351,9 @@ function simpanMasuk() {
 /* ---------- BARANG KELUAR ---------- */
 function renderKeluar() {
   isiPilihanRak($('#keluarRak'), $('#keluarRak').value, GK.getLokasiAktif());
+  /* level ikut dibangun ulang — daftar level BERBEDA tiap rak & tiap produk,
+     jadi tidak boleh ikut dari rak sebelumnya */
+  isiPilihanLevelKeluar();
   const mut = GK.mutasiList().filter(m => ['Keluar', 'Servis', 'Rusak'].includes(m.tipe)).slice(0, 12);
   const el = $('#riwayatKeluar');
   if (!mut.length) { el.innerHTML = '<div class="empty">Belum ada barang keluar.</div>'; return; }
@@ -384,6 +387,76 @@ function cariProdukKeluar() {
   // auto pilih rak yang ada stoknya
   const pos = GK.posisiProduk(p.id).filter(x => x.qty > 0);
   if (pos.length) $('#keluarRak').value = pos[0].rak_id;
+  isiPilihanLevelKeluar();
+}
+
+/* ============================================================
+   PILIH LEVEL KELUAR
+   Satu barang bisa ada di beberapa level. Dulu form Keluar tidak
+   punya pilihan level sama sekali -> kurangStok() diam-diam ambil
+   dari level TERENDAH. Kalau barangnya sama persis ada di L1 dan L2,
+   orang tidak bisa bilang "yang keluar yang L2".
+   Dipakai menu Keluar DAN modal Keluar di 3D.
+   ============================================================ */
+
+/* daftar level yang benar-benar berisi produk ini di rak tsb */
+function levelTersediaKeluar(rakId, pid) {
+  if (!rakId || !pid) return [];
+  const per = {};
+  GK.posisiDiRak(rakId).forEach(p => {
+    if (p.produk_id !== pid || Number(p.qty) <= 0) return;
+    const lv = Number(p.level) || 0;
+    per[lv] = per[lv] || { qty: 0, slot: [] };
+    per[lv].qty += Number(p.qty);
+    if (p.slot) per[lv].slot.push(p.slot);
+  });
+  return Object.keys(per).map(Number).sort((a, b) => a - b)
+    .map(lv => ({ level: lv, qty: per[lv].qty, slot: per[lv].slot }));
+}
+
+/* Isi <select id="keluarLevel"> untuk menu Keluar. */
+function isiPilihanLevelKeluar() {
+  const sel = $('#keluarLevel');
+  if (!sel) return;
+  const pid = keluarProdukTerpilih ? keluarProdukTerpilih.id : null;
+  const rakId = $('#keluarRak').value;
+  const info = $('#keluarLevelInfo');
+  const daftar = levelTersediaKeluar(rakId, pid);
+
+  if (!pid) {
+    sel.innerHTML = '<option value="">— pilih produk dulu —</option>';
+    sel.disabled = true;
+    if (info) info.textContent = 'Pilih produk untuk melihat level yang tersedia.';
+    return;
+  }
+  if (!daftar.length) {
+    sel.innerHTML = '<option value="">— barang ini tidak ada di rak itu —</option>';
+    sel.disabled = true;
+    if (info) info.innerHTML = '<b style="color:#b91c1c">Barang ini tidak ada di rak yang dipilih.</b> Ganti rak dulu.';
+    return;
+  }
+  sel.disabled = false;
+  sel.innerHTML = daftar.map(d =>
+    '<option value="' + d.level + '">L' + d.level + ' · ' + d.qty + ' pcs' +
+    (d.slot.length ? ' · 📦 ' + d.slot.join(', ') : '') + '</option>').join('');
+  if (info) {
+    const total = daftar.reduce((s, d) => s + d.qty, 0);
+    info.innerHTML = daftar.length > 1
+      ? '<b>Barang ini ada di ' + daftar.length + ' level.</b> Pilih level yang mau dikeluarkan — ' +
+        'total di rak ini ' + total + ' pcs. Tanpa pilihan, sistem ambil dari level terendah.'
+      : 'Barang ini hanya ada di L' + daftar[0].level + '.';
+  }
+}
+
+/* qty pada level yang sedang dipilih di form Keluar */
+function qtyLevelKeluar() {
+  const sel = $('#keluarLevel');
+  if (!sel || !sel.value) return 0;
+  const pid = keluarProdukTerpilih ? keluarProdukTerpilih.id : null;
+  const lv = Number(sel.value);
+  return GK.posisiDiRak($('#keluarRak').value)
+    .filter(p => p.produk_id === pid && (Number(p.level) || 0) === lv)
+    .reduce((s, p) => s + Number(p.qty), 0);
 }
 
 function simpanKeluar() {
@@ -392,35 +465,42 @@ function simpanKeluar() {
   const jenis = $('#keluarJenis').value;
   const qty = Number($('#keluarQty').value);
   const alasan = $('#keluarAlasan').value.trim();
+  const lv = $('#keluarLevel') ? $('#keluarLevel').value : '';
   if (!rak_id) { toast('Pilih rak asal'); return; }
   if (!qty || qty <= 0) { toast('Jumlah tidak valid'); return; }
   if (!alasan) { toast('Alasan / pengambil wajib diisi'); $('#keluarAlasan').focus(); return; }
 
-  // validasi: total stok di rak ini (semua level digabung)
-  const stokRak = GK.posisiProduk(keluarProdukTerpilih.id)
-    .filter(x => x.rak_id === rak_id)
-    .reduce((s, x) => s + Number(x.qty), 0);
-  if ((jenis === 'Keluar' || jenis === 'Rusak' || jenis === 'Servis') && qty > stokRak) {
-    toast(`Stok di rak ini hanya ${stokRak} pcs`);
+  /* validasi terhadap LEVEL yang dipilih, bukan total rak.
+     Dulu total rak dipakai, jadi user bisa mengetik 10 padahal L2 cuma
+     punya 3 — sistem diam-diam mengambil sisanya dari L1. */
+  const lvNum = (lv === '' || lv === undefined || lv === null) ? undefined : Number(lv);
+  if (lvNum === undefined) { toast('Pilih level asal lebih dulu'); return; }
+  const stokLevel = qtyLevelKeluar();
+  if (stokLevel <= 0) { toast('Barang ini tidak ada di level itu'); return; }
+  if (jenis !== 'Pindah Rak' && qty > stokLevel) {
+    toast(`Stok di L${lvNum} hanya ${stokLevel} pcs`);
     return;
   }
 
-  const hasil = GK.mutasiTambah(keluarProdukTerpilih.id, rak_id, jenis, qty, '', alasan);
-  if (hasil && hasil.ok === false) { toast('⚠️ ' + hasil.pesan); return; }
-  /* catat untuk pembatalan (undo) —Gdestructuring aman karena tipe dicapture */
+  const hasil = GK.mutasiTambah(keluarProdukTerpilih.id, rak_id, jenis, qty, '', alasan, lvNum);
+  if (hasil && hasil.ok === false) { toast('\u26a0\ufe0f ' + hasil.pesan); return; }
+  /* undo: level ASAL ikut disimpan, kalau tidak barang kembali ke L1
+     padahal asalnya dari L2 */
   if (window.GKAlur) {
     const pid = keluarProdukTerpilih.id;
     const lab = GK.rakLengkap(rak_id).label;
-    window.GKAlur.catatUndo(`${jenis} ${qty} pcs ${keluarProdukTerpilih.sku || ''} — ${lab}`, function () {
-      window.GKAlur.undoMutasi(pid, rak_id, jenis === 'Pindah Rak' ? 'Keluar' : jenis, qty, 1, '');
+    const lvSimpan = lvNum;
+    window.GKAlur.catatUndo(jenis + ' ' + qty + ' pcs L' + lvSimpan + ' ' + (keluarProdukTerpilih.sku || '') + ' \u2014 ' + lab, function () {
+      window.GKAlur.undoMutasi(pid, rak_id, jenis === 'Pindah Rak' ? 'Keluar' : jenis, qty, lvSimpan, '');
     });
   }
-  toast(`✅ ${qty} pcs ${jenis.toLowerCase()} dari ${GK.rakLengkap(rak_id).label}`);
+  toast('\u2705 ' + qty + ' pcs ' + jenis.toLowerCase() + ' dari ' + GK.rakLengkap(rak_id).label + ' \u00b7 L' + lvNum);
   $('#keluarQty').value = 1;
   $('#keluarAlasan').value = '';
   $('#keluarProduk').value = '';
   $('#keluarProdukInfo').innerHTML = '';
   keluarProdukTerpilih = null;
+  isiPilihanLevelKeluar();
   renderKeluar();
 }
 
@@ -3337,6 +3417,8 @@ function pasangScanRak() {
   if ($('#btnOpnameScanRak')) $('#btnOpnameScanRak').onclick = () => isiRakDariScan('#opnameScanRak', '#opnameRak', null);
   if ($('#btnMasukScanRak')) $('#btnMasukScanRak').onclick = () => isiRakDariScan('#masukScanRak', '#masukRak', '#masukProdukInfo');
   if ($('#btnKeluarScanRak')) $('#btnKeluarScanRak').onclick = () => isiRakDariScan('#keluarScanRak', '#keluarRak', '#keluarProdukInfo');
+  /* rak keluar berubah → daftar level berubah (tiap rak punya isi berbeda) */
+  if ($('#keluarRak')) $('#keluarRak').addEventListener('change', isiPilihanLevelKeluar);
 
   if ($('#btnLbCetakSatu')) $('#btnLbCetakSatu').onclick = cetakSatuLabel;
   if ($('#btnLbCetakSemua')) $('#btnLbCetakSemua').onclick = cetakSemuaLabel;

@@ -1639,9 +1639,15 @@ const GK = (() => {
     if (tipe === TIPE.MASUK) {
       tambahStok(produk_id, rak_id, level || 1, q);
     } else if (tipe === TIPE.KELUAR || tipe === TIPE.RUSAK || tipe === TIPE.SERVIS) {
-      // PERBAIKAN: telusuri semua level, bukan hanya level 1
+      /* PERBAIKAN: telusuri semua level, bukan hanya level 1.
+         Kalau level tidak ditentukan, ambil dari yang terendah — tapi level
+         yang BENAR-BENAR terpakai ikut dicatat, supaya riwayat & undo tidak
+         membuat barang kembali ke level yang salah. */
       const r = kurangStok(produk_id, rak_id, q, level);
       if (!r.ok) return { ok: false, pesan: r.pesan };
+      if (level === undefined || level === null || level === '') {
+        level = (r.rincian[0] || {}).level;
+      }
     } else if (tipe === TIPE.PINDAH) {
       return { ok: false, pesan: 'Pindah rak harus lewat menu Pindah Rak' };
     }

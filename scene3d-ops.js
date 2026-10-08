@@ -334,32 +334,83 @@
   /* ---------- 4. KELUAR ---------- */
   function keluar(rakId, pil) {
     setPilihan(pil);
-    form('Barang keluar', 'Level & kotak asal ikut berkurang, dicatat sebagai mutasi keluar.',
-      [
-        { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
-        { id: 's3dXP', label: 'Barang', html: '<select id="s3dXP">' + opsiProduk(rakId, 'rak') + '</select>' },
-        { id: 's3dXQ', label: 'Jumlah', html: '<input id="s3dXQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
-      ],
-      function (v) {
-        var q = Number(v.s3dXQ) || 0;
-        if (!v.s3dXP) return { ok: false, pesan: 'Pilih barang dulu' };
-        if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
-        var s = S();
-        if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
-          return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
-        if (qtyDiRak(rakId, v.s3dXP) < q) return { ok: false, pesan: 'Stok tidak cukup' };
-        var r = G().mutasiTambah(v.s3dXP, rakId, G().TIPE.KELUAR, q, '', 'Dari 3D');
-        return r && r.ok === false ? r : { pesan: q + ' pcs keluar dari rak' };
-      }, 'Kurangi');
-    /* batasi jumlah maksimal = sisa di rak, diperbarui saat barang diganti */
-    setTimeout(function () {
-      var sel = document.getElementById('s3dXP'), q = document.getElementById('s3dXQ');
-      if (!sel || !sel.addEventListener) return;
-      var set = function () { if (q) q.max = Math.max(1, qtyDiRak(rakId, sel.value)); };
-      sel.addEventListener('change', set); set();
-    }, 60);
+    /* Level WAJIB dipilih. Barang yang sama bisa ada di L1 dan L2; tanpa
+       pilihan, store ambil dari level terendah — orang tidak bisa bilang
+       "yang keluar yang dari L2". */
+    /* JANGAN beri nama 'form' — itu nama helper modul, dipanggil di bawah;
+       variabel lokal bernama sama akan menyembunyikannya -> rekursi tak terbatas. */
+    var bukaFormKeluar = function () {
+      /* modal belum ada saat form dibangun — ambil produk dari pilihan aktif */
+      var awal = (pil && pil.pid) || (S().pilih && S().pilih.pid) || '';
+      var baris = {
+        id: 's3dXLv', label: 'Level asal (wajib)',
+        html: selectLevelKeluar3D(rakId, awal)
+      };
+      form('Barang keluar', 'Level &amp; kotak asal ikut berkurang, dicatat sebagai mutasi keluar.',
+        [
+          { id: 's3dScan', label: 'Scan / ketik SKU', html: '<input id="s3dScan" type="text" autocomplete="off" placeholder="scan barcode atau ketik SKU…">' },
+          { id: 's3dXP', label: 'Barang', html: '<select id="s3dXP">' + opsiProduk(rakId, 'rak') + '</select>' },
+          baris,
+          { id: 's3dXQ', label: 'Jumlah', html: '<input id="s3dXQ" type="number" inputmode="numeric" min="1" step="1" value="1">' }
+        ],
+        function (v) {
+          var q = Number(v.s3dXQ) || 0;
+          if (!v.s3dXP) return { ok: false, pesan: 'Pilih barang dulu' };
+          if (!q || q < 1) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+          var lvNum = Number(v.s3dXLv);
+          if (!lvNum) return { ok: false, pesan: 'Pilih level asal dulu' };
+          var s = S();
+          if (G().izin && !G().izin('ubah', s.D.lokasi && s.D.lokasi.id))
+            return { ok: false, pesan: 'Tidak berhak mengubah lokasi ini' };
+          var diLevel = qtyPosisi(rakId, v.s3dXP, lvNum, '');
+          var adaKotak = (S().D.isi[rakId] || {})[lvNum] || [];
+          var diLevelKotak = adaKotak.filter(function (p) { return p.produk_id === v.s3dXP; })
+            .reduce(function (t, p) { return t + (Number(p.qty) || 0); }, 0);
+          var sisa = diLevel + diLevelKotak;
+          if (q > sisa) return { ok: false, pesan: 'Stok di L' + lvNum + ' hanya ' + sisa + ' pcs' };
+          var r = G().mutasiTambah(v.s3dXP, rakId, G().TIPE.KELUAR, q, '', 'Dari 3D', lvNum);
+          return r && r.ok === false ? r : { pesan: q + ' pcs keluar dari L' + lvNum };
+        }, 'Kurangi');
+      setTimeout(function () {
+        var sel = document.getElementById('s3dXP'), q = document.getElementById('s3dXQ');
+        var lvSel = document.getElementById('s3dXLv');
+        if (!sel || !sel.addEventListener) return;
+        var set = function () {
+          var lv = Number(lvSel && lvSel.value) || 0;
+          var sisa = 0;
+          var arr = (S().D.isi[rakId] || {})[lv] || [];
+          arr.forEach(function (p) { if (p.produk_id === sel.value) sisa += Number(p.qty) || 0; });
+          if (q) { q.max = Math.max(1, sisa); q.value = Math.min(Number(q.value) || 1, Math.max(1, sisa)); }
+        };
+        sel.addEventListener('change', function () {
+          lvSel.innerHTML = opsiLevelKeluar3D(rakId, sel.value);
+          set();
+        });
+        if (lvSel) lvSel.addEventListener('change', set);
+        set();
+      }, 60);
+    };
+    bukaFormKeluar();
     pasangScan(rakId, function (pid) { pasangOpsi('s3dXP', pid); });
     if (pil && pil.pid) pasangOpsi('s3dXP', pil.pid);
+  }
+
+  /* <select id="s3dXLv"> untuk modal Keluar 3D — hanya level yang berisi barang tsb */
+  function selectLevelKeluar3D(rakId, pid) {
+    return '<select id="s3dXLv">' + opsiLevelKeluar3D(rakId, pid) + '</select>';
+  }
+
+  /* <option> level untuk modal Keluar 3D — hanya level yang berisi barang tsb */
+  function opsiLevelKeluar3D(rakId, pid) {
+    if (!pid) return '<option value="">— pilih barang dulu —</option>';
+    var per = (S().D.isi[rakId] || {});
+    var lv = levelProduk(rakId, pid);
+    if (!lv.length) return '<option value="">— barang ini tidak ada di rak ini —</option>';
+    return lv.map(function (n) {
+      var q = (per[n] || []).filter(function (p) { return p.produk_id === pid; })
+        .reduce(function (t, p) { return t + (Number(p.qty) || 0); }, 0);
+      return '<option value="' + n + '">L' + n + ' · ' + q + ' pcs</option>';
+    }).join('');
   }
 
   /* ---------- 5. OPNAME ----------
