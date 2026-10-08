@@ -497,10 +497,68 @@ if (!fatal) {
   }
   const kub0 = S.kub.filter((m) => String(m.userData.pid) === String(pid))[0];
   if (kub0 && S.garis[0]) {
-    const kw = dunia(kub0), gw = S.garis[0].position;
+    /* Bandingkan DUNIA dengan DUNIA. Dulu yang dibandingkan dunia-vs-lokal
+       (garis ada di scene), jadi begitu garis dipindah jadi saudara di group
+       rak, perbandingan itu tidak berlaku lagi dan harus ikut diperbarui. */
+    const kw = dunia(kub0), gw = dunia(S.garis[0]);
     const d = Math.abs(kw.x - gw.x) + Math.abs(kw.y - gw.y) + Math.abs(kw.z - gw.z);
     ok(d < 1e-6, 'sorot di posisi dunia yang sama dengan kubus (selisih ' + d.toFixed(6) + ')');
-    ok(S.garis[0].parent === S.scene, 'sorot ditambahkan ke scene (bukan ke group rak)');
+    /* ORIENTASI juga harus sama - inilah yang hilang kalau kotak kawat
+       ditaruh di ruang dunia memakai ukuran lokal. */
+    ok(Math.abs((S.garis[0].rotation || {}).y || 0) === 0,
+      'kotak sorot mewarisi rotasi group rak, bukan rotasi sendiri');
+    /* UJI INI DULUNYA MENYATAKAN KEBALIKAN ("harus di scene, bukan group rak")
+       dan justru mengunci bug-nya: kotak kawat di ruang dunia memakai ukuran
+       LOKAL, jadi begitu rak diputar 90° sumbu X/Z tertukar dan kotaknya
+       melintang. Sekarang syaratnya: anak dari parent yang SAMA dengan kubus,
+       supaya orientasi ikut rotasi group rak. */
+    ok(S.garis[0].parent === kub0.parent,
+      'sorot jadi anak group yang sama dengan kubus (ikut rotasi rak)');
+    ok(S.garis[0].parent !== S.scene, 'sorot TIDAK lagi ditaruh langsung di scene');
+    /* Kotak kawat harus sedikit lebih besar dari kubus di kedua sumbu. */
+    ok(S.garis[0].scale.x > kub0.scale.x && S.garis[0].scale.z > kub0.scale.z,
+      'kotak sorot sedikit lebih besar dari kubus produk');
+  }
+
+  /* REGRESSION 2: kotak sorot pada rak yang DIPUTAR harus ikut terputar.
+     Bug yang dilaporkan user: "shadow box nya tidak ikut berputar sesuai rak".
+     Kotak kawat lama ditaruh di ruang dunia dengan ukuran LOKAL, jadi begitu
+     rak diputar 90° sumbu X dan Z-nya tertukar dan kotak melintang.
+     Yang diuji di sini bukan cuma posisi, tapi ORIENTASI dunia keduanya. */
+  const rotDunia = (m) => {
+    let y = (m.rotation || {}).y || 0, p = m.parent, d = 0;
+    while (p && d++ < 32) { y += (p.rotation || {}).y || 0; p = p.parent; }
+    return y;
+  };
+  /*|rak| yang dipakai di uji sorot diputar 90° lewat tata */
+  /* ambil rak dari scene yang benar-benar punya isi */
+  const rakUji = (S.D.rak || []).filter((r) => S.kub.some((m) => m.userData.rak === r.id))[0];
+  const nodeUji = rakUji && S.rak[rakUji.id] && S.rak[rakUji.id].group;
+  ok(!!nodeUji, 'rak uji berisi produk tersedia di scene');
+  if (nodeUji) {
+    const rSorted = rakUji;
+    nodeUji.rotation.y = Math.PI / 2;         /* simulasi rak diputar */
+    S3._sorotProduk(rSorted.id, S.kub.filter((m) => m.userData.rak === rSorted.id)[0].userData.pid, '#f00');
+    const kubRot = S.kub.filter((m) => m.userData.rak === rSorted.id)[0];
+    if (kubRot && S.garis[0]) {
+      ok(Math.abs(rotDunia(S.garis[0]) - rotDunia(kubRot)) < 1e-9,
+        'kotak sorot berorientasi SAMA dengan kubus pada rak yang diputar');
+      /* Lebar dunia harus tertukar: footprint yang diputar lebih tinggi dari
+         lebarnya. Kalau tidak tertukar, kotaknya melintang. */
+      const sx = Math.abs(Math.cos(rotDunia(kubRot))) * kubRot.scale.x + Math.abs(Math.sin(rotDunia(kubRot))) * kubRot.scale.z;
+      const sz = Math.abs(Math.sin(rotDunia(kubRot))) * kubRot.scale.x + Math.abs(Math.cos(rotDunia(kubRot))) * kubRot.scale.z;
+      ok(Math.abs(sx - sz) > 0.01,
+        'footprint dunia benar-benar bertukar saat diputar (' + sx.toFixed(3) + ' × ' + sz.toFixed(3) + ')');
+      const gx = Math.abs(Math.cos(rotDunia(S.garis[0]))) * S.garis[0].scale.x + Math.abs(Math.sin(rotDunia(S.garis[0]))) * S.garis[0].scale.z;
+      const gz = Math.abs(Math.sin(rotDunia(S.garis[0]))) * S.garis[0].scale.x + Math.abs(Math.cos(rotDunia(S.garis[0]))) * S.garis[0].scale.z;
+      /* Kotak kawat 0,05 lebih besar di SETIAP sumbu lokal. Setelah diputar,
+         selisih itu harus tetap +0,05 di kedua sumbu DUNIA - kalau tidak,
+         ukuran dunia-nya tertukar persis seperti bug yang dilaporkan. */
+      ok(Math.abs((gx - sx) - 0.05) < 0.002 && Math.abs((gz - sz) - 0.05) < 0.002,
+        'margin 0,05 tetap di kedua sumbu dunia (kubus ' + sx.toFixed(3) + ' × ' + sz.toFixed(3) +
+        ' → sorot ' + gx.toFixed(3) + ' × ' + gz.toFixed(3) + ')');
+    }
+    nodeUji.rotation.y = 0;
   }
 
   /* REGRESSION 2: rebuild tidak boleh menumpuk objek lama di scene.

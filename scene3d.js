@@ -1145,12 +1145,20 @@
     return v;
   }
   function sorot(mesh, warna) {
-    var wp = posisiDunia(mesh);
+    /* Kotak kawat dibuat sebagai SAUDARA di group yang sama dengan kubus
+       produk, pada posisi LOKAL yang sama. Dulu ia ditambahkan ke scene
+       (ruang DUNIA) memakai posisiDunia() tapi ukuran dari skala LOKAL
+       kubusnya — begitu rak diputar 90°, sumbu X dan Z-nya tertukar,
+       jadi kotak melintang dan tidak lagi menempel pada produknya.
+       Sebagai saudara di dalam group, posisi DAN orientasi ikut otomatis
+       berapa pun rotasi rak, tanpa perlu menghitung quaternion. */
+    var parent = mesh.parent;
+    if (!parent) return null;
     var g = box(mesh.scale.x + 0.05, mesh.scale.y + 0.05, mesh.scale.z + 0.05, null,
-      wp.x, wp.y, wp.z,
+      mesh.position.x, mesh.position.y, mesh.position.z,
       basic(warna || '#00c2ff', { wireframe: true, transparent: true, opacity: 1 }));
     g.castShadow = false; g.receiveShadow = false;
-    S.scene.add(punya(g));
+    parent.add(punya(g));
     (S.garis = S.garis || []).push(g);
     return g;
   }
@@ -1664,7 +1672,8 @@
     tataGrid: function (rak) { return hitungTata(rak.slice()); },
     bentrok: function (a, b) { return rakBentrok(a, b); },
     /* untuk uji headless */
-    _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui
+    _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui,
+    _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata
   };
   window.Scene3D = API;
 
