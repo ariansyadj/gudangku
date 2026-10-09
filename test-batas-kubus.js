@@ -27,7 +27,11 @@ const src = fs.readFileSync(path.join(DIR, 'scene3d.js'), 'utf8');
    Ini penting: kalau saya tulis ulang rumusnya sendiri, test bisa hijau
    padahal kodenya berubah lagi. */
 function potongBlokGabung() {
-  const awal = src.indexOf('var MAKS = 8;');
+  /* Bentuk blok berubah sejak detail-on-demand: `var MAKS = 8;` menjadi
+     `var MAKS = detailRak(r.id) ? 999999 : MAKS_RINGKAS;`. Cari keduanya,
+     kalau tidak ketemu test akan salah gagal bukan menguji apa pun. */
+  let awal = src.indexOf('var MAKS = detailRak(');
+  if (awal < 0) awal = src.indexOf('var MAKS = 8;');
   if (awal < 0) throw new Error('blok MAKS tidak ditemukan di scene3d.js');
   /* Dua bentuk yang mungkin muncul di sini:
      - versi benar  : berakhir dengan `gl = sisakan;` lalu penutup blok if
@@ -52,12 +56,16 @@ const blok = potongBlokGabung();
    dilempar keluar. Kalau dibiarkan lepas, satu TypeError menghentikan seluruh
    file test sebelum assertion lain dicetak — persis masalah yang membuat bug
    ini tak terlihat dulu. */
-function gabung(jumlahProduk) {
+/* Mode RINGKAS (rak jauh). Mode detail sudah meng-set MAKS jauh lebih besar
+   sehingga blok ini tidak dijalankan sama sekali — lihat 5b. */
+function gabung(jumlahProduk, detail) {
   const gl = [];
   for (let i = 1; i <= jumlahProduk; i++) gl.push({ pid: 'P' + i, sku: 'SKU-' + i, qty: 10 + i });
+  const fakeR = { id: 'RAK1' };
   try {
-    const fn = new Function('gl', blok + '\nreturn gl;');
-    return { gl: fn(gl), galat: null };
+    const fn = new Function('gl', 'r', 'detailRak', 'MAKS_RINGKAS',
+      blok + '\nreturn gl;');
+    return { gl: fn(gl, fakeR, () => !!detail, 8), galat: null };
   } catch (e) {
     return { gl: null, galat: e };
   }
@@ -110,8 +118,23 @@ if (kotakGabung) {
   ok(r.gl.length === n, n + ' produk → ' + r.gl.length + ' kubus, satu per produk');
 });
 
-/* 5. Batas MAKS masih 8 — kalau diubah, test ini harus gagal (dokumentasi kontrak) */
-ok(/var MAKS = 8;/.test(src), 'batas MAKS masih 8');
+/* 5. Kontrak batas: rak jauh = 8, rak detail = tanpa batas */
+ok(/var MAKS = detailRak\(r\.id\) \? \d+ : MAKS_RINGKAS;/.test(src),
+  'batas MAKS ditentukan mode detail (rak jauh = MAKS_RINGKAS)');
+ok(/var MAKS_RINGKAS = 8;/.test(src), 'MAKS_RINGKAS = 8 untuk rak jauh');
+
+/* 5b. MODE DETAIL: rak terpilih/fokus menampilkan SEMUA produk, tanpa kotak Lainnya */
+const detail = gabung(60, true);
+ok(!detail.galat, 'mode detail 60 produk: tidak melempar exception' +
+  (detail.galat ? ' → ' + detail.galat.message : ''));
+if (!detail.galat) {
+  ok(detail.gl.length === 60, 'mode detail: 60 produk = 60 kubus, semua tampil sendiri');
+  ok(!detail.gl.some(x => x.pid === '__gabung__'),
+    'mode detail: tidak ada kotak "Lainnya" — semua barang benar-benar terlihat');
+  const total = detail.gl.reduce((s, x) => s + Number(x.qty || 0), 0);
+  let harapan = 0; for (let i = 1; i <= 60; i++) harapan += 10 + i;
+  ok(total === harapan, 'mode detail: total qty ' + total + ' = ' + harapan);
+}
 
 /* 6. build() dibungkus try/catch — kalau rak error, rak lain tetap hidup */
 ok(/try \{\s*\n\s*build\(\);/.test(src),

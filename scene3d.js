@@ -58,7 +58,7 @@
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], hitKub: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
-    sel: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
+    sel: null, fokus: null, sigDetail: '', pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -94,6 +94,11 @@
   /* Dimensi rak dari store - satu sumber kebenaran, sama dengan yang dipakai
      denah 2D. Nilai di sini hanya cadangan kalau GK belum ada. */
   var COLS = 8, RX = 1.55, RZ = 0.8, GAPX = 0.42, GAPZ = 1.5, LVL = 0.44;
+  /* Jarak kamera (meter, horizontal) di bawah ini = rak digambar PENUH.
+     7 m kira-kira "rak yang sedang dikerjakan". Default kamera gudang
+     berjarak ~22 m, jadi tampilan keseluruhan tetap ringkas. */
+  var DEKAT_M = 7;
+  var MAKS_RINGKAS = 8;   /* rak jauh: produk sisanya digabung */
   if (typeof GK !== 'undefined' && GK.rakDim) { var D0 = GK.rakDim(); COLS = D0.COLS; RX = D0.RX; RZ = D0.RZ; GAPX = D0.GAPX; GAPZ = D0.GAPZ; LVL = D0.LVL; }
   var BOX = null, matCache = {};
   function mat(c) {
@@ -397,6 +402,33 @@
      dan framing kamera supaya semuanya konsisten — kalau masing-masing
      memakai totalW/2 (8 kolom) sementara hanya 5 rak terisi, ruang jadi
      jauh lebih besar dari isinya dan rak terdorong ke tepi layar. */
+  /* ============================================================
+     DETAIL ON DEMAND — kapan sebuah rak digambar PENUH (semua produk
+     satu-satu, tata 2D) vs ringkas (digabung jadi maksimal 8 kubus).
+
+     Aturannya sederhana dan bisa ditebak user:
+       · rak yang SEDANG DIPILIH  → selalu penuh
+       · rak yang lagi di-FOKUS   → selalu penuh
+       · semua rak lain           → ringkas, karena mustahil dibaca
+                                   dari jarak sekarang
+
+     Alasannya: dari 22 m satu kubus 0,9 cm hanya 0,2 piksel. Menambah
+     ribuan mesh di sana memperlambat tanpa menambah informasi.
+     ============================================================ */
+  function detailRak(rakId) {
+    if (S.sel && rakId === S.sel) return true;
+    if (S.fokus && rakId === S.fokus) return true;
+    /* Kamera dekat → readi, jadi rak di bawahnya juga digambar penuh. */
+    if (S.camera && S.D && S.D.rak) {
+      var r = S.D.rak.filter(function (x) { return x.id === rakId; })[0];
+      if (r && r._x !== undefined) {
+        var dx = S.camera.position.x - r._x, dz = S.camera.position.z - r._z;
+        if (Math.sqrt(dx * dx + dz * dz) < DEKAT_M) return true;
+      }
+    }
+    return false;
+  }
+
   function batasRak(rak) {
     var rs = rak || [];
     if (!rs.length) {
@@ -1053,7 +1085,7 @@
         });
         var gl = Object.keys(groups).map(function (k) { return groups[k]; })
           .sort(function (a, b) { return b.qty - a.qty; });
-        var MAKS = 8;
+        var MAKS = detailRak(r.id) ? 999999 : MAKS_RINGKAS;
         if (gl.length > MAKS) {
           /* Gabungkan sisa ke kotak TERAKHIR yang ada. Dulu `splice(MAKS-1)`
              menghapus 8 elemen terakhir termasuk kotak terakhir itu sendiri,
@@ -1079,11 +1111,41 @@
         var n = gl.length;
         var bx = -(RX - 0.34) / 2;
         var perBaris = n ? isi.reduce(function (s, p) { return s + p.qty; }, 0) : 0;
+        /* 🔴 TATA 2D. Dulu semua kubus ditumpuk SATU BARIS di lebar rak,
+           padahal tiap level punya kedalaman (RZ * 0.62) yang terbuang.
+           Untuk 40-60 produk per level itu membuat kubus sangat kecil
+           (0,19 px = tak kasat mata). Sekarang dibagi jadi kolom x baris
+           memakai seluruh volume rak.
+           Detail on demand: rak yang SEDANG DIPILIH (atau kameranya dekat)
+           menampilkan SETIAP produk satu-satu; rak lain tetap ringkas. */
+        var lebar = RX - 0.34;
+        var dalam = RZ * 0.62;
+        var detail = detailRak(r.id);
+        var nKol = n, nBar = 1;
+        if (n > 8) {
+          /* Rasio rak ~1,21 x 0,50 m. Kolom = sqrt(n * w/d) supaya proporsinya
+             tetap watches. Grid HANYA untuk rak yang memang penuh — rak berisi
+             8 atau kurang tetap satu baris persis seperti sebelumnya, supaya
+             tampilan yang sudah familiar tidak berubah. */
+          nKol = Math.max(1, Math.round(Math.sqrt(n * lebar / dalam)));
+          nBar = Math.max(1, Math.ceil(n / nKol));
+          /* Kalau baris terlalu banyak, kubus jadi pipih — turunkan kolomnya. */
+          if (nBar > 3) {
+            nBar = 3;
+            nKol = Math.ceil(n / nBar);
+          }
+        }
+        var wKub = (lebar / nKol) * 0.82;
+        var dKub = Math.min(dalam, (dalam / nBar) * 0.82);
         gl.forEach(function (g, k2) {
           var share = perBaris ? g.qty / perBaris : 0;
           var hh = Math.min(LVL - 0.12, 0.15 + share * (LVL - 0.18));
-          var mx = bx + (RX - 0.34) * ((k2 + 0.5) / n);
-          var mc = box((RX - 0.34) / n * 0.82, hh, RZ * 0.62, null, mx, y + 0.03 + hh / 2, 0,
+          var kol = k2 % nKol, bar = Math.floor(k2 / nKol);
+          var mx = bx + lebar * ((kol + 0.5) / nKol);
+          /* Baris paling depan (bar = 0) di z terbesar — dari kamera default
+             isi rak terbaca dari depan ke belakang. */
+          var mz = nBar > 1 ? (dalam / 2) - dalam * ((bar + 0.5) / nBar) : 0;
+          var mc = box(wKub, hh, dKub, null, mx, y + 0.03 + hh / 2, mz,
             new THREE.MeshLambertMaterial({ color: katWarna(g.kategori) }));
           /* bila ada sesi opname berjalan → warna kubus menunjukkan hasil hitung:
              hijau = cocok, merah = selisih, biru pudih = belum dihitung. */
@@ -1091,7 +1153,8 @@
           if (om !== null) mc.material.color.set(om === 1 ? '#2e9e63' : om === -1 ? '#d64545' : '#5b8def');
           mc.userData = {
             rak: r.id, level: lv, pid: g.pid, sku: g.sku, nama: g.nama,
-            varian: g.varian, qty: g.qty, gabung: g.gabung, om: om
+            varian: g.varian, qty: g.qty, gabung: g.gabung, om: om,
+            gabungLabel: g.gabungLabel || '', detail: !!detail
           };
           levelBoxes.push(mc);
           S.kub.push(mc);
@@ -1413,7 +1476,10 @@
      PANEL ISI RAK — daftar barang, bisa diketuk
      ============================================================ */
   function showRak(rakId) {
+    var ganti = (S.sel || null) !== (rakId || null);
     S.sel = rakId || null;
+    /* Rak terpilih digambar penuh — bangun ulang kalau pindah rak. */
+    if (ganti) perbaruiDetail();
     clearSorot();
     /* Label level L1..Ln hanya menyala untuk rak yang sedang dipilih.
        Semua rak sekaligus = numpuk + mahal. */
@@ -1606,6 +1672,22 @@
     var k = (window.innerWidth || 390) / (window.innerHeight || 844) < 1 ? 4.4 : 3.4;
     if (S.controls) S.controls.target.set(n.rak._x, 1.4, n.rak._z);
     S.camera.position.set(n.rak._x + k * 0.8, k, n.rak._z + k);
+    /* Rak yang difokus harus digambar PENUH. Kamera baru saja bergerak,
+       jadi hitung ulang perlu dipicu eksplisit — detailRak() membaca
+       jarak kamera, yang tidak berubah sendiri tanpa build(). */
+    S.fokus = rid;
+    perbaruiDetail();
+  }
+  /* Hitung ulang hanya kalau MODE DETAIL benar-benar berubah. Tanpa ini,
+     build() dipanggil setiap ketuk → gudang 22 rak berkedip. */
+  function perbaruiDetail() {
+    if (!S.ok || !S.D) return;
+    var sig = (S.sel || '') + '|' + (S.fokus || '');
+    if (sig === S.sigDetail) return;
+    S.sigDetail = sig;
+    try { build(); } catch (e) {
+      if (window.console && console.warn) console.warn('[GudangKu3D] detail:', e);
+    }
   }
 
   /* ---------- loop ---------- */
