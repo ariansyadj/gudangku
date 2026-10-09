@@ -1856,7 +1856,8 @@
       q.addEventListener('input', function () {
         var l = cari(q.value);
         if ($('s3dHits')) $('s3dHits').textContent = q.value.trim().length > 1 ? l.length + ' SKU' : '';
-        highlight(l);
+        /* showRak() memanggil clearSorot() — jadi panggil DULU, sorot sesudahnya.
+           Kalau highlight dulu, kotak kuning produk langsung terhapus lagi. */
         if (l.length) {
           var pos = rakDariProduk(l[0].id);
           if (pos.length) { showRak(pos[0].rak_id); focusRak(pos[0].rak_id); }
@@ -1867,6 +1868,7 @@
             if (b) b.innerHTML = '<div class="hint">SKU ini ada di daftar produk, tapi belum ada baris <i>posisi</i> — belum dipetakan ke rak mana pun.</div>';
           }
         }
+        highlight(l);
       });
     }
     var ctrls = $('s3dCtrls');

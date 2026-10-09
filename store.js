@@ -187,18 +187,24 @@ const GK = (() => {
     if (!k.ok) return { ok: false, pesan: k.pesan };
     const lvAsal = lv !== null ? lv : ((k.rincian[0] || {}).level || 1);
     const slAsal = slot !== undefined && slot !== null ? slot : ((k.rincian[0] || {}).slot || '');
-    /* masuk ke karantina di level yang sama supaya tidak menumpuk sembarangan */
-    tambahStok(produk_id, karantina_rak, lvAsal, q, slAsal);
+    /* masuk ke karantina di level yang sama supaya tidak menumpuk sembarangan —
+       TAPI dibatasi level_count karantina. Tanpa batas, stok bisa tercatat di
+       level yang tidak ada di rak itu (mis. L3 di rak 1 level) sehingga tidak
+       tampil di 3D/panel padahal ada di data. */
+    const kar = db.rak.find(x => x.id === karantina_rak);
+    const maksKar = kar ? (Number(kar.level_count) || 1) : 1;
+    const lvTujuan = Math.min(Math.max(1, Number(lvAsal) || 1), Math.max(1, maksKar));
+    tambahStok(produk_id, karantina_rak, lvTujuan, q, slAsal);
     catatMutasi(produk_id, dari_rak, TIPE.RETUR, -q, '', catatan || 'Retur masuk karantina', lvAsal, slAsal,
       rakLengkap(dari_rak).label + ' → ' + rakLengkap(karantina_rak).label);
-    catatMutasi(produk_id, karantina_rak, TIPE.RETUR, q, '', 'Masuk rak karantina', lvAsal, slAsal,
+    catatMutasi(produk_id, karantina_rak, TIPE.RETUR, q, '', 'Masuk rak karantina', lvTujuan, slAsal,
       rakLengkap(karantina_rak).label);
     const n = db.retur.filter(r => r.lokasi_id === lAsal).length + 1;
     const kode = `RTN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`;
     const r = {
       id: uid(), kode, lokasi_id: lAsal, produk_id,
       qty: q, kondisi: RETUR_KONDISI.MENUNGGU,
-      rak_asal: dari_rak, rak_karantina: karantina_rak, level: lvAsal, slot: slAsal,
+      rak_asal: dari_rak, rak_karantina: karantina_rak, level: lvTujuan, slot: slAsal,
       catatan: catatan || '', waktu: now(), oleh: db.meta.user || 'admin',
       ditutup: false, hasil_rak_id: null, decided_at: null, decided_by: null
     };
