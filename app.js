@@ -3152,20 +3152,37 @@ function prosesPindah() {
     }, 'Pindahkan');
 }
 
+/* Baris riwayat PINDAH — dipakai bersama oleh Pindah Rak & Pindah Level.
+   Dulu tiap menu menulis ke #pdRiwayat sendiri-sendiri, dan
+   renderRiwayatLevel() dipanggil belakangan sehingga MENIMPA isi #pdRiwayat.
+   Akibatnya panel berlabel "Riwayat Pindah Rak" ikut menampilkan baris
+   "Pindah Level" — user mengira ada mutasi pindah rak yang tidak pernah terjadi.
+   Sekarang satu helper + dua elemen terpisah, jadi isinya tidak bisa berbeda lagi. */
+function barisMutasiPindah(m, ikon) {
+  const p = GK.produkList().find(x => x.id === m.produk_id);
+  /* Produk yang sudah dihapus tetap punya riwayat. Dulu tampil '?' polos,
+     jadi user tidak tahu baris itu milik barang apa. */
+  const nama = p ? esc(p.nama) + (p.varian ? ' — ' + esc(p.varian) : '')
+    : `<span style="color:#f59e0b">⚠️ produk terhapus (${esc(m.produk_id || 'tanpa id')})</span>`;
+  const waktu = new Date(m.waktu).toLocaleString('id-ID',
+    { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `<div class="item">
+    <div class="item-top">
+      <div class="item-judul">${ikon} ${nama}</div>
+      <span class="badge badge-biru">${esc(m.qty)} pcs</span>
+    </div>
+    <div class="item-sub">${esc(m.tipe)} · ${esc(m.dari_label || '?')} → <b>${esc(m.ke_label || '?')}</b></div>
+    <div class="item-sub">${waktu} · ${esc(m.oleh)}</div>
+    ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
+  </div>`;
+}
+
 function renderRiwayatPindah() {
   const r = GK.riwayatPindah(12);
-  $('#pdRiwayat').innerHTML = r.length ? r.map(m => {
-    const p = GK.produkList().find(x => x.id === m.produk_id);
-    return `<div class="item">
-      <div class="item-top">
-        <div class="item-judul">${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
-        <span class="badge badge-biru">${esc(m.qty)} pcs</span>
-      </div>
-      <div class="item-sub">${esc(m.dari_label || '?')} → <b>${esc(m.ke_label || '?')}</b></div>
-      <div class="item-sub">${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${esc(m.oleh)}</div>
-      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
-    </div>`;
-  }).join('') : '<div class="empty">Belum ada riwayat pindah rak.</div>';
+  const el = $('#pdRiwayat');
+  if (!el) return;
+  el.innerHTML = r.length ? r.map(m => barisMutasiPindah(m, '↔️')).join('')
+    : '<div class="empty">Belum ada riwayat pindah rak.</div>';
 }
 
 /* ============================================================
@@ -3306,25 +3323,11 @@ function prosesPindahLevel() {
 }
 
 function renderRiwayatLevel() {
-  const r = GK.riwayatPindahLevel(10);
-  const el = document.getElementById('pdRiwayat');
+  const el = $('#lvRiwayat');
   if (!el) return;
-  // gabung dengan riwayat pindah rak
-  const rr = GK.riwayatPindah(10);
-  const semua = [...r, ...rr].sort((a, b) => new Date(b.waktu) - new Date(a.waktu)).slice(0, 12);
-  el.innerHTML = semua.length ? semua.map(m => {
-    const p = GK.produkList().find(x => x.id === m.produk_id);
-    const iko = m.tipe === 'Pindah Level' ? '🎯' : '↔️';
-    return `<div class="item">
-      <div class="item-top">
-        <div class="item-judul">${iko} ${esc(p ? p.nama : '?')}${p && p.varian ? ' — ' + esc(p.varian) : ''}</div>
-        <span class="badge badge-biru">${esc(m.qty)} pcs</span>
-      </div>
-      <div class="item-sub">${esc(m.tipe)} · ${esc(m.dari_label || '?')} → <b>${esc(m.ke_label || '?')}</b></div>
-      <div class="item-sub">${new Date(m.waktu).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${esc(m.oleh)}</div>
-      ${m.alasan ? '<div class="item-sub">📝 ' + esc(m.alasan) + '</div>' : ''}
-    </div>`;
-  }).join('') : '<div class="empty">Belum ada riwayat pindah.</div>';
+  const r = GK.riwayatPindahLevel(10);
+  el.innerHTML = r.length ? r.map(m => barisMutasiPindah(m, '🎯')).join('')
+    : '<div class="empty">Belum ada riwayat pindah level.</div>';
 }
 
 /* ============================================================

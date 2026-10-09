@@ -1875,6 +1875,19 @@ const GK = (() => {
     if (la === lt && sa === st) return { ok: false, pesan: 'Level & kotak asal sama dengan tujuan' };
     if (!q || q <= 0) return { ok: false, pesan: 'Jumlah tidak valid' };
 
+    /* Level asal & tujuan WAJIB dalam jangkauan rak. Tanpa ini barang bisa
+       ditulis di level yang tidak ada (mis. L9 di rak 5 level) → ada di data
+       tapi tidak pernah tampil di 3D/panel. pindahRak() sudah menjaga level
+       tujuan; pindahLevel harus sama. Dicek SEBELUM kurangStok() supaya tidak
+       Half-Turun kalau ternyata ditolak. */
+    const rk = db.rak.find(x => x.id === rak_id);
+    if (!rk) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    const maksLv = Number(rk.level_count) || 1;
+    if (!Number.isInteger(la) || la < 1 || la > maksLv)
+      return { ok: false, pesan: `Rak ini hanya punya level 1-${maksLv}` };
+    if (!Number.isInteger(lt) || lt < 1 || lt > maksLv)
+      return { ok: false, pesan: `Level tujuan harus di antara 1-${maksLv}` };
+
     // cek hak akses
     if (!izin('ubah', lokasiDariRak(rak_id)))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
@@ -2354,6 +2367,17 @@ const GK = (() => {
     db.rak.forEach(r => {
       if (!db.zona.some(z => z.id === r.zona_id))
         masalah.push({ jenis: 'rak_yatim', pesan: `Rak ${r.kode} menunjuk zona yang tidak ada`, data: r });
+    });
+
+    /* 6) mutasi yatim: riwayatnya menunjuk produk/rak yang SUDAH DIHAPUS.
+       Bukan kerusakan data — mutasi adalah catatan sejarah dan harus tetap
+       disimpan. Tapi kalau tidak ditandai, user melihat "?" polos di riwayat
+       lalu mengira riwayat itu rusak. Ditandai supaya jelas itu barang lama. */
+    db.mutasi.forEach(m => {
+      if (m.produk_id && !db.produk.some(p => p.id === m.produk_id))
+        masalah.push({ jenis: 'mutasi_produk_hilang', pesan: `Mutasi ${m.tipe} menunjuk produk yang sudah dihapus (${m.produk_id})`, data: m });
+      if (m.rak_id && !db.rak.some(r => r.id === m.rak_id))
+        masalah.push({ jenis: 'mutasi_rak_hilang', pesan: `Mutasi ${m.tipe} menunjuk rak yang sudah dihapus (${m.dari_label || m.rak_id})`, data: m });
     });
 
     return masalah;
