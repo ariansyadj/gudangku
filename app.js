@@ -523,9 +523,28 @@ let opnameTerpilih = null;
 
 /* posisi sistem untuk satu (rak, produk, level, kotak).
    Sumber tunggal = GK.posisiDiRak, sama dengan yang dilihat menu. */
+/* qty_sistem untuk satu produk di satu rak.
+   🔴 Dulu pakai `.find()` — kalau produk ada di L1 (6 pcs) DAN L3 (9 pcs),
+   yang terbaca cuma posisi PERTAMA. Ketik angka fisik 15 → sistem dianggap 6,
+   selisih jadi +9 padahal semuanya benar. Sekarang:
+     · level + kotak dipilih  → posisi itu saja (tidak berubah)
+     · level dipilih, kotak "" → JUMLAH semua kotak di level itu
+     · level tidak dipilih    → JUMLAH seluruh produk itu di rak tersebut
+  Catatan: `gabung` = berapa posisi yang dijumlahkan, untuk ditampilkan. */
 function opnamePosisi(rakId, pid, lv, sl) {
-  return GK.posisiDiRak(rakId).find(p =>
-    p.produk_id === pid && Number(p.level) === Number(lv || 0) && (p.slot || '') === (sl || ''));
+  const semua = GK.posisiDiRak(rakId).filter(p => p.produk_id === pid && Number(p.qty) > 0);
+  const lvAda = lv !== undefined && lv !== null && lv !== '';
+  const slAda = sl !== undefined && sl !== null && sl !== '';
+  const jumlahkan = (list, level) => list.length ? {
+    level: level, slot: '', qty: list.reduce((s, p) => s + Number(p.qty) || 0, 0), gabung: list.length
+  } : null;
+  if (lvAda && slAda) {
+    return semua.find(p => Number(p.level) === Number(lv) && (p.slot || '') === sl) || null;
+  }
+  if (lvAda) {
+    return jumlahkan(semua.filter(p => Number(p.level) === Number(lv)), Number(lv));
+  }
+  return jumlahkan(semua, 0);   /* seluruh rak */
 }
 
 /* rekaman opname untuk satu (rak, produk, level, kotak) */
@@ -4249,22 +4268,46 @@ function jalankanBandingkan() {
   const r = GK.bandingkan(lokId);
   if (!r.ok) { el.innerHTML = `<div class="empty">${esc(r.pesan)}</div>`; return; }
 
-  let html = `<div class="item" style="background:${r.beda ? '#fef3c7' : '#dcfce7'};border-color:${r.beda ? '#fcd34d' : '#86efac'}">
-    <div class="item-top">
-      <div class="item-judul">${r.beda ? '⚠️ Ada selisih' : '✅ Semua cocok'}</div>
-      <span class="badge ${r.beda ? 'badge-kuning' : 'badge-hijau'}">${r.totalDihitung} dihitung</span>
-    </div>
-    <div class="item-sub">
-      Cocok: <b>${r.cocok}</b> · Selisih: <b>${r.beda}</b><br>
-      Belum dihitung: ${r.belumDihitung} dari ${r.totalSistem} produk
-    </div>
-  </div>`;
+  /* Ringkasan. Kalau ada SKU parsial (rak belum diopname), angka selisih
+     BELUM final — tampilkan itu lebih dulu supaya petugas tidak salah
+     menganggap barang hilang padahal rak-nya belum disentuh. */
+  const kepala = r.cakupanPenuh
+    ? `<div class="item" style="background:${r.beda ? '#fef3c7' : '#dcfce7'};border-color:${r.beda ? '#fcd34d' : '#86efac'}">
+        <div class="item-top">
+          <div class="item-judul">${r.beda ? '⚠️ Ada selisih' : '✅ Semua cocok'}</div>
+          <span class="badge ${r.beda ? 'badge-kuning' : 'badge-hijau'}">${r.totalDihitung} dihitung</span>
+        </div>
+        <div class="item-sub">
+          Cocok: <b>${r.cocok}</b> · Selisih: <b>${r.beda}</b><br>
+          Cakupan: <b>${r.rakDihitung}/${r.rakTotal}</b> rak ·
+          Belum dihitung: ${r.belumDihitung} dari ${r.totalSistem} produk
+        </div>
+      </div>`
+    : `<div class="item" style="background:#e0f2fe;border-color:#7dd3fc">
+        <div class="item-top">
+          <div class="item-judul">🔄 Hitungan BELUM LENGKAP</div>
+          <span class="badge badge-biru">${r.jumlahParsial} produk parsial</span>
+        </div>
+        <div class="item-sub">
+          Cakupan opname <b>${r.rakDihitung}/${r.rakTotal}</b> rak${r.sesi ? ' · sesi ' + esc(r.sesi.kode) : ''}.<br>
+          Selisih di bawah <b>belum bisa dipastikan</b> — ada rak yang belum diopname.
+          Selesaikan opname rak yang tersisa, lalu bandingkan lagi.
+        </div>
+      </div>`;
+  let html = kepala;
 
   if (r.catatan.length) {
     html += `<div style="display:flex;justify-content:space-between;margin-top:10px">
       <button class="btn-mini" onclick="eksporSelisihBanding()">⬇ Ekspor CSV</button></div>`;
     html += r.catatan.slice(0, 60).map(c => {
-      const warna = c.selisih === 0 ? 'hijau' : (c.selisih < 0 ? 'merah' : 'kuning');
+      /* Produk parsial tidak boleh tampil seolah-olah angkanya final. */
+      const warna = c.belumLengkap ? 'biru' : (c.selisih === 0 ? 'hijau' : (c.selisih < 0 ? 'merah' : 'kuning'));
+      const badge = c.belumLengkap
+        ? `<span class="badge badge-biru">belum lengkap</span>`
+        : `<span class="badge badge-${warna}">${c.selisih > 0 ? '+' : ''}${c.selisih}</span>`;
+      const rakBelum = c.rakBelum && c.rakBelum.length
+        ? `<div class="item-sub" style="color:#0369a1">↳ belum diopname: ${c.rakBelum.map(r2 => esc(r2.label)).join(', ')}</div>`
+        : '';
       return `<div class="item">
         <div class="item-top">
           <div>
@@ -4272,9 +4315,11 @@ function jalankanBandingkan() {
             <div class="item-sub"><span class="item-sku">${esc(c.sku)}</span>
               iNOX: <b>${c.stokSistem}</b> · fisik: <b>${c.stokFisik}</b>
               ${c.tidakDiSistem ? '<span class="selisih-tag" style="color:#b45309">(tidak ada di iNOX)</span>' : ''}
+              ${c.belumLengkap ? `<span class="selisih-tag" style="color:#0369a1">sementara ${c.selisih > 0 ? '+' : ''}${c.selisih}</span>` : ''}
             </div>
+            ${rakBelum}
           </div>
-          <span class="badge badge-${warna}">${c.selisih > 0 ? '+' : ''}${c.selisih}</span>
+          ${badge}
         </div>
       </div>`;
     }).join('');

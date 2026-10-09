@@ -1236,15 +1236,39 @@ const GK = (() => {
 
   /* ============================================================
      BANDINGKAN: stok sistem (iNOX) vs hasil hitung fisik
+
+     🔴 CAKUPAN WAJIB DIPERIKSA. Data Excel dari iNOX hanya berisi
+     SKU + JUMLAH TOTAL per cabang — TIDAK ada kolom rak. Jadi angka
+     "15 pcs" tidak tahu bahwa 10-nya di A1 dan 5-nya di B1.
+
+     Dulu fisik dijumlahkan per SKU lalu langsung dikurangi dari total
+     sistem. Kalau opname baru mencakup A1 saja (10, cocok), hasilnya
+     "10 - 15 = -5 hilang" — padahal 5 pcs itu masih ada di B1 yang
+     BELUM disentuh. Petugas lalu salah memutuskan untuk tulis ulang,
+     atau bahkan mencatat barang hilang yang sebenarnya ada.
+
+     Sekarang: sebelum melaporkan selisih, cek rak mana yang punya produk
+     itu tapi belum punya item opname. Kalau masih ada → selisih
+     dilapidangkan sebagai "belum lengkap" lengkap dengan daftar raknya,
+     BUKAN sebagai angka FINAL. Angka hanya bermakna kalau cakupannya 100%.
      ============================================================ */
   function bandingkan(lokasi_id) {
     const sistem = stokSistemList(lokasi_id);
     if (!sistem.length) return { ok: false, pesan: 'Belum ada stok sistem untuk lokasi ini' };
 
-    // ambil hitungan fisik terbaru dari opname yang selesai/berjalan
-    const opnames = db.opname.filter(o => o.lokasi_id === lokasi_id);
-    const opnameIds = opnames.map(o => o.id);
+    /* 🔴 HANYA SESI TERBARU yang dipakai. Dulu semua sesi opname milik
+       lokasi ini dijumlahkan jadi satu — jadi barang yang sama dihitung
+       berulang: opname A1 (sesi 1) lalu A1+B1 (sesi 2) menghasilkan fisik
+       10 + 15 = 25 untuk stok yang hanya 15, dan selisih jadi 10 padahal
+       semuanya cocok. Sekarang satu sesi = satu hasil hitung. */
+    const sesiOpname = db.opname
+      .filter(o => o.lokasi_id === lokasi_id)
+      .slice()
+      .sort((a, b) => String(b.mulai || b.waktu || '').localeCompare(String(a.mulai || a.waktu || '')));
+    const sesiTerbaru = sesiOpname[0] || null;
+    const opnameIds = sesiTerbaru ? [sesiTerbaru.id] : [];
     const fisikMap = {};   // sku → total fisik
+    const rakDihitung = {}; /* sku → { rak_id: qty_fisik } */
     db.opname_item.filter(x => opnameIds.includes(x.opname_id)).forEach(x => {
       /*只有 rak milik lokasi ini yang boleh ikut. Data lama bisa saja punya
          item dari rak lokasi lain — kalau ikut dijumlahkan, hasil banding
@@ -1252,7 +1276,10 @@ const GK = (() => {
       if (!rakMilikLokasi(x.rak_id, lokasi_id)) return;
       const p = db.produk.find(y => y.id === x.produk_id);
       if (!p) return;
-      fisikMap[p.sku] = (fisikMap[p.sku] || 0) + Number(x.qty_fisik);
+      const q = Number(x.qty_fisik) || 0;
+      fisikMap[p.sku] = (fisikMap[p.sku] || 0) + q;
+      (rakDihitung[p.sku] || (rakDihitung[p.sku] = {}))[x.rak_id] =
+        (rakDihitung[p.sku][x.rak_id] || 0) + q;
     });
 
     const catatan = [];
@@ -1261,10 +1288,29 @@ const GK = (() => {
       skuSistem.add(s.sku.toLowerCase());
       const fisik = fisikMap[s.sku] !== undefined ? fisikMap[s.sku] : null;
       if (fisik === null) return;   // belum dihitung
+      /* Rak mana yang punya produk ini tapi BELUM ada item opname-nya?
+         Kalau masih ada, selisih belum boleh dilaporkan sebagai final. */
+      const sudah = rakDihitung[s.sku] || {};
+      const belum = [];
+      db.posisi.forEach(pos => {
+        if (Number(pos.qty) <= 0) return;
+        if (!rakMilikLokasi(pos.rak_id, lokasi_id)) return;
+        const pr = db.produk.find(y => y.id === pos.produk_id);
+        if (!pr || pr.sku !== s.sku) return;
+        if (sudah[pos.rak_id] === undefined) belum.push(pos.rak_id);
+      });
+      const belumUnik = [...new Set(belum)];
       const selisih = fisik - Number(s.stok);
       catatan.push({
         sku: s.sku, nama: s.nama, varian: s.varian,
         stokSistem: Number(s.stok), stokFisik: fisik, selisih,
+        /* belumLengkap = ada rak yang belum diopname. Selisih di atas
+           masih MUDAH berubah, jadi tidak boleh diperlakukan final. */
+        belumLengkap: belumUnik.length > 0,
+        rakBelum: belumUnik.map(rid => {
+          const r = db.rak.find(x => x.id === rid);
+          return { rak_id: rid, label: r ? rakLabel(r) : 'rak ?' };
+        }),
         ada: catatan.length
       });
     });
@@ -1275,20 +1321,41 @@ const GK = (() => {
         const p = db.produk.find(x => x.sku.toLowerCase() === sku.toLowerCase());
         catatan.push({
           sku, nama: p ? p.nama : '?', varian: p ? p.varian : '',
-          stokSistem: 0, stokFisik: fisikMap[sku], selisih: fisikMap[sku], tidakDiSistem: true
+          stokSistem: 0, stokFisik: fisikMap[sku], selisih: fisikMap[sku],
+          belumLengkap: false, rakBelum: [], tidakDiSistem: true
         });
       }
     });
 
-    const cocok = catatan.filter(x => x.selisih === 0).length;
-    const beda = catatan.filter(x => x.selisih !== 0).length;
+    const final = catatan.filter(x => !x.belumLengkap);
+    const parsial = catatan.filter(x => x.belumLengkap);
+    const cocok = final.filter(x => x.selisih === 0).length;
+    const beda = final.filter(x => x.selisih !== 0).length;
+
+    /* Cakupan = berapa rak dari lokasi ini yang sudah punya item opname */
+    const semuaRak = db.rak.filter(r => rakMilikLokasi(r.id, lokasi_id)).map(r => r.id);
+    const rakTersentuh = new Set();
+    db.opname_item.filter(x => opnameIds.includes(x.opname_id)).forEach(x => {
+      if (rakMilikLokasi(x.rak_id, lokasi_id)) rakTersentuh.add(x.rak_id);
+    });
 
     return {
       ok: true,
       totalSistem: sistem.length,
       totalDihitung: catatan.length,
       cocok, beda,
-      catatan: catatan.sort((a, b) => Math.abs(b.selisih) - Math.abs(a.selisih)),
+      /* Angka di bawah HANYA berlaku kalau cakupanPenuh (tidak ada SKU
+         parsial). Kalau belum, selisih masih bisa berubah. */
+      cakupanPenuh: parsial.length === 0,
+      jumlahParsial: parsial.length,
+      rakTotal: semuaRak.length,
+      rakDihitung: rakTersentuh.size,
+      sesi: sesiTerbaru ? { id: sesiTerbaru.id, kode: sesiTerbaru.kode, mulai: sesiTerbaru.mulai, status: sesiTerbaru.status } : null,
+      jumlahSesi: sesiOpname.length,
+      catatan: catatan.sort((a, b) => {
+        if (a.belumLengkap !== b.belumLengkap) return a.belumLengkap ? 1 : -1;
+        return Math.abs(b.selisih) - Math.abs(a.selisih);
+      }),
       belumDihitung: sistem.length - catatan.filter(x => !x.tidakDiSistem).length
     };
   }
