@@ -197,6 +197,47 @@ ok(masuk4.ok && GK.returCari(masuk4.retur.id).kondisi === 'Menunggu Cek',
 const paksa = GK.rakSetPeran(rakLain.id, 'gudang');
 ok(!paksa.ok, 'rak karantina berisi retur menunggu tidak bisa jadi rak normal');
 
+/* ================= 11. level tujuan dibatasi level_count rak karantina =================
+   Retur dari L3 ke rak karantina yang cuma punya 1 level TIDAK boleh menulis
+   stok di L3 — kalau iya, stok ada di data tapi tidak pernah tampil di 3D/panel. */
+const kar1 = GK.rakTambah(zA.id, 'K1', 'Karantina 1 Level', 1);
+GK.rakSetPeran(kar1.id, 'retur');
+const rak4 = GK.rakTambah(zA.id, 'N4', 'Rak 4 Level', 4);
+GK.tambahStok(p1.id, rak4.id, 3, 7);                 /* p1 ada di L3 rak 4 level */
+const m11 = GK.returMasuk(p1.id, rak4.id, kar1.id, 2, 'dari L3', 3);
+ok(m11.ok, 'retur dari L3 ke karantina 1-level diterima');
+
+const posKar1 = GK.posisiDiRak(kar1.id).filter(p => p.produk_id === p1.id);
+ok(posKar1.length === 1 && Number(posKar1[0].level) === 1,
+  'stok karantinanya DITARIK ke L1 (bukan L3) — ' + JSON.stringify(posKar1.map(x => x.level)));
+ok(posKar1.length && Number(posKar1[0].qty) === 2, 'jumlah utuh 2 pcs');
+ok(m11.retur && Number(m11.retur.level) === 1, 'retur.level ikut LV TUJUAN (1), bukan asal (3)');
+
+/* mutasi karantina harus mencatat level tujuan, supaya riwayat tidak menyesatkan */
+const mut = GK.mutasiList().filter(x => x.rak_id === kar1.id &&
+  x.tipe === 'Retur' && Number(x.qty) > 0).pop();
+ok(mut && Number(mut.level) === 1, 'mutasi "Masuk rak karantina" mencatat level tujuan (1)');
+
+/* karantina 2 level: L4 -> L2, dan L1 tetap L1 */
+const kar2 = GK.rakTambah(zA.id, 'K2', 'Karantina 2 Level', 2);
+GK.rakSetPeran(kar2.id, 'retur');
+const m12 = GK.returMasuk(p2.id, rakNormal.id, kar2.id, 5, 'dari L2', 2);
+ok(m12.ok && m12.retur && Number(m12.retur.level) === 2,
+  'karantina 2-level: retur dari L2 tetap L2 (tidak dipaksa turun)');
+const m13 = GK.returMasuk(p1.id, rak4.id, kar2.id, 1, 'dari L3', 3);
+ok(m13.ok && m13.retur && Number(m13.retur.level) === 2,
+  'karantina 2-level: retur dari L3 dijepit ke L2');
+
+/* semua level hasil retur harus <= level_count raknya (invarian umum) */
+const Violasi = [kar1.id, kar2.id].some(rid => {
+  const maks = Number((GK.rakList().find(r => r.id === rid) || {}).level_count) || 1;
+  return GK.posisiDiRak(rid).some(p => Number(p.level) < 1 || Number(p.level) > maks);
+});
+ok(!Violasi, 'tidak ada stok retur di level di luar jangkauan raknya');
+
+console.log(LOG.join('\n'));
+if (errs.length) { console.log('\n\u274c GAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
+console.log('\n\u2705 SEMUA UJI LULUS');
 console.log(LOG.join('\n'));
 if (errs.length) { console.log('\n\u274c GAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
 console.log('\n\u2705 SEMUA UJI LULUS');
