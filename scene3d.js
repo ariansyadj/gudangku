@@ -58,7 +58,7 @@
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], hitKub: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
-    sel: null, fokus: null, sigDetail: '', terbang: null, cariPid: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
+    sel: null, fokus: null, sigDetail: '', terbang: null, cariPid: null, bukaLv: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -420,9 +420,16 @@
      Alasannya: dari 22 m satu kubus 0,9 cm hanya 0,2 piksel. Menambah
      ribuan mesh di sana memperlambat tanpa menambah informasi.
      ============================================================ */
+  /* LEVEL yang sedang dibuka (hasil pencarian). Beda dari detailRak():
+     yang ini hanya satu level, bukan seluruh rak — supaya user langsung
+     tahu barangnya ada di level berapa, bukan cuma "di rak ini". */
+  function levelDibuka(rakId, lv) {
+    return !!(S.bukaLv && S.bukaLv.rak === rakId && S.bukaLv.lv === lv);
+  }
   function detailRak(rakId) {
     if (S.sel && rakId === S.sel) return true;
     if (S.fokus && rakId === S.fokus) return true;
+    if (S.bukaLv && S.bukaLv.rak === rakId) return true;
     /* Kamera dekat → readi, jadi rak di bawahnya juga digambar penuh. */
     if (S.camera && S.D && S.D.rak) {
       var r = S.D.rak.filter(function (x) { return x.id === rakId; })[0];
@@ -1090,7 +1097,7 @@
         });
         var gl = Object.keys(groups).map(function (k) { return groups[k]; })
           .sort(function (a, b) { return b.qty - a.qty; });
-        var MAKS = detailRak(r.id) ? 999999 : MAKS_RINGKAS;
+        var MAKS = (detailRak(r.id) || levelDibuka(r.id, lv)) ? 999999 : MAKS_RINGKAS;
         if (gl.length > MAKS) {
           /* Gabungkan sisa ke kotak TERAKHIR yang ada. Dulu `splice(MAKS-1)`
              menghapus 8 elemen terakhir termasuk kotak terakhir itu sendiri,
@@ -1346,6 +1353,16 @@
   function clearSorot() {
     (S.garis || []).forEach(lepas);
     S.garis = [];
+    (S.pancaran || []).forEach(lepas);
+    S.pancaran = [];
+    /* Kubus yang diredupkan harus dikembalikan lagi — kalau tidak,
+       setelah mengetik di kolom cari rak yang tadinya würstupid gelap
+       dan tidak pernah kembali normal sampai halaman dimuat ulang. */
+    if (S.kub) S.kub.forEach(function (m) {
+      var mt = m && m.material;
+      if (mt && mt.transparent === true && mt.opacity < 1) { mt.opacity = 1; }
+      if (mt && mt.emissive && typeof mt.emissive.set === 'function') mt.emissive.set('#000000');
+    });
     S.selKub = null;
     var b = $('s3dBody');
     if (b && b.querySelectorAll) b.querySelectorAll('.brg.aktif').forEach(function (e) { e.classList.remove('aktif'); });
@@ -1393,6 +1410,61 @@
     parent.add(punya(g));
     (S.garis = S.garis || []).push(g);
     return g;
+  }
+  /* ============================================================
+     SOROT SPESIFIK — bikin jelas WHICH box yang sedang dicari.
+
+     Sorot lama cuma membuat kotak kawat kuning di sekeliling kubus.
+     itu belum cukup kalau rak itu bercabang: dari kamera jauh, 20 kubus
+    sama-sama punya kawat kuning dan user tidak tahu mana yang
+     benar-benar ia cari.
+
+     Ditambah tiga hal:
+       · PANCAR  — kolom cahaya tegak di atas kubus. Terlihat dari mana saja,
+                   bahkan ketika kubusnya kecil.
+       · LABEL   — SKU + jumlah, melayang tepat di atas barang.
+       · REDUP   — kubus lain di level yang sama diredupkan, jadi mata
+                   langsung jatuh ke satu barang yang dicari.
+     ============================================================ */
+  function sorotSpesifik(mesh) {
+    var parent = mesh.parent;
+    if (!parent) return null;
+    /* kawat kuning (sorot yang sudah ada) */
+    sorot(mesh, '#ffcf33');
+    var gx = mesh.position.x, gy = mesh.position.y, gz = mesh.position.z;
+    var w = Math.max(0.02, mesh.scale.x), d = Math.max(0.02, mesh.scale.z);
+    /* PANCAR: kolom cahaya, sengaja dibuat lebih tinggi dari level di atasnya
+       supaya tetap terlihat walau barangnya tertutup papan rak. */
+    var pancar = box(Math.max(0.03, w * 0.5), 1.05, Math.max(0.03, d * 0.5), null,
+      gx, gy + 0.55, gz, basic('#ffd24a', { transparent: true, opacity: 0.35, depthWrite: false }));
+    pancar.castShadow = false; pancar.receiveShadow = false;
+    parent.add(punya(pancar));
+    /* LABEL: SKU + qty melayang di atas pancar */
+    var ud = mesh.userData || {};
+    var lb = label(ud.sku + '  x' + ud.qty, 300, 84, 0.46,
+      '#3a2600', 'rgba(255,224,130,.96)', '#e0a800');
+    lb.position.set(gx, gy + 1.18, gz);
+    parent.add(punya(lb));
+    (S.pancaran = S.pancaran || []).push(pancar, lb);
+    redupkanLain(mesh);
+    return mesh;
+  }
+  /* Redupkan semua kubus lain pada rak+level yang sama supaya satu barang
+     benar-benar menonjol. Mesh/material tiap kubus dibuat sendiri di build(),
+     jadi aman diubah tanpa mengganggu kubus lain. */
+  function redupkanLain(terpilih) {
+    var rakId = terpilih.userData && terpilih.userData.rak;
+    var lv = terpilih.userData && terpilih.userData.level;
+    if (!S.kub) return;
+    S.kub.forEach(function (m) {
+      if (m === terpilih || !m.userData) return;
+      if (m.userData.rak !== rakId || m.userData.level !== lv) return;
+      var mat = m.material;
+      if (!mat) return;
+      if (mat.transparent !== true) { mat.transparent = true; }
+      if (mat.opacity === undefined || mat.opacity > 0.30) mat.opacity = 0.30;
+      if (mat.emissive && typeof mat.emissive.set === 'function') mat.emissive.set('#202020');
+    });
   }
   /* sorot semua kubus satu produk di dalam rak */
   function sorotProduk(rakId, pid, warna) {
@@ -1615,7 +1687,7 @@
     });
     return out;
   }
-  function highlight(list) {
+  function highlight(list, cariAktif) {
     S.hit.forEach(lepas);
     S.hit = [];
     (S.hitKub || []).forEach(lepas);
@@ -1633,7 +1705,10 @@
       S.kub.forEach(function (m) {
         if (!m.userData || m.userData.pid == null) return;
         if (pidSet[m.userData.pid]) {
-          var g = sorot(m, '#ffcf33');
+          /* Highlight dari PENCARIAN (cari/scan) memakai sorot spesifik:
+             pancar + label + redupkan sibling. Highlight dari ketukan
+             rak tetap kawat biasa — tidak perlu seawet itu. */
+          var g = cariAktif ? sorotSpesifik(m) : sorot(m, '#ffcf33');
           if (g) S.hitKub.push(g);
         }
       });
@@ -1757,7 +1832,8 @@
      build() dipanggil setiap ketuk → gudang 22 rak berkedip. */
   function perbaruiDetail() {
     if (!S.ok || !S.D) return;
-    var sig = (S.sel || '') + '|' + (S.fokus || '');
+    var sig = (S.sel || '') + '|' + (S.fokus || '') + '|' +
+      (S.bukaLv ? S.bukaLv.rak + '@' + S.bukaLv.lv : '');
     if (sig === S.sigDetail) return;
     S.sigDetail = sig;
     try { build(); } catch (e) {
@@ -1967,6 +2043,21 @@
     }
     hud();
     S.ok = true;
+    /* 🔴 SOROTAN HARUS HIDUP SETELAH BUILD ULANG.
+       Setiap GK.save() (dari menu, scanner, atau tab lain) memicu
+       sinkronSegera() -> perbarui() -> build(), dan build() membuat ulang
+       semua mesh rak. Tanpa langkah ini, pancar + label + redupkan yang
+       baru saja dibuat untuk hasil pencarian HANGUS diam-diam — user
+       mengetik SKU, lalu barangnya tiba-tiba tidak lagi disorot tanpa
+       ada yang berubah di layar. */
+    if (S.cariPid) {
+      try {
+        var pDicari = (S.D.produk || []).filter(function (x) { return x.id === S.cariPid; })[0];
+        if (pDicari) highlight([pDicari], true);
+      } catch (e) {
+        if (window.console && console.warn) console.warn('[GudangKu3D] sorot ulang:', e);
+      }
+    }
     var boot = $('s3dBoot');
     if (boot) boot.className = 'hide';
     if ($('s3dPanel')) $('s3dPanel').classList.add('siang');
@@ -2074,6 +2165,15 @@
             showRak(pos[0].rak_id);
             if (pidBaru !== S.cariPid) {
               S.cariPid = pidBaru;
+              /* BUKA LEVEL-nya lebih dulu. Barang hasil cari bisa saja
+                 tersembunyi di dalam kotak "Lainnya" — produk ke-9 dan
+                 seterusnya memang tidak punya kubus sendiri saat rak
+                 masih ringkas. Tanpa langkah ini kamera akan terbang ke
+                 rak, lalu tidak ada yang bisa disorot.
+                 Build dulu, baru terbang: fokusProduk() butuh kubusnya
+                 sudah ada. */
+              S.bukaLv = { rak: pos[0].rak_id, lv: pos[0].level };
+              perbaruiDetail();
               /* Terbang ke KUBUS barangnya, bukan ke rak. Kamera tidak
                  lompat — ia meluncur dari posisi sekarang. */
               if (!fokusProduk(pidBaru, DUR_ZOOM)) focusRak(pos[0].rak_id);
@@ -2086,7 +2186,7 @@
             if (b) b.innerHTML = '<div class="hint">SKU ini ada di daftar produk, tapi belum ada baris <i>posisi</i> — belum dipetakan ke rak mana pun.</div>';
           }
         }
-        highlight(l);
+        highlight(l, true);
       });
     }
     var ctrls = $('s3dCtrls');
@@ -2095,7 +2195,7 @@
         var b = e.target.closest ? e.target.closest('button') : null;
         if (!b) return;
         var a = b.dataset.act;
-        if (a === 'reset') { fitCam(); showRak(null); highlight([]); S.cariPid = null; }
+        if (a === 'reset') { fitCam(); showRak(null); highlight([]); S.cariPid = null; S.bukaLv = null; perbaruiDetail(); }
         if (a === 'top') { S.camera.position.set(0.1, Math.max(totalW, totalD) * 1.6, 0.01); if (S.controls) S.controls.target.set(0, 0, 0); }
         if (a === 'iso') { fitCam(); }
         if (a === 'isi') {

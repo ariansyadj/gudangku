@@ -574,12 +574,24 @@ if (!fatal) {
   const kids0 = (S3.bangunUlang(), anakScene());   /* rebuild hangat: buang sisa sementara */
   const pick0 = proxyPick();
   const punya0 = S.punya.length;
-  S3.bangunUlang(); S3.bangunUlang(); S3.bangunUlang();
+  /* 🔴 KONTRAK BERUBAH (disengaja): highlight sekarang SELAMAT dari build().
+     Yang tetap dijaga adalah maksud aslinya — rebuild tidak boleh
+     MENUMPUKkan mesh highlight yang menggantung. Count harus stabil,
+     bukan nol. */
+  const hitAwalRebuild = S.hit.length, garisAwalRebuild = S.garis.length;
+  const anakSebelumRebuild = anakScene();
+  S3.bangunUlang();
+  S3.bangunUlang(); S3.bangunUlang();
   ok(anakScene() === kids0, 'scene tidak menumpuk setelah 3x rebuild (' + kids0 + ' -> ' + anakScene() + ')');
   ok(proxyPick() === pick0, 'proxy pick tidak duplikat (' + pick0 + ' -> ' + proxyPick() + ')');
   ok(proxyPick() === Object.keys(S.rak).length, 'jumlah proxy pick = jumlah rak (' + proxyPick() + '/' + Object.keys(S.rak).length + ')');
   ok(S.punya.length === punya0, 'daftar S.punya stabil (' + punya0 + ' -> ' + S.punya.length + ')');
-  ok(S.hit.length === 0 && S.garis.length === 0, 'kerangka biru & garis kawat lama ikut dibuang');
+  ok(S.hit.length === hitAwalRebuild && S.garis.length === garisAwalRebuild,
+    'highlight stabil, tidak menumpuk setelah 3x rebuild (' + hitAwalRebuild + '/' + garisAwalRebuild +
+    ' -> ' + S.hit.length + '/' + S.garis.length + ')');
+  ok(anakScene() === anakSebelumRebuild,
+    'jumlah anak scene tidak bertambah setelah 3x rebuild — tidak ada mesh highlight yatim (' +
+    anakSebelumRebuild + ' -> ' + anakScene() + ')');
 
   /* kerangka biru (cari SKU) harus tepat di rak yangHolding SKU itu, lalu hilang saat rebuild */
   const cari = els.s3dCari;
@@ -593,8 +605,31 @@ if (!fatal) {
     const H = S.rak[rakIni ? rakIni.id : ''];
     ok(H && Math.abs(biru.scale.y - (H.H + 0.12)) < 1e-6, 'tinggi kerangka = tinggi rak (' + biru.scale.y.toFixed(2) + ' vs ' + (H ? H.H + 0.12 : '-') + ')');
   }
+  /* 🔴 KONTRAK BERUBA ( disengaja).
+     Dulu: "kerangka biru hilang setelah rebuild" — highlight ikut lenyap.
+     Sekarang: build() DIPASANG ULANG highlight yang sedang aktif, karena
+     setiap GK.save() memicu build() dan tanpa itu hasil pencarian hilang
+     sendiri tanpa ada yang berubah di layar.
+
+     Assertion diganti, bukan dilonggarkan: yang dijaga sekarang justru
+     LEBIH ketat — highlight harus dibangun ULANG di posisi yang BENAR,
+     bukan sekadar "tidak ada", dan tidak boleh menumpuk tiap rebuild. */
+  const biruSebelum = S.hit.length;
   S3.bangunUlang();
-  ok(S.hit.length === 0, 'kerangka biru hilang setelah rebuild (tidak "lari" di posisi lama)');
+  ok(S.hit.length === biruSebelum, 'highlight dibangkitkan ulang, bukan menggandakan (' + biruSebelum + ' -> ' + S.hit.length + ')');
+  const biruBaru = S.hit[0];
+  ok(!!biruBaru, 'highlight masih ada setelah rebuild');
+  if (biruBaru) {
+    const rakUlang = S.D.rak.filter((r) => Math.abs(r._x - biruBaru.position.x) < 1e-6 && Math.abs(r._z - biruBaru.position.z) < 1e-6)[0];
+    const rakAsli = S.D.rak.filter((r) => Math.abs(r._x - biru.position.x) < 1e-6 && Math.abs(r._z - biru.position.z) < 1e-6)[0];
+    ok(!!rakUlang && !!rakAsli && rakUlang.id === rakAsli.id,
+      'highlight rebuild berada di rak yang SAMA — bukan mesh yatim di posisi lama');
+  }
+  const hit1 = S.hit.length, garis1 = S.garis.length, pancar1 = (S.pancaran || []).length;
+  S3.bangunUlang(); S3.bangunUlang();
+  ok(S.hit.length === hit1 && S.garis.length === garis1 && (S.pancaran || []).length === pancar1,
+    '3x rebuild tidak menumpuk highlight (' + hit1 + '/' + garis1 + '/' + pancar1 +
+    ' -> ' + S.hit.length + '/' + S.garis.length + '/' + (S.pancaran || []).length + ')');
 
   /* ---------- tombol aksi rak (operasi dari 3D) ---------- */
   /* rebuild di atas mengosongkan panel → pilih rak lagi dulu */

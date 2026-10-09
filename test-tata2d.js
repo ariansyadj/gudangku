@@ -135,7 +135,7 @@ ok(/var dKub = Math\.min\(dalam, \(dalam \/ nBar\) \* 0\.82\);/.test(src),
 /* 9. BATAS 8 benar-benarbukan conditional oleh mode detail.
    Kembalikan ke MAKS_RINGKAS polos harus ketahuan — kalau tidak, detail on
    demand hanya jadi hiasan dan rak terpilih tetap digabung. */
-ok(/var MAKS = detailRak\(r\.id\) \? \d+ : MAKS_RINGKAS;/.test(src),
+ok(/var MAKS = \(detailRak\(r\.id\) \|\| levelDibuka\(r\.id, lv\)\) \? \d+ : MAKS_RINGKAS;/.test(src),
   'batas gabungan bergantung pada mode detail (rak terpilih tanpa batas)');
 const blokMaks = src.slice(src.indexOf('var MAKS = '), src.indexOf('var MAKS = ') + 60);
 ok(/detailRak/.test(blokMaks), 'perhitungan MAKS benar-benar memanggil detailRak()');

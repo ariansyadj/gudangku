@@ -30,9 +30,14 @@ function potongBlokGabung() {
   /* Bentuk blok berubah sejak detail-on-demand: `var MAKS = 8;` menjadi
      `var MAKS = detailRak(r.id) ? 999999 : MAKS_RINGKAS;`. Cari keduanya,
      kalau tidak ketemu test akan salah gagal bukan menguji apa pun. */
-  let awal = src.indexOf('var MAKS = detailRak(');
-  if (awal < 0) awal = src.indexOf('var MAKS = 8;');
-  if (awal < 0) throw new Error('blok MAKS tidak ditemukan di scene3d.js');
+  /* Mencoba semua bentuk yang pernah dipakai. Kalau tidak ketemu, test
+     harus GAGAL dengan pesan jelas — bukan melempar exception yang membuat
+     file mati sebelum assertion lain tercetak (mutation check hanya melihat
+     '0 FAIL' lalu mengira tesnya lolos). */
+  let awal = -1;
+  ['var MAKS = (detailRak(', 'var MAKS = detailRak(', 'var MAKS = 8;', 'var MAKS = ']
+    .some(function (pat) { awal = src.indexOf(pat); return awal >= 0; });
+  if (awal < 0) throw new Error('blok MAKS tidak ditemukan sama sekali di scene3d.js — tes ini tidak bisa menguji apa pun');
   /* Dua bentuk yang mungkin muncul di sini:
      - versi benar  : berakhir dengan `gl = sisakan;` lalu penutup blok if
      - versi bermasalah (splice): tidak punya baris itu sama sekali
@@ -58,14 +63,16 @@ const blok = potongBlokGabung();
    ini tak terlihat dulu. */
 /* Mode RINGKAS (rak jauh). Mode detail sudah meng-set MAKS jauh lebih besar
    sehingga blok ini tidak dijalankan sama sekali — lihat 5b. */
+/* Mode RINGKAS (rak jauh) & mode detail. Level yang dibuka oleh pencarian
+   juga ikut membuka rak — makanya blok MAKS memanggil dua fungsi. */
 function gabung(jumlahProduk, detail) {
   const gl = [];
   for (let i = 1; i <= jumlahProduk; i++) gl.push({ pid: 'P' + i, sku: 'SKU-' + i, qty: 10 + i });
   const fakeR = { id: 'RAK1' };
   try {
-    const fn = new Function('gl', 'r', 'detailRak', 'MAKS_RINGKAS',
+    const fn = new Function('gl', 'r', 'detailRak', 'levelDibuka', 'lv', 'MAKS_RINGKAS',
       blok + '\nreturn gl;');
-    return { gl: fn(gl, fakeR, () => !!detail, 8), galat: null };
+    return { gl: fn(gl, fakeR, () => !!detail, () => false, 1, 8), galat: null };
   } catch (e) {
     return { gl: null, galat: e };
   }
@@ -119,7 +126,7 @@ if (kotakGabung) {
 });
 
 /* 5. Kontrak batas: rak jauh = 8, rak detail = tanpa batas */
-ok(/var MAKS = detailRak\(r\.id\) \? \d+ : MAKS_RINGKAS;/.test(src),
+ok(/var MAKS = \(detailRak\(r\.id\) \|\| levelDibuka\(r\.id, lv\)\) \? \d+ : MAKS_RINGKAS;/.test(src),
   'batas MAKS ditentukan mode detail (rak jauh = MAKS_RINGKAS)');
 ok(/var MAKS_RINGKAS = 8;/.test(src), 'MAKS_RINGKAS = 8 untuk rak jauh');
 
