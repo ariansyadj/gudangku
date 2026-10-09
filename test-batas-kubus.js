@@ -20,7 +20,7 @@ const errs = [];
 function ok(c, m) { LOG.push((c ? '  OK  ' : ' FAIL ') + m); if (!c) errs.push(m); return c; }
 
 /* ---- Fungsi murni yang diuji: logika gabungan kotak, disalin PERSIS dari
-   scene3d.js lalu dibaca balik dari sumber untuk memastikan tidak是说谎. */
+   scene3d.js lalu dibaca balik dari sumber untuk memastikan menguji kode yang benar-benar berjalan. */
 const src = fs.readFileSync(path.join(DIR, 'scene3d.js'), 'utf8');
 
 /* Potong blok gabungan-kotak dari scene3d.js lalu jalankan apa adanya.
