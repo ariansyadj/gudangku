@@ -58,7 +58,7 @@
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], hitKub: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
-    sel: null, fokus: null, sigDetail: '', pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
+    sel: null, fokus: null, sigDetail: '', terbang: null, cariPid: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -275,6 +275,11 @@
       S.controls.minDistance = 3;
       S.controls.maxDistance = 90;
       S.controls.maxPolarAngle = Math.PI * 0.492;
+      /* User ambil alih kamera saat sedang terbang = batalkan perjalanan.
+         Kalau tidak, gerakan tidak sinkron antara gesture dan kamera berebut. */
+      if (typeof S.controls.addEventListener === 'function') {
+        S.controls.addEventListener('start', function () { berhentiTerbang(); });
+      }
     } catch (e) { S.controls = null; }
 
     BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -1382,6 +1387,9 @@
       mesh.position.x, mesh.position.y, mesh.position.z,
       basic(warna || '#00c2ff', { wireframe: true, transparent: true, opacity: 1 }));
     g.castShadow = false; g.receiveShadow = false;
+    /* Simpan skala asal supaya denyut di frame() hanya mengubah proporsi,
+       bukan Menumpuk tiap frame. */
+    g.userData.skalaDasar = 1;
     parent.add(punya(g));
     (S.garis = S.garis || []).push(g);
     return g;
@@ -1666,9 +1674,76 @@
     S.camera.position.set(cx + lebar * 0.16 * k, hs * 1.6 + lebar * 0.26 * k + 2.6, cz + jauh);
     if (S.controls) S.controls.target.set(cx, hs * 0.45 + 0.45, cz);
   }
+  /* ============================================================
+     ZOOM SEAMLESS — kamera BERTERBANG ke barang, bukan lompat.
+     Dulu hasil cari/scan melompat langsung: showRak() + focusRak()
+     mengubah posisi kamera seketika. Dari sudut pandang user itu
+     terasa seperti fault kamera (scene ikut bergeser karena controls
+     ikut reposisi), dan terutama di HP terasa tidak mulus.
+
+     Di sini posisi kamera diinterpolasi tiap frame dengan
+     ease-in-out cubic: mulai pelan -> cepat di tengah -> melambat
+     sampai target. Terlihat seperti zoom video, bukan cut.
+     ============================================================ */
+  var DUR_ZOOM = 820;              /* ms; cukup supaya terasa meluncur */
+  function easeInOutCubic(t) {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+  function v3(x, y, z) {
+    if (THREE.Vector3) return new THREE.Vector3(x, y, z);
+    return { x: x, y: y, z: z };
+  }
+  function salinVektor(src) {
+    if (src && typeof src.clone === 'function') return src.clone();
+    return v3(src ? src.x : 0, src ? src.y : 0, src ? src.z : 0);
+  }
+  /* Pengguna yang minta gerak diminimalkan tetap dapat hasil akhir
+     yang sama, tanpa perjalanan kamera. */
+  function gerakTipis() {
+    try {
+      return typeof matchMedia === 'function' &&
+        matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (e) { return false; }
+  }
+  function terbangKe(px, py, pz, tx, ty, tz, ms) {
+    if (!S.camera || !S.controls) return false;
+    if (!ms || ms <= 0 || gerakTipis()) {
+      S.camera.position.set(px, py, pz);
+      S.controls.target.set(tx, ty, tz);
+      S.terbang = null;
+      return false;
+    }
+    S.terbang = {
+      t0: performance.now(), dur: ms,
+      p0: salinVektor(S.camera.position), p1: v3(px, py, pz),
+      q0: salinVektor(S.controls.target), q1: v3(tx, ty, tz)
+    };
+    /* controls dimatikan selama terbang supaya tidak melawan
+       setting posisi per frame. */
+    S.controls.enabled = false;
+    return true;
+  }
+  function berhentiTerbang() {
+    S.terbang = null;
+    if (S.controls) S.controls.enabled = true;
+  }
+  /* Terbang ke KUBUS PRODUK yang dicari (bukan cuma ke rak) — inilah
+     yang bikin user langsung tahu "oh, ini barangnya". */
+  function fokusProduk(pid, ms) {
+    var kub = (S.kub || []).filter(function (m) {
+      return m.userData && m.userData.pid === pid;
+    });
+    if (!kub.length || !S.camera) return false;
+    var v = posisiDunia(kub[0]);
+    var d = 2.6;
+    return terbangKe(v.x + d * 0.5, v.y + d * 0.55, v.z + d, v.x, v.y, v.z, ms);
+  }
   function focusRak(rid) {
     var n = S.rak[rid];
     if (!n || !S.camera) return;
+    /* Dipanggil dari ketukan (sengaja) — berhenti dulu kalau sedang
+       terbang, lalu lompat. Ketukan = perintah, harus responsif. */
+    berhentiTerbang();
     var k = (window.innerWidth || 390) / (window.innerHeight || 844) < 1 ? 4.4 : 3.4;
     if (S.controls) S.controls.target.set(n.rak._x, 1.4, n.rak._z);
     S.camera.position.set(n.rak._x + k * 0.8, k, n.rak._z + k);
@@ -1746,11 +1821,31 @@
     var dt = Math.min(0.25, (now - S.last) / 1000 || 0.016);
     S.last = now; S.lastT = now;
     if (!S.frmT0) S.frmT0 = now;
+    if (S.terbang) {
+      var t = (now - S.terbang.t0) / S.terbang.dur;
+      if (t >= 1) t = 1;
+      var e = easeInOutCubic(t);
+      S.camera.position.lerpVectors(S.terbang.p0, S.terbang.p1, e);
+      S.controls.target.lerpVectors(S.terbang.q0, S.terbang.q1, e);
+      if (t >= 1) berhentiTerbang();
+    }
     if (S.controls) S.controls.update(dt);
     if (S.awan) S.awan.rotation.y += dt * 0.006;
     if (S.hit.length) {
       var k = 1 + Math.sin(now / 220) * 0.025;
       S.hit.forEach(function (h) { h.scale.x = (RX + 0.12) * k; h.scale.z = (RZ + 0.12) * k; });
+    }
+    /* Kubus produk hasil cari ikut denyut — kalau tidak, kamera sudah
+       berhenti tepat di atas barang tapi tidak ada yang bergerak lagi,
+       user sempat berpikir zoom-nya tidak sampai. */
+    if (S.hitKub && S.hitKub.length) {
+      var k2 = 1 + Math.sin(now / 200) * 0.07;
+      S.hitKub.forEach(function (h) {
+        if (h.userData && h.userData.skalaDasar) {
+          var s0 = h.userData.skalaDasar;
+          h.scale.set(s0 * k2, s0, s0 * k2);
+        }
+      });
     }
     S.renderer.render(S.scene, S.camera);
     monitorFrame(now);
@@ -1945,7 +2040,8 @@
     bentrok: function (a, b) { return rakBentrok(a, b); },
     /* untuk uji headless */
     _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui,
-    _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata, _keputusanPapan: keputusanPapan
+    _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata, _keputusanPapan: keputusanPapan,
+    _frame: frame, _terbangKe: terbangKe, _fokusProduk: fokusProduk, _berhentiTerbang: berhentiTerbang, _ease: easeInOutCubic
   };
   window.Scene3D = API;
 
@@ -1970,7 +2066,19 @@
            Kalau highlight dulu, kotak kuning produk langsung terhapus lagi. */
         if (l.length) {
           var pos = rakDariProduk(l[0].id);
-          if (pos.length) { showRak(pos[0].rak_id); focusRak(pos[0].rak_id); }
+          /* Guard: jangan mulai ulang perjalanan yang sama. Tanpa ini setiap
+             huruf yang diketik mengulang perjalanan kamera dari nol dan
+             geraknya bergetar, bukan mulus. */
+          var pidBaru = pos.length ? l[0].id : null;
+          if (pos.length) {
+            showRak(pos[0].rak_id);
+            if (pidBaru !== S.cariPid) {
+              S.cariPid = pidBaru;
+              /* Terbang ke KUBUS barangnya, bukan ke rak. Kamera tidak
+                 lompat — ia meluncur dari posisi sekarang. */
+              if (!fokusProduk(pidBaru, DUR_ZOOM)) focusRak(pos[0].rak_id);
+            }
+          }
           else {
             var t = $('s3dTitle'), g = $('s3dTag'), b = $('s3dBody');
             if (t) t.textContent = l[0].sku + ' · ' + l[0].nama;
@@ -1987,7 +2095,7 @@
         var b = e.target.closest ? e.target.closest('button') : null;
         if (!b) return;
         var a = b.dataset.act;
-        if (a === 'reset') { fitCam(); showRak(null); highlight([]); }
+        if (a === 'reset') { fitCam(); showRak(null); highlight([]); S.cariPid = null; }
         if (a === 'top') { S.camera.position.set(0.1, Math.max(totalW, totalD) * 1.6, 0.01); if (S.controls) S.controls.target.set(0, 0, 0); }
         if (a === 'iso') { fitCam(); }
         if (a === 'isi') {
