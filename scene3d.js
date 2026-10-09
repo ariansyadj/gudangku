@@ -56,7 +56,7 @@
   var S = {
     ok: false, gagal: null, aktif: false, running: false,
     renderer: null, scene: null, camera: null, controls: null, root: null,
-    D: null, rak: {}, pick: [], hit: [], kub: [], garis: [], punya: [],
+    D: null, rak: {}, pick: [], hit: [], hitKub: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
     sel: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
@@ -1527,9 +1527,26 @@
   function highlight(list) {
     S.hit.forEach(lepas);
     S.hit = [];
+    (S.hitKub || []).forEach(lepas);
+    S.hitKub = [];
     if (!list || !list.length) return;
     var rakIds = {};
-    list.forEach(function (p) { rakDariProduk(p.id).forEach(function (x) { rakIds[x.rak_id] = 1; }); });
+    var pidSet = {};
+    list.forEach(function (p) {
+      pidSet[p.id] = 1;
+      rakDariProduk(p.id).forEach(function (x) { rakIds[x.rak_id] = 1; });
+    });
+    /* Sorot juga KUBUS PRODUK-nya (bukan cuma kotak rak), warna kuning
+       supaya beda dari kotak rak biru dan gampang terlihat saat scan. */
+    if (S.kub) {
+      S.kub.forEach(function (m) {
+        if (!m.userData || m.userData.pid == null) return;
+        if (pidSet[m.userData.pid]) {
+          var g = sorot(m, '#ffcf33');
+          if (g) S.hitKub.push(g);
+        }
+      });
+    }
     Object.keys(rakIds).forEach(function (rid) {
       var n = S.rak[rid];
       if (!n) return;

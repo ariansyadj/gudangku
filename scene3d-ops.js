@@ -541,8 +541,9 @@
   }
 
   /* <select id="s3dXLv"> untuk modal Keluar 3D — hanya level yang berisi barang tsb */
-  function selectLevelKeluar3D(rakId, pid) {
-    return '<select id="s3dXLv">' + opsiLevelKeluar3D(rakId, pid) + '</select>';
+  function selectLevelKeluar3D(rakId, pid, idSel) {
+    var id = idSel || 's3dXLv';
+    return '<select id="' + id + '">' + opsiLevelKeluar3D(rakId, pid) + '</select>';
   }
 
   /* <option> level untuk modal Keluar 3D — hanya level yang berisi barang tsb */
@@ -897,7 +898,7 @@
       var awal = (pil && pil.pid) || (S().pilih && S().pilih.pid) || '';
       var baris = {
         id: 's3dRLv', label: 'Level asal (wajib)',
-        html: selectLevelKeluar3D(rakId, awal)
+        html: selectLevelKeluar3D(rakId, awal, 's3dRLv')
       };
       form('Catat retur masuk',
         'Barang pindah ke rak karantina dan menunggu cek (Layak / Cacat / Tolak).',
