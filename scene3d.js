@@ -1055,9 +1055,26 @@
           .sort(function (a, b) { return b.qty - a.qty; });
         var MAKS = 8;
         if (gl.length > MAKS) {
-          var sisa = gl.splice(MAKS - 1);
-          gl[MAKS - 1].qty += sisa.reduce(function (s, x) { return s + x.qty; }, 0);
-          gl[MAKS - 1].gabung += sisa.length;
+          /* Gabungkan sisa ke kotak TERAKHIR yang ada. Dulu `splice(MAKS-1)`
+             menghapus 8 elemen terakhir termasuk kotak terakhir itu sendiri,
+             jadi gl[MAKS-1] jadi undefined — lalu `gl[MAKS-1].qty += ...`
+             melempar TypeError. Effectnya FATAL: exception menghentikan build()
+             di tengah, seluruh rak setelahnya tidak digambar sama sekali —
+             user cuma lihat lantai. Baru terjadi mulai 9 produk per level.
+             Fix: sisakan MAKS-1 kotak, gabungkan sisanya ke kotak terakhir
+             yang benar-benar ada (pakai push, bukan indeks buta). */
+          var sisakan = gl.slice(0, MAKS - 1);
+          var sisa = gl.slice(MAKS - 1);
+          var totalSisa = sisa.reduce(function (s, x) { return s + x.qty; }, 0);
+          var gabung = sisa.length;
+          var labelGabung = sisa.map(function (x) { return x.sku; }).slice(0, 3).join(', ');
+          if (labelGabung && sisa.length > 3) labelGabung += '…';
+          sisakan.push({
+            pid: '__gabung__', sku: 'lainnya', nama: 'Lainnya (' + gabung + ' produk)',
+            varian: '', kategori: '', qty: totalSisa, gabung: gabung,
+            gabungLabel: labelGabung
+          });
+          gl = sisakan;
         }
         var n = gl.length;
         var bx = -(RX - 0.34) / 2;
@@ -1759,7 +1776,18 @@
       tampilGagal(); return false;
     }
     if (!S.D) { S.gagal = 'Belum ada lokasi/rak. Buat Master Rak dulu.'; tampilGagal(); return false; }
-    build();
+    /* Bangun scene di try/catch. DULU build() dipanggil polos — kalau satu rak
+      ikin exception (mis. kubus produk di rak yang isinya > MAKS), seluruh
+       rak berikutnya TIDAK digambar dan user cuma melihat lantai tanpa
+       penjelasan apa pun. Sekarang yang gagal ditampilkan sebagai pesan,
+       dan sisa rak tetap dibangun. */
+    try {
+      build();
+    } catch (e) {
+      S.gagal = 'Ada rak yang gagal digambar: ' + (e && e.message ? e.message : e);
+      try { tampilGagal(); } catch (e2) { }
+      if (window.console && console.warn) console.warn('[GudangKu3D] build gagal:', e);
+    }
     hud();
     S.ok = true;
     var boot = $('s3dBoot');
