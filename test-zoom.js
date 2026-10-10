@@ -99,10 +99,17 @@ console.log('=== pencarian ===');
 const blokCari = src.slice(src.indexOf("q.addEventListener('input'"), src.indexOf("highlight(l);"));
 ok(/if \(pidBaru !== S\.cariPid\)/.test(blokCari),
   'perjalanan hanya dimulai ulang kalau barang hasil cari BERBEDA');
-ok(/fokusProduk\(pidBaru, DUR_ZOOM\)/.test(blokCari),
-  'pencarian menerbangkan kamera ke kubus barang, bukan hanya ke rak');
-ok(!/focusRak\(pos\[0\]\.rak_id\);\s*\}\s*else/.test(blokCari),
-  'focusRak() tidak lagi dipanggil buru-buru sebelum zoom (itu yang bikin lompat)');
+ok(/fokusLokasi\(0, DUR_ZOOM\)/.test(blokCari),
+  'pencarian menerbangkan kamera ke LOKASI barang yang sudah ditentukan, bukan hanya ke rak');
+/* Maksud assertion: focusRak() (lompat) hanya boleh jadi CADANGAN.
+   Menilai "muncul sebelum/sesudah" di teks SALAH untuk cabang if/else —
+   urutan baris bukan urutan eksekusi. Yang diuji: focusRak tidak pernah
+   jadi jalur utama, selalu di balik kondisi. */
+ok(/if \(!S\.lok\.length\) \{ focusRak\(pos\[0\]\.rak_id\); \}\s*\n\s*else if \(!fokusLokasi\(0, DUR_ZOOM\)\) focusRak\(pos\[0\]\.rak_id\);/.test(blokCari),
+  'focusRak() hanya jalan di cabang cadangan — jalur utama selalu fokusLokasi() (zoom)');
+ok(/if \(!S\.lok\.length\) \{ focusRak\(pos\[0\]\.rak_id\); \}/.test(blokCari),
+  'cadangan focusRak() hanya jalan kalau daftar lokasi kosong');
+ok(/function fokusLokasi\(idx, ms\)/.test(src), 'fokusLokasi() menegur zoom ke lokasi terpilih zoom ke lokasi terpilih');
 ok(/cariPid: null/.test(src), 'state awal punya cariPid');
 ok(/S\.cariPid = null;/.test(src), 'pencarian di-reset juga mengembalikan cariPid');
 

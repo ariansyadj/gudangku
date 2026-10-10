@@ -58,7 +58,7 @@
     renderer: null, scene: null, camera: null, controls: null, root: null,
     D: null, rak: {}, pick: [], hit: [], hitKub: [], kub: [], garis: [], punya: [],
     omSesi: null, omItem: [], omZona: [], pixelRatio: 1.5, fps: 0, jeda: false, fpsDipantau: false,
-    sel: null, fokus: null, sigDetail: '', terbang: null, cariPid: null, bukaLv: null, pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
+    sel: null, fokus: null, sigDetail: '', terbang: null, cariPid: null, bukaLv: null, cariIdx: 0, lok: [], pilih: null, kunci: false, filterZona: null, labels: true, onlyFilled: false, jam: 13,
     sun: null, amb: null, hemi: null,
     lastW: 0, lastH: 0, last: 0, lastT: 0, tick: null, dog: null
   };
@@ -1693,6 +1693,26 @@
     (S.hitKub || []).forEach(lepas);
     S.hitKub = [];
     if (!list || !list.length) return;
+    /* Mesh lokasi UTAMA hasil pencarian = mesh pada indeks cariIdx. */
+    var lokUtama = null;
+    if (cariAktif && S.lok && S.lok.length) {
+      var t = S.lok[S.cariIdx];
+      lokUtama = t ? t.mesh : null;
+      /* mesh bisa sudah lepas (build ulang) — cari lagi berdasarkan
+         rak+level+kubus ke-? yang sama. */
+      /* ⚠️ Jangan tulis `!x.indexOf(m) > -1`: presedensi operator делает
+         `(!indexOf) > -1`, jadi index 2 -> `!2` = false -> `false > -1` =
+         TRUE → mesh yang justru SEDANG ADA malah dibuang. Pakai perbandingan
+         langsung. */
+      if (lokUtama && (S.kub || []).indexOf(lokUtama) < 0) lokUtama = null;
+      if (lokUtama) {
+        var ketemu = (S.kub || []).filter(function (m) {
+          return m.userData && m.userData.rak === t.rak &&
+            m.userData.level === t.lv && m.userData.pid === (t.pid || m.userData.pid);
+        });
+        if (ketemu.length) lokUtama = ketemu[0];
+      }
+    }
     var rakIds = {};
     var pidSet = {};
     list.forEach(function (p) {
@@ -1705,10 +1725,14 @@
       S.kub.forEach(function (m) {
         if (!m.userData || m.userData.pid == null) return;
         if (pidSet[m.userData.pid]) {
-          /* Highlight dari PENCARIAN (cari/scan) memakai sorot spesifik:
-             pancar + label + redupkan sibling. Highlight dari ketukan
-             rak tetap kawat biasa — tidak perlu seawet itu. */
-          var g = cariAktif ? sorotSpesifik(m) : sorot(m, '#ffcf33');
+          /* Pencarian: hanya lokasi UTAMA yang dapat perlakuan penuh
+             (pancar + label + redup sibling). Lokasi lain dapat kawat
+             tipis tanpa pancar — kalau semuanya sama Glow-nya, user
+             tidak bisa membedakan mana yang lagi dicari, dan kamera
+             terlihat meleset ke box yang salah. */
+          var g;
+          if (cariAktif && m === lokUtama) g = sorotSpesifik(m);
+          else g = sorot(m, cariAktif ? '#7fb4e8' : '#ffcf33');
           if (g) S.hitKub.push(g);
         }
       });
@@ -1802,16 +1826,84 @@
     S.terbang = null;
     if (S.controls) S.controls.enabled = true;
   }
-  /* Terbang ke KUBUS PRODUK yang dicari (bukan cuma ke rak) — inilah
-     yang bikin user langsung tahu "oh, ini barangnya". */
-  function fokusProduk(pid, ms) {
-    var kub = (S.kub || []).filter(function (m) {
+  /* ============================================================
+     RESOLVER LOKASI PRODUK.
+
+     🔴 MASALAH YANG DIPERBETULKAN:
+     Satu produk bisa ada di BANYAK rak/level (user sungguhan punya
+     INX1033-6 di 8 posisi: B1 L1/L2/L3, A1 L1/L2, RTR L1). Dulu
+     `rakDariProduk()[0]` dan `S.kub.filter(pid)[0]` sama-sama
+     "ambil yang pertama" tapi mengiterasi DUA urutan berbeda, sehingga
+     level yang dibuka bisa berbeda dari kubus yang dituju kamera.
+
+     Yang lebih merusak dari sisi tampilan: SEMUA lokasi ikut diberi pancar
+     dan label IDENTIK. Hasilnya user melihat 4 kolom cahaya kuning di
+     4 rak berbeda, kamera mendarat di rak berqty 2 sementara tumpukan
+     qty 12 berdiri 2 meter di sebelahnya dengan pancar yang sama —
+     persis nyata "zoom larinya ke box yang lain".
+
+     Perbaikan: satu lokasi jadi sorotan UTAMA, sisanya hanya penanda
+     samar, dan user bisa pindah lokasi sendiri.
+     ============================================================ */
+  function lokasiProduk(pid) {
+    var out = (S.kub || []).filter(function (m) {
       return m.userData && m.userData.pid === pid;
+    }).map(function (m) {
+      return { rak: m.userData.rak, lv: m.userData.level, qty: m.userData.qty, mesh: m };
     });
-    if (!kub.length || !S.camera) return false;
-    var v = posisiDunia(kub[0]);
+    /* Urutan TETAP supaya tidak melompat-lompat antar build:
+       stok terbanyak dulu (tumpukan utama itu yang biasanya dicari),
+       lalu rak, lalu level. */
+    out.sort(function (a, b) {
+      return (b.qty - a.qty) || a.lv - b.lv;
+    });
+    return out;
+  }
+  /* Buka level yang memuat lokasi ke-i, lalu terbang ke sana.
+     mesh di-resolve ULANG setelah build karena build() membuat mesh baru. */
+  function fokusLokasi(idx, ms) {
+    var lok = S.lok || [];
+    if (!lok.length || !S.camera) return false;
+    if (idx < 0) idx = lok.length - 1;
+    if (idx >= lok.length) idx = 0;
+    S.cariIdx = idx;
+    var t = lok[idx];
+    S.bukaLv = { rak: t.rak, lv: t.lv };
+    perbaruiDetail();
+    /* build() bikin mesh BARU — pointer lama sudah lepas dari scene. */
+    lok = lokasiProduk(S.cariPid);
+    S.lok = lok;
+    if (idx >= lok.length) { S.cariIdx = 0; idx = 0; }
+    var mesh = lok[idx] && lok[idx].mesh;
+    if (!mesh) return false;
+    var v = posisiDunia(mesh);
     var d = 2.6;
     return terbangKe(v.x + d * 0.5, v.y + d * 0.55, v.z + d, v.x, v.y, v.z, ms);
+  }
+  function lokasiBerikutnya() {
+    if (!S.lok || S.lok.length < 2) return;
+    fokusLokasi(S.cariIdx + 1, DUR_ZOOM * 0.7);
+    tampilkanKunciLokasi();
+  }
+  function lokasiSebelumnya() {
+    if (!S.lok || S.lok.length < 2) return;
+    fokusLokasi(S.cariIdx - 1, DUR_ZOOM * 0.7);
+    tampilkanKunciLokasi();
+  }
+  /* Kunci pindah lokasi: tanpa ini user tidak akan pernah tahu barangnya
+     juga ada di rak lain. */
+  function tampilkanKunciLokasi() {
+    var el = $('s3dLok');
+    if (!el) return;
+    var lok = S.lok || [];
+    if (lok.length < 2) { el.innerHTML = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
+    var t = lok[S.cariIdx] || {};
+    var kode = (S.D.rak || []).filter(function (r) { return r.id === t.rak; })[0];
+    el.innerHTML = '<button type="button" class="lkb" data-lok="-1">◀</button>' +
+      '<span>Lokasi <b>' + (S.cariIdx + 1) + '/' + lok.length + '</b> · ' +
+      (kode ? kode.kode : '?') + ' L' + t.lv + ' · <b>' + t.qty + ' pcs</b></span>' +
+      '<button type="button" class="lkb" data-lok="1">▶</button>';
   }
   function focusRak(rid) {
     var n = S.rak[rid];
@@ -2053,7 +2145,11 @@
     if (S.cariPid) {
       try {
         var pDicari = (S.D.produk || []).filter(function (x) { return x.id === S.cariPid; })[0];
+        /* lokasiProduk() harus dihitung dari mesh BARU — daftar lama
+           menunjuk ke mesh yang sudah lepas dari scene. */
+        S.lok = lokasiProduk(S.cariPid);
         if (pDicari) highlight([pDicari], true);
+        tampilkanKunciLokasi();
       } catch (e) {
         if (window.console && console.warn) console.warn('[GudangKu3D] sorot ulang:', e);
       }
@@ -2132,7 +2228,8 @@
     /* untuk uji headless */
     _S: S, _palet: palet, _bangunData: bangunData, _pickAt: pickAt, _showRak: showRak, _pilihProduk: pilihProduk, _pickKubus: pickKubus, _perbarui: perbarui,
     _sorotProduk: sorotProduk, _sorot: sorot, _hitungTata: hitungTata, _keputusanPapan: keputusanPapan,
-    _frame: frame, _terbangKe: terbangKe, _fokusProduk: fokusProduk, _berhentiTerbang: berhentiTerbang, _ease: easeInOutCubic
+    _frame: frame, _terbangKe: terbangKe, _fokusLokasiJepit: function (i, ms) { return fokusLokasi(i, ms); },
+    _lokasiProduk: lokasiProduk, _fokusLokasi: fokusLokasi, _kunciLokasi: tampilkanKunciLokasi, _berhentiTerbang: berhentiTerbang, _ease: easeInOutCubic
   };
   window.Scene3D = API;
 
@@ -2147,6 +2244,15 @@
     var jam = $('s3dJam');
     if (jam) {
       jam.addEventListener('input', function () { setJam(jam.value); });
+    }
+    var elLok = $('s3dLok');
+    if (elLok) {
+      elLok.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest ? e.target.closest('[data-lok]') : null;
+        if (!b) return;
+        var d = Number(b.getAttribute('data-lok'));
+        if (d > 0) lokasiBerikutnya(); else if (d < 0) lokasiSebelumnya();
+      });
     }
     var q = $('s3dCari');
     if (q) {
@@ -2165,18 +2271,16 @@
             showRak(pos[0].rak_id);
             if (pidBaru !== S.cariPid) {
               S.cariPid = pidBaru;
-              /* BUKA LEVEL-nya lebih dulu. Barang hasil cari bisa saja
-                 tersembunyi di dalam kotak "Lainnya" — produk ke-9 dan
-                 seterusnya memang tidak punya kubus sendiri saat rak
-                 masih ringkas. Tanpa langkah ini kamera akan terbang ke
-                 rak, lalu tidak ada yang bisa disorot.
-                 Build dulu, baru terbang: fokusProduk() butuh kubusnya
-                 sudah ada. */
-              S.bukaLv = { rak: pos[0].rak_id, lv: pos[0].level };
-              perbaruiDetail();
-              /* Terbang ke KUBUS barangnya, bukan ke rak. Kamera tidak
-                 lompat — ia meluncur dari posisi sekarang. */
-              if (!fokusProduk(pidBaru, DUR_ZOOM)) focusRak(pos[0].rak_id);
+              /* Resolver lokasi dipakai SEBELUM menentukan level yang
+                 dibuka, supaya level yang dibuka dan kubus yang dituju
+                 kamera dijamin berasal dari daftar yang sama. */
+              S.lok = lokasiProduk(pidBaru);
+              if (!S.lok.length) { focusRak(pos[0].rak_id); }
+              else if (!fokusLokasi(0, DUR_ZOOM)) focusRak(pos[0].rak_id);
+              /* Kunci harus tampil SEKARANG juga — kalau hanya di
+                 bangunUlang(), user tidak pernah melihatnya karena
+                 pencarian tidak selalu memicu build. */
+              tampilkanKunciLokasi();
             }
           }
           else {
@@ -2195,7 +2299,7 @@
         var b = e.target.closest ? e.target.closest('button') : null;
         if (!b) return;
         var a = b.dataset.act;
-        if (a === 'reset') { fitCam(); showRak(null); highlight([]); S.cariPid = null; S.bukaLv = null; perbaruiDetail(); }
+        if (a === 'reset') { fitCam(); showRak(null); highlight([]); S.cariPid = null; S.bukaLv = null; S.lok = []; S.cariIdx = 0; tampilkanKunciLokasi(); perbaruiDetail(); }
         if (a === 'top') { S.camera.position.set(0.1, Math.max(totalW, totalD) * 1.6, 0.01); if (S.controls) S.controls.target.set(0, 0, 0); }
         if (a === 'iso') { fitCam(); }
         if (a === 'isi') {
