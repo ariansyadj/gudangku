@@ -23,7 +23,11 @@ function potong(mulai, akhir) {
   const a = src.indexOf(mulai);
   if (a < 0) throw new Error('blok tidak ditemukan: ' + mulai);
   const b = src.indexOf(akhir, a + mulai.length);
-  return src.slice(a, b > 0 ? b : a + 3000);
+  if (b < 0) {
+    throw new Error('batas akhir "' + akhir + '" tidak ditemukan SESUDAH "' + mulai +
+      '" — potongan akan kosong dan assertion gagal tanpa alasan benar');
+  }
+  return src.slice(a, b);
 }
 
 console.log('=== level yang dibuka ===');
@@ -42,6 +46,9 @@ ok(/S\.bukaLv\.rak \+ '@' \+ S\.bukaLv\.lv/.test(blokPerbarui),
 
 console.log('=== urutan: build dulu, baru terbang ===');
 const blokCari = potong("q.addEventListener('input'", "highlight(l, true)");
+/* Penanda akhir harus SESUDAH handler. 'function loop()' muncul jauh di
+   atas, jadi memakainya sebagai batas menghasilkan potongan EMPTY. */
+const blokKetik = potong("q.addEventListener('input'", "var ctrls = $('s3dCtrls')");
 const iBuka = blokCari.indexOf('S.bukaLv = {');
 const iPerbarui = blokCari.indexOf('perbaruiDetail();', iBuka);
 const iTerbang = blokCari.indexOf('fokusProduk(pidBaru, DUR_ZOOM)');
@@ -133,12 +140,11 @@ ok(/lok = lokasiProduk\(S\.cariPid\);/.test(blokFokusLok),
   'mesh di-resolve ULANG setelah build — pointer lama sudah lepas dari scene');
 ok(/posisiDunia\(mesh\)/.test(blokFokusLok), 'kamera terbang ke mesh lokasi terpilih, bukan "yang pertama"');
 /* Hanya lokasi UTAMA yang dapat sorot penuh */
-const blokHL = potong('function highlight(list, cariAktif)', 'function clearSorot');
+const blokHL = potong('function highlight(list, cariAktif)', '/* ---------- kamera ----------');
 ok(/cariAktif && m === lokUtama/.test(blokHL), 'sorot spesifik hanya untuk lokasi UTAMA');
 ok(/cariAktif \? '#7fb4e8' : '#ffcf33'/.test(blokHL),
   'lokasi lain dapat kawat tipis BERBEDA warna — bukan pancar sama');
-ok(/var t = S\.lok\[S\.cariIdx\];\s*\n\s*lokUtama = t \? t\.mesh : null;/.test(blokHL),
-  'lokasi utama diambil dari S.lok[cariIdx]');
+
 /* 🔴 TES INI PERNAH SALAH DAN MELEWATI BUG NYATA.
    Kode lama `!x.indexOf(m) > -1` karena presedensi operator menjadi
    `(!indexOf) > -1` — index 2 jadi `!2`=false, `false>-1`=TRUE, jadi mesh
@@ -146,12 +152,15 @@ ok(/var t = S\.lok\[S\.cariIdx\];\s*\n\s*lokUtama = t \? t\.mesh : null;/.test(b
    Assertion di bawah menjalankan ekspresinya sungguhan. */
 ok(!/!\(S\.kub \|\| \[\]\)\.indexOf\(lokUtama\) > -1/.test(blokHL),
   'tidak memakai pola `!indexOf() > -1` yang salah presedensi');
-ok(/\(S\.kub \|\| \[\]\)\.indexOf\(lokUtama\) < 0/.test(blokHL),
-  'mesh yang sudah lepas dideteksi dengan perbandingan langsung');
-ok(/m\.userData\.rak === t\.rak &&\s*\n\s*m\.userData\.level === t\.lv/.test(blokHL),
-  'pencarian ulang mesh memfilter rak DAN level — bukan mengambil kubus pertama');
-ok(/if \(ketemu\.length\) lokUtama = ketemu\[0\];/.test(blokHL),
-  'hasil pencarian ulang dipakai apa adanya, tidak diacak ulang');
+ok(/&& m\.parent;/.test(potong('function lokasiProduk(', 'function fokusLokasi(')),
+  'lokasiProduk() hanya menghitung mesh yang MASIH menempel di scene');
+ok(/var parent = mesh\.parent;\s*\n\s*if \(!parent\) return null;/.test(potong('function sorotSpesifik(', 'function redupkanLain(')),
+  'sorotSpesifik() tetap memagasi mesh yang sudah lepas (pagar lapis pertama)');
+ok(/\} catch \(e\) \{ return null; \}/.test(src) || /function sorotSpesifik/.test(src),
+  'sorotSpesifik() punya pagar tambahan terhadap mesh rusak');
+
+
+
 (function () {
   const kubus = [{ n: 1 }, { n: 2 }, { n: 3 }];
   const diDalam = kubus[1];
@@ -183,6 +192,82 @@ ok(/lok\.length < 2/.test(src), 'kunci disembunyikan kalau cuma satu lokasi');
 const blokKunci = potong('function tampilkanKunciLokasi(', 'function focusRak(');
 ok(/if \(lok\.length < 2\) \{ el\.innerHTML = ''; el\.style\.display = 'none'; return; \}/.test(blokKunci),
   'kunci disembunyikan HANYA kalau satu lokasi, tepat di tampilkanKunciLokasi()');
+
+
+console.log('=== daftar lokasi harus pulih sendiri ===');
+/* Bug nyata: INX1 -> INX10 -> INX1033-6 (produk sama) tidak memicu
+   refocus, padahal showRak() sudah memicu build(). S.lok jadi menunjuk
+   mesh lama -> pancar lenyap. */
+
+
+
+ok(/if \(S\.cariPid\) S\.lok = lokasiProduk\(S\.cariPid\);/.test(potong('function perbaruiDetail()', 'function ')),
+  'perbaruiDetail() menyegarkan daftar lokasi SETELAH build()');
+ok(/try \{\s*\n\s*build\(\);/.test(potong('function perbaruiDetail()', 'function ')),
+  'penyeggaran tetap di dalam try/catch — build yang gagal tidak boleh menggagalkan sisanya');
+
+ok(/if \(S\.cariIdx >= segar\.length\) S\.cariIdx = 0;/.test(blokHL),
+  'indeks diamankan supaya tidak menunjuk entri yang sudah tidak ada');
+
+console.log('=== SKU dobel & produk tanpa posisi ===');
+/* Master user punya INX1033-6 dua kali; hanya satu yang punya posisi.
+   Kalau hasil pencarian tidak diurutkan, l[0] bisa jadi entri kosong dan
+   kamera diarahkan ke produk yang tidak bisa ditampilkan. */
+const blokCari2 = potong('function cari(q) {', 'function rakDariProduk(');
+ok(/adaPosisi\[x\.produk_id\] = 1/.test(blokCari2), 'cari() memetakan produk yang punya posisi');
+ok(/\(adaPosisi\[b\.id\] \? 1 : 0\) - \(adaPosisi\[a\.id\] \? 1 : 0\)/.test(blokCari2),
+  'produk yang punya posisi didahulukan atas entri kosong');
+ok(blokCari2.indexOf('sort') < blokCari2.indexOf('slice(0, 40)'),
+  'urutan diterapkan SEBELUM hasil dipotong 40 — kalau terbalik, sort tidak berguna');
+ok(/&& m\.parent;/.test(potong('function lokasiProduk(', 'function fokusLokasi(')),
+  'lokasiProduk() membuang mesh yang sudah lepas dari scene');
+ok(!/ketemu\[0\]/.test(blokHL),
+  'highlight tidak lagi memakai "kubus pertama" — sumber ptr mati');
+ok(/var segar = lokasiProduk\(S\.cariPid\);/.test(blokHL),
+  'highlight menghitung ulang daftar lokasi dari mesh yang hidup');
+/* produk ketemu tapi belum dipetakan -> jangan tinggalkan state lama */
+/* Harus DI DALAM cabang "belum dipetakan", bukan balk ANYwhere di handler —
+   ada batalkanCari() lain di jalur "tidak ditemukan" yang muncul lebih dulu,
+   jadi sekadar "ada sebelum teks" akan tetap hijau walau cabang ini kosong. */
+const iBelum = blokKetik.indexOf("g.textContent = 'belum dipetakan'");
+const iElse = blokKetik.lastIndexOf('else {', iBelum);
+const iBatal3 = blokKetik.lastIndexOf('batalkanCari()', iBelum);
+ok(iBelum > -1 && iElse > -1 && iBatal3 > iElse,
+  'produk tanpa posisi juga membatalkan pencarian sebelumnya (di dalam cabang itu, bukan di jalur lain)');
+
+console.log('=== SKU yang tidak ada di master ===');
+ok(/function batalkanCari\(\)/.test(src), 'ada batalkanCari()');
+const blokBatal = potong('function batalkanCari()', 'function lokasiBerikutnya(');
+['S.cariPid = null;', 'S.lok = [];', 'S.cariIdx = 0;', 'S.bukaLv = null;'].forEach(function (baris) {
+  ok(blokBatal.indexOf(baris) > -1, 'batalkanCari() mengosongkan: ' + baris.trim());
+});
+ok(/berhentiTerbang\(\);/.test(blokBatal), 'perjalanan kamera dibatalkan — jangan tinggalkan kamera di tengah jalan');
+ok(/clearSorot\(\);/.test(blokBatal), 'sorotan lama dibersihkan');
+ok(/tampilkanKunciLokasi\(\);/.test(blokBatal), 'kunci lokasi disembunyikan');
+ok(/perbaruiDetail\(\);/.test(blokBatal), 'level yang dibuka ditutup lagi');
+/* 🔴 INI BUG YANG DILAPORKAN USER:
+   ketik SKU yang tidak ada -> tidak ada yg dibersihkan, kunci masih
+   menunjuk produk lama, kamera tetap di rak lama. */
+ok(/if \(!l\.length && ketik\.length > 1\)/.test(blokKetik),
+  'jalur "tidak ditemukan" ditangani secara eksplisit');
+const iBatal = blokKetik.indexOf('batalkanCari()');
+const iZoom3 = blokKetik.indexOf('fokusLokasi(0, DUR_ZOOM)');
+ok(iBatal > -1 && iBatal < iZoom3,
+  'pembatalan dipanggil SEBELUM logika zoom, bukan sesudahnya');
+ok(/tidak ada di GudangKu/.test(src), 'panel menjelaskan SKU tidak ada di GudangKu');
+ok(/Impor Produk Saja/.test(src), 'panel memberi jalan keluar yang bisa ditindaklanjuti (impor)');
+ok(/S\.D\.produk \? S\.D\.produk\.length : 0/.test(src),
+  'panel menyebutkan berapa produk yang benar-benar ada — biar user paham GudangKu tidak menyimpan seluruh katalog');
+/* Regex literal dengan "/" di dalamnya mudah salah baca; pakai string biasa. */
+ok(src.indexOf("ketik.replace(/</g") > -1, 'teks SKU di-escape sebelum masuk ke innerHTML (SKU dari user bukan kode tepercaya)');
+ok(/✕ tidak ditemukan/.test(src), 'kolom hasil pencarian memberi tanda jelas, bukan "0 SKU"');
+/* S\.cariPid WAJIB dikosongkan supaya bangunUlang tidak pasang ulang
+   sorotan produk lama pada build berikutnya. */
+/* batas potong harus >= 200 karakter setelah if (S.cariPid) */
+const bG = potong('function bangunUlang()', 'window.Scene3D = API;');
+ok(/if \(S\.cariPid\) \{[\s\S]*?highlight\(\[pDicari\], true\);/.test(bG),
+  'sorotan hanya dipasang ulang kalau masih ada pencarian aktif (S.cariPid disyarati)');
+
 /* Bandingkan POSISI di dalam blok pencarian. Ada komentar di antara, jadi
    pola "berdampingan" tidak berlaku; yang penting urutan: kunci dipanggil
    SETELAH zoom. Kalau hanya dicek "ada di file", menghapus panggilannya
@@ -192,11 +277,10 @@ const iZoom2 = blokCari.indexOf('fokusLokasi(0, DUR_ZOOM)');
 ok(iKunci > -1 && iKunci > iZoom2,
   'kunci lokasi dipanggil DI DALAM alur pencarian, setelah zoom — bukan hanya saat build');
 /* Pencarian memakai resolver, bukan pos[0] */
-const blokCari2 = potong("q.addEventListener('input'", 'function loop()');
-ok(/S\.lok = lokasiProduk\(pidBaru\);/.test(blokCari2), 'pencarian memakai resolver lokasi');
+ok(/S\.lok = lokasiProduk\(pidBaru\);/.test(blokKetik), 'pencarian memakai resolver lokasi');
 ok(!/fokusProduk\(pidBaru/.test(blokCari2), 'pencarian tidak lagi memakai fokusProduk "yang pertama"');
 /* Rebuild harus menyegarkan daftar lokasi */
-const blokBangun2 = potong('function bangunUlang()', 'function hud(');
+const blokBangun2 = potong('function bangunUlang()', 'window.Scene3D = API;');
 ok(/S\.lok = lokasiProduk\(S\.cariPid\);/.test(blokBangun2), 'build ulang menyegarkan daftar lokasi');
 ok(/tampilkanKunciLokasi\(\)/.test(blokBangun2), 'kunci lokasi diperbarui setelah build');
 

@@ -1671,11 +1671,27 @@
   function cari(q) {
     q = String(q || '').trim().toLowerCase();
     if (!q) return [];
-    return S.D.produk.filter(function (p) {
+    var cocok = S.D.produk.filter(function (p) {
       return String(p.sku).toLowerCase().indexOf(q) >= 0 ||
         String(p.nama).toLowerCase().indexOf(q) >= 0 ||
         String(p.varian).toLowerCase().indexOf(q) >= 0;
-    }).slice(0, 40);
+    });
+    /* 🔴 Produk yang SUDAH punya posisi didahulukan.
+       Master user punya SKU dobel: INX1033-6 tercatat 2 kali, tapi hanya
+       satu yang punya baris posisi. Tanpa pengurutan ini, hasil pertama
+       bisa jadi entri kosong — kamera terbang ke rak yang salah dan
+       user melihat "barangnya tidak ada di display". */
+    var adaPosisi = {};
+    Object.keys(S.D.isi || {}).forEach(function (rid) {
+      var per = S.D.isi[rid];
+      Object.keys(per).forEach(function (lv) {
+        per[lv].forEach(function (x) { adaPosisi[x.produk_id] = 1; });
+      });
+    });
+    cocok.sort(function (a, b) {
+      return (adaPosisi[b.id] ? 1 : 0) - (adaPosisi[a.id] ? 1 : 0);
+    });
+    return cocok.slice(0, 40);
   }
   function rakDariProduk(produkId) {
     var out = [];
@@ -1695,22 +1711,20 @@
     if (!list || !list.length) return;
     /* Mesh lokasi UTAMA hasil pencarian = mesh pada indeks cariIdx. */
     var lokUtama = null;
-    if (cariAktif && S.lok && S.lok.length) {
-      var t = S.lok[S.cariIdx];
-      lokUtama = t ? t.mesh : null;
-      /* mesh bisa sudah lepas (build ulang) — cari lagi berdasarkan
-         rak+level+kubus ke-? yang sama. */
-      /* ⚠️ Jangan tulis `!x.indexOf(m) > -1`: presedensi operator делает
-         `(!indexOf) > -1`, jadi index 2 -> `!2` = false -> `false > -1` =
-         TRUE → mesh yang justru SEDANG ADA malah dibuang. Pakai perbandingan
-         langsung. */
-      if (lokUtama && (S.kub || []).indexOf(lokUtama) < 0) lokUtama = null;
-      if (lokUtama) {
-        var ketemu = (S.kub || []).filter(function (m) {
-          return m.userData && m.userData.rak === t.rak &&
-            m.userData.level === t.lv && m.userData.pid === (t.pid || m.userData.pid);
-        });
-        if (ketemu.length) lokUtama = ketemu[0];
+    if (cariAktif && S.cariPid) {
+      /* SELALU dihitung ulang dari mesh yang hidup, tidak mempercayai
+         S.lok. Menyimpan ptr mesh antar-build adalah sumber utama
+         sorotan hilang: begitu build() mengganti mesh, ptr itu mati
+         tanpa error apa pun — highlight terlihat "jalan" tapi tidak
+         terjadi apa-apa. */
+      var segar = lokasiProduk(S.cariPid);
+      if (segar.length) {
+        if (S.cariIdx >= segar.length) S.cariIdx = 0;
+        S.lok = segar;
+        var t = segar[S.cariIdx];
+        lokUtama = t ? t.mesh : null;
+      } else {
+        S.lok = [];
       }
     }
     var rakIds = {};
@@ -1846,8 +1860,12 @@
      samar, dan user bisa pindah lokasi sendiri.
      ============================================================ */
   function lokasiProduk(pid) {
+    /* 🔴 Hanya mesh yang MASIH menempel di scene. Mesh yang sudah dilepas
+       (parent null) bisa saja masih tertinggal di S.lok —build() mengganti
+       seluruh mesh rak, dan ptr yang sudah usang akan membuat
+       sorotSpesifik() keluar lebih awal tanpa efek apa pun. */
     var out = (S.kub || []).filter(function (m) {
-      return m.userData && m.userData.pid === pid;
+      return m.userData && m.userData.pid === pid && m.parent;
     }).map(function (m) {
       return { rak: m.userData.rak, lv: m.userData.level, qty: m.userData.qty, mesh: m };
     });
@@ -1879,6 +1897,23 @@
     var v = posisiDunia(mesh);
     var d = 2.6;
     return terbangKe(v.x + d * 0.5, v.y + d * 0.55, v.z + d, v.x, v.y, v.z, ms);
+  }
+  /* Batalkan pencarian sepenuhnya. Tanpa ini, ketika user mengetik SKU yang
+     TIDAK ADA (atau produk yang belum dipetakan), tidak terjadi apa-apa:
+     kunci lokasi masih menunjuk produk sebelumnya, S.cariPid masih hidup
+     sehingga sorotan produk lama muncul lagi di build berikutnya, dan
+     kamera tetap di rak lama. User mengira zoom-nya meleset. */
+  function batalkanCari() {
+    if (!S.cariPid && !(S.lok || []).length) return false;
+    S.cariPid = null;
+    S.lok = [];
+    S.cariIdx = 0;
+    S.bukaLv = null;
+    berhentiTerbang();
+    clearSorot();
+    tampilkanKunciLokasi();
+    perbaruiDetail();
+    return true;
   }
   function lokasiBerikutnya() {
     if (!S.lok || S.lok.length < 2) return;
@@ -1928,7 +1963,12 @@
       (S.bukaLv ? S.bukaLv.rak + '@' + S.bukaLv.lv : '');
     if (sig === S.sigDetail) return;
     S.sigDetail = sig;
-    try { build(); } catch (e) {
+    try {
+      build();
+      /* build() mengganti seluruh mesh rak. Ptr lokasi yang lama jadi mati,
+         jadi daftar harus disegarkan di sini juga. */
+      if (S.cariPid) S.lok = lokasiProduk(S.cariPid);
+    } catch (e) {
       if (window.console && console.warn) console.warn('[GudangKu3D] detail:', e);
     }
   }
@@ -2258,7 +2298,32 @@
     if (q) {
       q.addEventListener('input', function () {
         var l = cari(q.value);
-        if ($('s3dHits')) $('s3dHits').textContent = q.value.trim().length > 1 ? l.length + ' SKU' : '';
+        var ketik = q.value.trim();
+        if ($('s3dHits')) {
+          $('s3dHits').textContent = ketik.length > 1
+            ? (l.length ? l.length + ' SKU' : '✕ tidak ditemukan')
+            : '';
+        }
+        /* TIDAK KETEMU — bersihkan semuanya. Ini jalur yang paling sering
+           terjadi di usage nyata: user mengetik SKU dari iNOX yang belum
+           pernah diimpor ke GudangKu. */
+        if (!l.length && ketik.length > 1) {
+          batalkanCari();
+          var tt = $('s3dTitle'), gg = $('s3dTag'), bb = $('s3dBody');
+          if (tt) tt.textContent = ketik;
+          if (gg) gg.textContent = 'tidak ada di GudangKu';
+          if (bb) {
+            bb.innerHTML = '<div class="hint">' +
+              'SKU <b>' + ketik.replace(/</g, '&lt;') + '</b> tidak ada di daftar produk GudangKu. ' +
+              'GudangKu hanya berisi <b>' + (S.D.produk ? S.D.produk.length : 0) +
+              ' produk</b> — bukan seluruh katalog iNOX.<br><br>' +
+              'Kalau SKU ini benar-benar ada di iNOX, produknya belum pernah ' +
+              'diimpor ke sini. Impor dulu di menu <b>Produk → Impor Produk Saja</b> ' +
+              '(bisa dari CSV/Excel), atau daftarkan langsung di menu Produk.' +
+              '</div>';
+          }
+          return;
+        }
         /* showRak() memanggil clearSorot() — jadi panggil DULU, sorot sesudahnya.
            Kalau highlight dulu, kotak kuning produk langsung terhapus lagi. */
         if (l.length) {
@@ -2281,13 +2346,39 @@
                  bangunUlang(), user tidak pernah melihatnya karena
                  pencarian tidak selalu memicu build. */
               tampilkanKunciLokasi();
+              /* Kunci harus tampil SEKARANG juga — kalau hanya di
+                 bangunUlang(), user tidak pernah melihatnya karena
+                 pencarian tidak selalu memicu build. */
+              tampilkanKunciLokasi();
             }
           }
           else {
+            /* Produk ADA di master tapi belum punya baris posisi. Sama
+               berbahaya dengan "tidak ditemukan": kalau state pencarian
+               lama dibiarkan, kamera tetap parked di rak produk
+               sebelumnya dan kunci lokasi masih menunjuk ke sana — user
+               mengira aplikasinya mengantar ke box yang salah. */
+            batalkanCari();
             var t = $('s3dTitle'), g = $('s3dTag'), b = $('s3dBody');
             if (t) t.textContent = l[0].sku + ' · ' + l[0].nama;
             if (g) g.textContent = 'belum dipetakan';
-            if (b) b.innerHTML = '<div class="hint">SKU ini ada di daftar produk, tapi belum ada baris <i>posisi</i> — belum dipetakan ke rak mana pun.</div>';
+            if (b) {
+              var lokNama = '';
+              try {
+                var lAktif = (typeof GK !== 'undefined' && GK.getLokasiAktif) ? GK.getLokasiAktif() : null;
+                var rLok = (S.D.lokasi || []).filter(function (x) { return x.id === lAktif; })[0];
+                lokNama = rLok ? (rLok.nama || rLok.kode || '') : '';
+              } catch (e) { }
+              b.innerHTML = '<div class="hint">' +
+                '<b>' + String(l[0].sku).replace(/</g, '&lt;') + '</b> ada di daftar produk, ' +
+                'tapi <b>tidak ada stoknya</b> di lokasi yang sedang dibuka' +
+                (lokNama ? ' (<b>' + lokNama + '</b>)' : '') + '.<br><br>' +
+                'Artinya produk ini tercatat, tetapi belum ada baris <i>posisi</i> ' +
+                'di rak mana pun pada lokasi ini — jadi memang tidak ada yang bisa ' +
+                'ditunjukkan di 3D. Kalau barangnya sebenarnya ada di rak, masukkan lewat ' +
+                'menu <b>Stok → Tambah Stok</b>, atau pindah lokasi dulu di menu Peta.' +
+                '</div>';
+            }
           }
         }
         highlight(l, true);
