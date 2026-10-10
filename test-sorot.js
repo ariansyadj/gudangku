@@ -30,6 +30,16 @@ function potong(mulai, akhir) {
   return src.slice(a, b);
 }
 
+/* Buang komentar dulu sebelum memeriksa urutan.
+   Tanpa ini assertion saya tertipu oleh komentar saya sendiri: penjelasan
+   "dulu hanya highlight([]) + showRak(null)" memuat teks yang sama dengan
+   kode yang sedang diuji, dan indexOf()-nya mendahului kode sebenarnya. */
+function kode(teks) {
+  return String(teks)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/^\s*\/\/.*$/gm, ' ');
+}
+
 console.log('=== level yang dibuka ===');
 ok(/function levelDibuka\(rakId, lv\)/.test(src), 'ada levelDibuka()');
 ok(/S\.bukaLv && S\.bukaLv\.rak === rakId && S\.bukaLv\.lv === lv/.test(src),
@@ -209,6 +219,66 @@ ok(/try \{\s*\n\s*build\(\);/.test(potong('function perbaruiDetail()', 'function
 ok(/if \(S\.cariIdx >= segar\.length\) S\.cariIdx = 0;/.test(blokHL),
   'indeks diamankan supaya tidak menunjuk entri yang sudah tidak ada');
 
+console.log('=== kawat yang dicabut bukan mesh produk ===');
+/* 🔴 BUG YANG DIWARKETKAN USER: "box di dalam rak/level sudah tidak ter
+   display (hanya selector dari rak)". Akarnya bukan tampilan — kawat
+   sorot yang DIBALIKAN adalah mesh produk itu sendiri. highlight()
+   menyimpannya di S.hitKub, dan panggilan berikutnya membuang dengan
+   lepas() yang menghapus dari parent. Jadi setiap pencarian berikutnya
+   mencabut kotak barang dari rak.
+   Kontrak: fungsi sorot* harus mengembalikan DEKORASI, bukan mesh. */
+const blokSS = potong('function sorotSpesifik(', 'function redupkanLain(');
+ok(/var kawat = sorot\(mesh, '#ffcf33'\);/.test(blokSS), 'kawat disimpan dalam variabel');
+ok(/return kawat;/.test(blokSS), 'sorotSpesifik() mengembalikan KAWAT, bukan mesh produk');
+ok(!/return mesh;/.test(blokSS), 'tidak mengembalikan mesh produk sama sekali');
+/* Kontrak yang sama berlaku untuk sorot() biasa */
+const blokSorot = potong('function sorot(mesh, warna) {', 'function sorotSpesifik(');
+ok(/return g;/.test(blokSorot), 'sorot() juga mengembalikan objek kawat, bukan mesh');
+/* highlight() memang membuang isinya dengan lepas() — itu perilaku yang benar
+   selama isinya dekorasi. */
+const hl = potong('function highlight(list, cariAktif)', '/* ---------- kamera ----------');
+ok(/\(S\.hitKub \|\| \[\]\)\.forEach\(lepas\);/.test(hl),
+  'highlight() membuang hitKub dengan lepas() — karena itu isinya WAJIB dekorasi');
+ok(/if \(g\) S\.hitKub\.push\(g\);/.test(hl), 'nilai balik fungsi sorot-lah yang masuk S.hitKub');
+
+console.log('=== hapus pencarian lalu scan ulang ===');
+const blokBersih = kode(potong("clr.addEventListener('click'", "var lgd = $('s3dLegend')"));
+ok(/batalkanCari\(\);/.test(blokBersih),
+  'tombol BERSIH juga membatalkan pencarian sepenuhnya');
+ok(!/highlight\(\[\]\); showRak\(null\);/.test(blokBersih),
+  'BERSIH tidak lagi hanya menghapus sorot dan meninggalkan state');
+const iSr = blokBersih.indexOf('showRak(null)');
+ok(iSr > -1, 'BERSIH tetap menutup rak yang tampil');
+ok(blokBersih.indexOf('batalkanCari()') < iSr,
+  'reset pencarian dilakukan SEBELUM menutup rak');
+
+
+/* Bug yang dilaporkan user: barang 100 pcs, scan pertama jalan (zoom +
+   box muncul), lalu pencarian dihapus, scan lagi -> TIDAK ada zoom dan box
+   di dalam rak/level tidak tampil, hanya selector rak.
+   Akarnya: S.cariPid tidak dikosongkan saat pencarian dibatalkan, sehingga
+   guard `pidBaru !== S.cariPid` menahannya. */
+const kodeKetik = kode(blokKetik);
+const iKosong = kodeKetik.indexOf('if (!ketik && l.length === 0)');
+const iZoom4 = kodeKetik.indexOf('fokusLokasi(0, DUR_ZOOM)');
+ok(iKosong > -1, 'kolom dikosongkan ditangani sebagai pembatalan, bukan diabaikan');
+ok(iKosong < iZoom4, 'pembatalan dijalankan SEBELUM logika zoom');
+ok(/batalkanCari\(\);[\s\S]{0,120}s3dTitle/.test(blokKetik),
+  'pembatalan mengosongkan panel supaya tidak tertinggal isi rak lama');
+/* Tombol BERSIH harus sama */
+
+// panel harus benar-benar dikosongkan, bukan cuma dihapus sorotnya
+ok(kodeKetik.indexOf("if (te) te.textContent = '';") > iKosong,
+  'judul panel ikut dikosongkan di dalam cabang pembatalan');
+ok(/if \(be\) be\.innerHTML = '';/.test(blokKetik),
+  'panel dikosongkan penuh — isi lama bukan menyesatkan');
+/* Yang menentukan: pemanggilan batalkanCari() ada DI DALAM cabang itu */
+const iKosongB = blokKetik.indexOf('if (!ketik && l.length === 0) {');
+const iBatal4 = blokKetik.indexOf('batalkanCari()', iKosongB);
+const iTutupB = blokKetik.indexOf('}', blokKetik.indexOf('be.innerHTML', iBatal4));
+ok(iBatal4 > iKosongB && iBatal4 < iTutupB,
+  'batalkanCari() benar-benar dipanggil di dalam cabang "kolom kosong"');
+
 console.log('=== SKU dobel & produk tanpa posisi ===');
 /* Master user punya INX1033-6 dua kali; hanya satu yang punya posisi.
    Kalau hasil pencarian tidak diurutkan, l[0] bisa jadi entri kosong dan
@@ -251,7 +321,7 @@ ok(/perbaruiDetail\(\);/.test(blokBatal), 'level yang dibuka ditutup lagi');
 ok(/if \(!l\.length && ketik\.length > 1\)/.test(blokKetik),
   'jalur "tidak ditemukan" ditangani secara eksplisit');
 const iBatal = blokKetik.indexOf('batalkanCari()');
-const iZoom3 = blokKetik.indexOf('fokusLokasi(0, DUR_ZOOM)');
+const iZoom3 = kodeKetik.indexOf('fokusLokasi(0, DUR_ZOOM)');
 ok(iBatal > -1 && iBatal < iZoom3,
   'pembatalan dipanggil SEBELUM logika zoom, bukan sesudahnya');
 ok(/tidak ada di GudangKu/.test(src), 'panel menjelaskan SKU tidak ada di GudangKu');

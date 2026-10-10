@@ -1429,8 +1429,15 @@
   function sorotSpesifik(mesh) {
     var parent = mesh.parent;
     if (!parent) return null;
-    /* kawat kuning (sorot yang sudah ada) */
-    sorot(mesh, '#ffcf33');
+    /* Kawat kuning (sorot yang sudah ada).
+       🔴 YANG DIKEMBALIKAN HARUS KAWAT INI, BUKAN mesh produk.
+       highlight() memasukkan nilai balik ke S.hitKub, dan pada
+       panggilan berikutnya isinya dibuang dengan lepas() — yang
+       menghapus dari parent. Kalau yang dikembalikan mesh produk,
+       setiap pencarian berikutnya mencabut kotak barang itu dari rak.
+       Gejalanya persis seperti yang dilaporkan: kotak di dalam rak
+       berhenti tampil, padahal produknya ada. */
+    var kawat = sorot(mesh, '#ffcf33');
     var gx = mesh.position.x, gy = mesh.position.y, gz = mesh.position.z;
     var w = Math.max(0.02, mesh.scale.x), d = Math.max(0.02, mesh.scale.z);
     /* PANCAR: kolom cahaya, sengaja dibuat lebih tinggi dari level di atasnya
@@ -1447,7 +1454,7 @@
     parent.add(punya(lb));
     (S.pancaran = S.pancaran || []).push(pancar, lb);
     redupkanLain(mesh);
-    return mesh;
+    return kawat;   /* dekorasi, bukan mesh produk */
   }
   /* Redupkan semua kubus lain pada rak+level yang sama supaya satu barang
      benar-benar menonjol. Mesh/material tiap kubus dibuat sendiri di build(),
@@ -2304,6 +2311,18 @@
             ? (l.length ? l.length + ' SKU' : '✕ tidak ditemukan')
             : '';
         }
+        /* KOLOM DIKOSONGKAN = pengguna membatalkan pencarian.
+           Dulu state dibiarkan utuh: S.cariPid tetap terisi, jadi ketika
+           SKU yang sama di-scan ulang guard `pidBaru !== S.cariPid`
+           menahannya — tidak ada zoom, tidak ada pancar, tidak ada box
+           yang muncul. Rasanya "sekali jalan, lalu mati". */
+        if (!ketik && l.length === 0) {
+          batalkanCari();
+          var te = $('s3dTitle'), ge = $('s3dTag'), be = $('s3dBody');
+          if (te) te.textContent = '';
+          if (ge) ge.textContent = '';
+          if (be) be.innerHTML = '';
+        }
         /* TIDAK KETEMU — bersihkan semuanya. Ini jalur yang paling sering
            terjadi di usage nyata: user mengetik SKU dari iNOX yang belum
            pernah diimpor ke GudangKu. */
@@ -2415,7 +2434,11 @@
       clr.addEventListener('click', function () {
         if (q) q.value = '';
         if ($('s3dHits')) $('s3dHits').textContent = '';
-        highlight([]); showRak(null);
+        /* Sama seperti kolom dikosongkan: reset penuh. Dulu hanya
+           highlight([]) + showRak(null) — cariPid & bukaLv tetap hidup
+           sehingga scan berikutnya tidak bereaksi. */
+        batalkanCari();
+        showRak(null);
       });
     }
     /* ketuk legenda zona → filter zona */
