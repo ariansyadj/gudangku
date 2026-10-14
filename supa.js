@@ -79,6 +79,7 @@
       reset: !!reset, level: lvOf(level), slot: slOf(slot), device: st.device, ts: new Date().toISOString() });
     jsave(SCAN_KEY, q.slice(-2000)); // ponytail: ceiling 2000 antre; lebih tua dibuang, sync manual.
     status('ok');
+    if (on()) pushDebounce(); // jalur cepat: scan langsung antre kirim (~2 dtk), tanpa tunggu timer.
   }
 
   /* ---------- PUSH: lokal → server ---------- */
@@ -155,7 +156,7 @@
       } while (rows.length === 1000);
       // 2) scan log baru → terapkan sebagai delta per (opname,produk,rak,level,slot)
       const sSince = st.lastScanPull ? `&ts=gte.${encodeURIComponent(mundur(st.lastScanPull))}` : '';
-      let sp = 0, logs, ap = new Set(jload(APPLIED_KEY, []) || []), apNew = false;
+      let sp = 0, logs, ap = new Set(jload(APPLIED_KEY, []) || []), apNew = false, terima = 0, tolak = 0;
       applying = true;
       try {
         do {
@@ -164,14 +165,29 @@
             if (ap.has(l.id)) continue;
             ap.add(l.id); apNew = true;
             const it = cariItem(l.opname_id, l.produk_id, l.rak_id, l.level, l.slot);
+            let r = null;
             if (l.reset) { if (it) GK.opnameItemHapus([it.id]); }
-            else if (it) GK.opnameItemSet(l.opname_id, l.produk_id, l.rak_id, l.qty_sistem, Number(it.qty_fisik) + Number(l.delta), l.alasan, l.level, l.slot);
-            else GK.opnameItemTambah(l.opname_id, l.produk_id, l.rak_id, l.qty_sistem, Math.max(0, Number(l.delta)), l.alasan, l.level, l.slot);
+            else if (it) r = GK.opnameItemSet(l.opname_id, l.produk_id, l.rak_id, l.qty_sistem, Number(it.qty_fisik) + Number(l.delta), l.alasan, l.level, l.slot);
+            else r = GK.opnameItemTambah(l.opname_id, l.produk_id, l.rak_id, l.qty_sistem, Math.max(0, Number(l.delta)), l.alasan, l.level, l.slot);
+            // penjaga lokasi bisa menolak (data rak beda antar HP) — jangan diam.
+            if (r && r.ok === false) { tolak++; console.warn('scan ditolak:', r.pesan, l); }
+            else terima++;
             changed = true;
           }
           sp++;
         } while (logs.length === 1000);
       } finally { applying = false; }
+      // Kabari hanya bila penting: sync manual, atau user TIDAK di halaman
+      // opname/3D (di halaman opname daftarnya sudah refresh sendiri;
+      // toast tiap 6 dtk + bunyi = spam).
+      const hal = document.querySelector('.page.active');
+      const diOpname = hal && (hal.id === 'page-opname' || hal.id === 'page-3d');
+      const kabari = manual || !diOpname;
+      if (terima > 0 && kabari && typeof toast === 'function' && document.visibilityState === 'visible') toast(`↓ ${terima} scan masuk`);
+      if (tolak > 0) {
+        console.warn(`sync: ${tolak} scan ditolak penjaga lokasi`);
+        if (typeof toast === 'function' && document.visibilityState === 'visible') toast(`⚠️ ${tolak} scan ditolak (rak beda lokasi)`);
+      }
       if (apNew) jsave(APPLIED_KEY, [...ap].slice(-2000));
       st = jload(ST_KEY, {}); st.lastPull = t0; st.lastScanPull = t0; jsave(ST_KEY, st);
       if (changed) { // tulis gabungan sekali, tanpa picu push ulang
@@ -279,10 +295,17 @@
   document.addEventListener('DOMContentLoaded', () => {
     bungkus(); initUI();
     if (on()) setTimeout(() => syncNow(false).then(ingatSidik), 1500);
+    // Timer adaptif: halaman opname/3D tarik tiap 6 dtk, lainnya 15 dtk.
+    let lastAuto = 0;
     setInterval(() => {
-      if (on() && document.visibilityState === 'visible' && navigator.onLine)
+      if (!on() || syncing || document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const ap = document.querySelector('.page.active');
+      const cepat = ap && (ap.id === 'page-opname' || ap.id === 'page-3d');
+      if (Date.now() - lastAuto >= (cepat ? 6000 : 15000)) {
+        lastAuto = Date.now();
         syncNow(false).then((c) => { if (c) ingatSidik(); });
-    }, 15000);
+      }
+    }, 3000);
     window.addEventListener('online', () => on() && syncNow(false));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && on()) pull(false); });
   });
