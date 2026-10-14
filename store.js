@@ -16,6 +16,12 @@ const GK = (() => {
     posisi: [],      // {id, produk_id, rak_id, level, slot, qty}  slot="" kalau tanpa kotak
     mutasi: [],      // {id, produk_id, rak_id, tipe, qty, ref, oleh, alasan, waktu}
     opname: [],      // {id, kode, lokasi_id, status, mulai, selesai, oleh}
+    /* RETUR — barang kembali ke gudang tapi belum tentu layak jual.
+       Rak karantina = rak yang ditandai peran:'retur'.
+       Siklus hidup: masuk (Menunggu cek) → Layak (balik ke rak normal)
+                              → Cacat (tetap dikarantina, ditandai)
+                              → Tolak (sisa dibuang lewat Keluar). */
+    retur: [],       // {id, kode, produk_id, qty, kondisi, rak_asal, rak_karantina, level, slot, catatan, waktu, oleh, ditutup, hasil_rak_id}
     opname_item: [], // {id, opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan}
     transfer: [],    // {id, kode, dari_lokasi, ke_lokasi, status, catatan, tgl_kirim, tgl_terima, oleh_kirim, oleh_terima}
     transfer_item: [], // {id, transfer_id, produk_id, rak_asal, rak_tujuan, qty_kirim, qty_terima, selisih}
@@ -77,6 +83,10 @@ const GK = (() => {
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(db)); }
     catch (e) { console.error('save gagal', e); }
+    /* beri tahu listener (mis. tampilan 3D) bahwa data berubah.
+       Event hanya phosphorescent — penerima wajib debounce sendiri. */
+    try { if (typeof window !== 'undefined' && window.dispatchEvent) window.dispatchEvent(new CustomEvent('gk:simpan')); }
+    catch (e) { /* CustomEvent tidak tersedia → diamkan */ }
   }
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -85,6 +95,166 @@ const GK = (() => {
   function logAksi(aksi, detail) {
     db.log.unshift({ id: uid(), aksi, detail, waktu: now(), oleh: db.meta.user || 'admin' });
     if (db.log.length > 500) db.log.length = 500;
+  }
+
+  /* ============================================================
+     RETUR — rak karantina + 3 kondisi hasil cek
+     ------------------------------------------------------------
+     Prinsip:
+     · Barang retur TIDAK langsung bisa dijual lagi → masuk rak karantina
+       (rak berperan 'retur'), dicatat dengan kondisi "Menunggu Cek".
+     · Setelah diperiksa user memilih salah satu hasil:
+         Layak → barang dikembalikan ke rak normal (bisa dijual)
+         Cacat → tetap di karantina, ditandai supaya tidak ikut terjual
+         Tolak → barang dibuang lewat menu Keluar (Retur Tolak)
+     · Semua perpindahan stok lewat kurangStok/tambahStok yang SAMA dengan
+       menu lain, jadi stok, riwayat, dan undo tetap konsisten.
+     · Satu retur = satu produk satu lokasi. WAJIB cek lokasi rak asal dan
+       rak karantina sama, kalau tidak retur bisa menguras stok lokasi lain.
+     ============================================================ */
+  const RETUR_KONDISI = { MENUNGGU: 'Menunggu Cek', LAYAK: 'Layak', CACAT: 'Cacat', TOLAK: 'Tolak' };
+  const RETUR_PERAN = 'retur';
+
+  /* ---- rak karantina ---- */
+  function rakPeran(rak_id) { const r = db.rak.find(x => x.id === rak_id); return (r && r.peran) || 'gudang'; }
+  function rakSetPeran(rak_id, peran) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    const p = peran === RETUR_PERAN ? RETUR_PERAN : 'gudang';
+    if (rakPeran(rak_id) === p) return { ok: true, rak: r };
+    /* Syarat peran BERUBAH, dua arah — keduanya wajib supaya rak tidak
+       pernah terseset / macet:
+       · jadi KARANTINA → rak harus KOSONG. Kalau rak berbarang jualan
+         ditandai karantina, barangnya ikut jadi "retur" secara diam-diam dan
+         rak tidak bisa dikembalikan karena isinya tidak pernah keluar.
+       · jadi NORMAL → tidak boleh ada retur yang belum selesai dicek.
+         Barang retur yang sudah "Tolak" sudah dikeluarkan, "Layak" sudah
+         dipindah ke rak normal — jadi sisa kerak sudah bukan barang retur. */
+    const isi = posisiDiRak(rak_id).reduce((t, x) => t + Number(x.qty || 0), 0);
+    if (p === RETUR_PERAN && isi > 0)
+      return { ok: false, pesan: `Rak harus dikosongkan dulu sebelum ditandai karantina (sekarang berisi ${isi} pcs barang normal).` };
+    if (p === 'gudang') {
+      const nunggu = db.retur.filter(x => x.rak_karantina === rak_id && !x.ditutup).length;
+      if (nunggu > 0)
+        return { ok: false, pesan: `Ada ${nunggu} retur yang belum selesai dicek di rak ini. Tentukan hasilnya dulu (Layak / Cacat / Tolak).` };
+    }
+    r.peran = p;
+    logAksi('rak.peran', `${r.kode} → ${p}`); save();
+    return { ok: true, rak: r };
+  }
+  function rakReturList(lokasi_id) {
+    const lokId = lokasi_id || db.meta.lokasi_aktif;
+    return petaRak(lokId).filter(pr => (pr.rak.peran || 'gudang') === RETUR_PERAN);
+  }
+  function lokasiDariRak(rak_id) {
+    const r = db.rak.find(x => x.id === rak_id);
+    const z = r ? db.zona.find(x => x.id === r.zona_id) : null;
+    return z ? z.lokasi_id : null;
+  }
+
+  /* ---- daftar retur ---- */
+  function returList(lokasi_id) {
+    const lokId = lokasi_id || db.meta.lokasi_aktif;
+    return db.retur.filter(r => !lokasi_id || lokasiDariRak(r.rak_karantina) === lokId);
+  }
+  function returCari(id) { return db.retur.find(r => r.id === id) || null; }
+  function returRingkas(lokasi_id) {
+    const list = returList(lokasi_id);
+    const per = {};
+    list.forEach(r => { per[r.kondisi] = (per[r.kondisi] || 0) + Number(r.qty || 0); });
+    return {
+      total: list.length,
+      menunggu: list.filter(r => !r.ditutup && r.kondisi === RETUR_KONDISI.MENUNGGU).length,
+      perKondisi: per,
+      jumlah: Object.keys(per).reduce((t, k) => t + per[k], 0)
+    };
+  }
+
+  /* ---- retur masuk (pindah ke karantina) ---- */
+  function returMasuk(produk_id, dari_rak, karantina_rak, qty, catatan, level, slot) {
+    if (!izin('ubah', lokasiDariRak(dari_rak))) return { ok: false, pesan: 'Tidak berhak di lokasi ini' };
+    const q = Number(qty);
+    if (!Number.isFinite(q) || q <= 0) return { ok: false, pesan: 'Jumlah harus lebih dari 0' };
+    if (dari_rak === karantina_rak) return { ok: false, pesan: 'Rak asal dan rak karantina tidak boleh sama' };
+    if (!db.rak.find(x => x.id === karantina_rak)) return { ok: false, pesan: 'Rak karantina tidak ditemukan' };
+    if (rakPeran(karantina_rak) !== RETUR_PERAN)
+      return { ok: false, pesan: 'Rak tujuan harus ditandai sebagai RAK KARANTINA (Master Rak → peran)' };
+    const lAsal = lokasiDariRak(dari_rak), lKarantina = lokasiDariRak(karantina_rak);
+    if (!lAsal || lAsal !== lKarantina)
+      return { ok: false, pesan: 'Rak asal dan rak karantina harus satu lokasi yang sama' };
+    const lv = (level === undefined || level === null || level === '') ? null : Number(level);
+    const k = kurangStok(produk_id, dari_rak, q, lv, slot);
+    if (!k.ok) return { ok: false, pesan: k.pesan };
+    const lvAsal = lv !== null ? lv : ((k.rincian[0] || {}).level || 1);
+    const slAsal = slot !== undefined && slot !== null ? slot : ((k.rincian[0] || {}).slot || '');
+    /* masuk ke karantina di level yang sama supaya tidak menumpuk sembarangan —
+       TAPI dibatasi level_count karantina. Tanpa batas, stok bisa tercatat di
+       level yang tidak ada di rak itu (mis. L3 di rak 1 level) sehingga tidak
+       tampil di 3D/panel padahal ada di data. */
+    const kar = db.rak.find(x => x.id === karantina_rak);
+    const maksKar = kar ? (Number(kar.level_count) || 1) : 1;
+    const lvTujuan = Math.min(Math.max(1, Number(lvAsal) || 1), Math.max(1, maksKar));
+    tambahStok(produk_id, karantina_rak, lvTujuan, q, slAsal);
+    catatMutasi(produk_id, dari_rak, TIPE.RETUR, -q, '', catatan || 'Retur masuk karantina', lvAsal, slAsal,
+      rakLengkap(dari_rak).label + ' → ' + rakLengkap(karantina_rak).label);
+    catatMutasi(produk_id, karantina_rak, TIPE.RETUR, q, '', 'Masuk rak karantina', lvTujuan, slAsal,
+      rakLengkap(karantina_rak).label);
+    const n = db.retur.filter(r => r.lokasi_id === lAsal).length + 1;
+    const kode = `RTN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`;
+    const r = {
+      id: uid(), kode, lokasi_id: lAsal, produk_id,
+      qty: q, kondisi: RETUR_KONDISI.MENUNGGU,
+      rak_asal: dari_rak, rak_karantina: karantina_rak, level: lvTujuan, slot: slAsal,
+      catatan: catatan || '', waktu: now(), oleh: db.meta.user || 'admin',
+      ditutup: false, hasil_rak_id: null, decided_at: null, decided_by: null
+    };
+    db.retur.unshift(r);
+    notifTambah('retur', 'Retur menunggu cek', `${kode} · ${(db.produk.find(p => p.id === produk_id) || {}).nama || produk_id} — ${q} pcs menunggu pemeriksaan`, r.id);
+    logAksi('retur.masuk', `${kode} ${q} pcs`); save();
+    return { ok: true, retur: r };
+  }
+
+  /* ---- hasil cek retur ---- */
+  function returTentukan(id, kondisi, catatan, hasil_rak_id) {
+    const r = returCari(id);
+    if (!r) return { ok: false, pesan: 'Data retur tidak ditemukan' };
+    if (r.ditutup) return { ok: false, pesan: `Retur ${r.kode} sudah ditutup dengan hasil "${r.kondisi}"` };
+    const k = String(kondisi || '').trim();
+    if ([RETUR_KONDISI.LAYAK, RETUR_KONDISI.CACAT, RETUR_KONDISI.TOLAK].indexOf(k) < 0)
+      return { ok: false, pesan: 'Hasil harus salah satu: Layak / Cacat / Tolak' };
+
+    if (k === RETUR_KONDISI.TOLAK) {
+      /* barang dibuang dari karantina — dicatat Keluar supaya total stok turun */
+      const rk = kurangStok(r.produk_id, r.rak_karantina, r.qty, r.level, r.slot);
+      if (!rk.ok) return { ok: false, pesan: 'Gagal mengeluarkan dari karantina: ' + rk.pesan };
+      catatMutasi(r.produk_id, r.rak_karantina, 'Keluar', r.qty, r.kode, 'Retur ditolak', r.level, r.slot);
+      r.kondisi = k; r.catatan = catatan || r.catatan; r.ditutup = true;
+      r.hasil_rak_id = null; r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.tolak', `${r.kode} ${r.qty} pcs dibuang`);
+    } else if (k === RETUR_KONDISI.LAYAK) {
+      if (!hasil_rak_id) return { ok: false, pesan: 'Pilih rak tujuan untuk barang yang Layak' };
+      if (!db.rak.find(x => x.id === hasil_rak_id)) return { ok: false, pesan: 'Rak tujuan tidak ditemukan' };
+      if (rakPeran(hasil_rak_id) === RETUR_PERAN)
+        return { ok: false, pesan: 'Rak tujuan tidak boleh rak karantina — barang Layak harus kembali ke raknormal' };
+      if (lokasiDariRak(hasil_rak_id) !== r.lokasi_id)
+        return { ok: false, pesan: 'Rak tujuan harus di lokasi yang sama dengan retur ini' };
+      /* PAKAI pindahkanRak (sudah rollback kalau gagal) supaya tidak Half-Turun */
+      const mv = pindahRak(r.produk_id, r.rak_karantina, hasil_rak_id, r.qty,
+        'Retur layak → rak normal', r.level, r.level);
+      if (!mv.ok) return { ok: false, pesan: mv.pesan };
+      r.kondisi = k; r.catatan = catatan || r.catatan; r.ditutup = true;
+      r.hasil_rak_id = hasil_rak_id; r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.layak', `${r.kode} → ${rakLengkap(hasil_rak_id).label}`);
+    } else {
+      /* Cacat: TETAP di karantina, hanya ditandai. Stok tidak bergerak. */
+      r.kondisi = k; r.catatan = catatan || r.catatan;
+      r.ditutup = false;
+      r.decided_at = now(); r.decided_by = db.meta.user || 'admin';
+      logAksi('retur.cacat', `${r.kode} ditandai Cacat`);
+    }
+    notifTambah('retur', 'Hasil retur: ' + k, `${r.kode} — ${r.qty} pcs ${k}`, r.id);
+    save();
+    return { ok: true, retur: r };
   }
 
   /* ---------- TRANSFER ANTAR LOKASI (2 langkah) ---------- */
@@ -651,6 +821,9 @@ const GK = (() => {
       }
     });
     logAksi('produk.impor', `${hasil.baru} baru, ${hasil.update} update`);
+    /* Impor massal = perubahan besar. Tanpa backup, satu impor salah
+       hampir tidak bisa dibatalkan (tidak ada tombol undo impor). */
+    backupSimpan('sebelum impor ' + (hasil.baru + hasil.update) + ' produk');
     save();
     return { ok: true, ...hasil };
   }
@@ -757,38 +930,29 @@ const GK = (() => {
      ============================================================ */
   function imporTerpadu(teks, lokasi_id, sumber) {
     if (!lokasi_id) return { ok: false, pesan: 'Pilih lokasi dulu' };
-    const { header, data } = pecahTeks(teks);
-    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
 
-    const kolom = tebakKolomStok(header);
-    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+    /* BACA LEWAT excellen() — pratinjau & impor memakai aggregator yang
+       sama, jadi angka di layar pasti sama dengan yang ditulis. */
+    const x = excellen(teks, lokasi_id);
+    if (!x.ok) return { ok: false, pesan: x.pesan || 'Data kosong' };
+    if (x.kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan' };
+    if (!x.baris.length) return { ok: false, pesan: 'Tidak ada baris yang cocok dengan cabang tujuan' };
 
-    // --- 1) produk: impor yang belum ada ---
+    const kolom = x.kolom;
     let produkBaru = 0, produkAda = 0;
     const skuProduk = new Set(db.produk.map(p => p.sku.toLowerCase()));
 
     // --- 2) stok sistem: ganti data lokasi ini ---
-    db.stok_sistem = db.stok_sistem.filter(x => x.lokasi_id !== lokasi_id);
+    db.stok_sistem = db.stok_sistem.filter(v => v.lokasi_id !== lokasi_id);
     const batch = 'S' + Date.now().toString(36).toUpperCase();
 
-    let masuk = 0, jumlahUnit = 0, produkTerpakai = 0;
-    let dipetakan = 0, rakTidakDitemukan = 0;
-    const sudah = new Set();
+    let masuk = 0, jumlahUnit = 0, dipetakan = 0, rakTidakDitemukan = 0;
 
-    data.forEach(r => {
-      const sku = String(r[kolom.sku] || '').trim();
-      if (!sku || sudah.has(sku)) return;
-      sudah.add(sku);
+    x.baris.forEach(e => {
+      const sku = e.sku, nama = e.nama, varian = e.varian, kategori = e.kategori, stok = e.stok;
 
-      const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
-      const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
-      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
-      let stok = String(r[kolom.stok] || '0').replace(/[^\d.-]/g, '');
-      stok = Number(stok) || 0;
-
-      // tambahkan ke master produk kalau belum ada
+      // --- 1) produk: tambah yang belum ada ---
       if (nama && !skuProduk.has(sku.toLowerCase())) {
-        // varian "DUMMY" bukan varian nyata
         const varBersih = /^dummy$/i.test(varian) ? '' : varian;
         db.produk.push({
           id: uid(), sku, nama, varian: varBersih,
@@ -800,24 +964,21 @@ const GK = (() => {
         produkAda++;
       }
 
-      // simpan stok sistem
       db.stok_sistem.push({
         id: uid(), lokasi_id, batch, sku, nama, varian,
         kategori, stok, diimpor: now()
       });
       masuk++;
       jumlahUnit += stok;
-      produkTerpakai++;
 
       // kalau ada kolom RAK → sekalian petakan posisi
       if (kolom.rak !== null) {
-        const kodeRak = String(r[kolom.rak] || '').trim();
+        const kodeRak = e.kodeRak || '';
         if (kodeRak) {
           const rak = rakDariKode(kodeRak, lokasi_id);
           if (rak) {
-            const prod = db.produk.find(x => x.sku.toLowerCase() === sku.toLowerCase());
+            const prod = db.produk.find(y => y.sku.toLowerCase() === sku.toLowerCase());
             if (prod && stok > 0) {
-              // hapus posisi lama produk ini di rak itu, lalu set
               const ada = db.posisi.find(p => p.produk_id === prod.id && p.rak_id === rak.id && Number(p.level) === 1 && !p.slot);
               if (ada) ada.qty = stok;
               else db.posisi.push({ id: uid(), produk_id: prod.id, rak_id: rak.id, level: 1, slot: '', qty: stok });
@@ -838,48 +999,157 @@ const GK = (() => {
     if (db.stok_sistem_meta.length > 50) db.stok_sistem_meta.length = 50;
 
     logAksi('impor.terpadu', `${produkBaru} produk baru, ${masuk} stok sistem, ${dipetakan} dipetakan`);
+    /* impor stok sistem menimpa seluruh stok cabang tsb — wajib backup,
+       tidak ada tombol undo untuk impor */
+    backupSimpan('sebelum impor stok ' + (x.dipakaiCabang || lokasi_id) + ' (' + masuk + ' produk)');
     save();
-    return { ok: true, batch, masuk, jumlahUnit, produkBaru, produkAda, dipetakan, rakTidakDitemukan };
+    return {
+      ok: true, batch, masuk, jumlahUnit, produkBaru, produkAda, dipetakan, rakTidakDitemukan,
+      /* rekonsiliasi: kalau ini tidak sama dengan pratinjau, ada bug */
+      cabangDipakai: x.dipakaiCabang, dicampur: x.dicampur, gabungBaris: x.gabungSku
+    };
   }
 
+
   /* Pratinjau impor terpadu */
-  function imporTerpaduPratinjau(teks) {
+  /* ============================================================
+     SATU SUMBER UNTUK PRATINJAU & IMPOR
+     Semua baris file -> daftar TERAGREGASI per (SKU, varian) per cabang.
+     Dipakai imporTerpaduPratinjau() DAN imporTerpadu() supaya angka yang
+     dilihat user PASTI sama dengan angka yang ditulis. Dulu keduanya
+     menghitung sendiri-sendiri dengan parser berbeda (pratinjau pakai
+     ambilStok, impor pakai replace polos) → "2.193" terbaca 2.193 di impor
+     tapi 2193 di pratinjau.
+     ============================================================ */
+  function tebakKolomLokasi(header) {
+    for (let i = 0; i < header.length; i++) {
+      const t = String(header[i] || '').toLowerCase().trim();
+      if (/^lokasi$|location|^cabang$|^branch$|^gudang$|^toko$/.test(t)) return i;
+    }
+    return null;
+  }
+
+  /* excellen: baris file -> { sku, nama, varian, kategori, stok, lokasi, ... } */
+  function excellen(teks, lokasiId) {
     const p = pecahTeks(teks);
     const { header, data } = p;
-    if (!header.length || !data.length) return { ok: false, pesan: 'Data kosong' };
     const kolom = tebakKolomStok(header);
-    if (kolom.stok === null) return { ok: false, pesan: 'Kolom stok tidak ditemukan. Pastikan ada kolom "Stok (Pc)".' };
+    kolom.lokasi = tebakKolomLokasi(header);
 
-    const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
-    const sudah = new Set();
-    let produkBaru = 0, produkAda = 0, totalUnit = 0, dilewati = 0, stokCuriga = 0;
-    let stokKosong = 0;
-    const contoh = [];
+    /* Kumpulkan semua baris lebih dulu —JANGAN buang duplikat di sini.
+       SKU yang sama bisa muncul beberapa kali (mis. 1 baris per cabang,
+       atau 1 baris per zona). Yang benar dijumlahkan, bukan diambil
+       baris pertama — itu sumber angka yang meleset. */
+    const peta = new Map();   /* key = lokasi|sku|varian */
+    const cabangDiFile = new Map();
+    let barisKosong = 0, curiga = 0, gabungSku = 0;
 
     data.forEach(r => {
       const sku = String(r[kolom.sku] || '').trim();
-      if (!sku || sudah.has(sku)) { dilewati++; return; }
-      sudah.add(sku);
+      if (!sku) { barisKosong++; return; }
       const nama = kolom.nama !== null ? String(r[kolom.nama] || '').trim() : '';
       const varian = kolom.varian !== null ? String(r[kolom.varian] || '').trim() : '';
-      const selStok = r[kolom.stok];
-      if (selStok === undefined || String(selStok).trim() === '') stokKosong++;
-      const st = ambilStok(selStok);
-      totalUnit += st.nilai;
-      if (st.curiga) { stokCuriga++; }
-      if (nama && !skuAda.has(sku.toLowerCase())) produkBaru++; else produkAda++;
-      if (contoh.length < 6) contoh.push({ sku, nama, varian, stok: st.nilai });
+      const kategori = kolom.kategori !== null ? String(r[kolom.kategori] || '').trim() : '';
+      const lokasi = kolom.lokasi !== null ? String(r[kolom.lokasi] || '').trim() : '';
+      if (lokasi) cabangDiFile.set(lokasi, (cabangDiFile.get(lokasi) || 0) + 1);
+
+      const st = ambilStok(r[kolom.stok]);
+      if (st.curiga) curiga++;
+
+      const key = lokasi + '|' + sku.toLowerCase() + '|' + varian.toLowerCase();
+      let e = peta.get(key);
+      if (!e) {
+        e = { sku, nama, varian, kategori, lokasi, stok: 0, baris: 0 };
+        peta.set(key, e);
+      }
+      e.stok += st.nilai;        /* PENJUMLAHAN — bukan menimpa */
+      e.baris++;
+      if (!e.nama && nama) e.nama = nama;
+      if (!e.kategori && kategori) e.kategori = kategori;
+    });
+    peta.forEach(e => { if (e.baris > 1) gabungSku += e.baris - 1; });
+
+    /* --- tentukan cabang tujuan ---
+       Kalau file punya kolom Lokasi dan isinya lebih dari satu cabang,
+       JANGAN pernah mencampur: hanya baris milik cabang tujuan yang
+       dipakai. Baris tanpa nilai cabang di file multi-cabang TIDAK boleh
+       ikut — itu produk tanpa cabang (0 stok) dan akan mengacaukan daftar.
+       Kalau file cuma satu cabang, baris kosong lokasi tetap dipakai:
+       ekspor satu cabang sering membiarkan kolom itu kosong. */
+    const semuaCabang = Array.from(cabangDiFile.keys()).filter(x => x);
+    let dipakaiCabang = '', dicampur = false, tanpaCabang = 0;
+    let baris = Array.from(peta.values());
+    if (semuaCabang.length > 1) {
+      dicampur = true;
+      const tujuan = kodeLokasiTujuan(lokasiId);
+      dipakaiCabang = tujuan || '';
+      const semua = baris;
+      /* Mode ketat: baris tanpa nilai cabang TIDAK boleh ikut. File iNOX
+         multi-cabang punya ratusan baris produk tanpa cabang (stok 0) —
+         kalau ikut, daftar produk cabang ini jadi berantakan. */
+      baris = semua.filter(e => !!e.lokasi && cocokLokasi(e.lokasi, tujuan));
+      tanpaCabang = semua.filter(e => !e.lokasi).length;
+    }
+
+    return {
+      ok: !!(header.length && data.length),
+      pesan: (!header.length || !data.length) ? 'Data kosong' : '',
+      kolom, header, pemisah: p.pemisah,
+      baris,
+      semuaCabang, dipakaiCabang, dicampur,
+      barisKosong, curiga, gabungSku, tanpaCabang,
+      barisDibuang: p.barisDibuang || 0,
+      kolomTidakKonsisten: p.barisDibuang || 0,
+      totalUnit: baris.reduce((s, e) => s + e.stok, 0)
+    };
+  }
+
+  /* kode lokasi tujuan (mis. "KWSN") */
+  function kodeLokasiTujuan(lokasiId) {
+    const l = db.lokasi.find(x => x.id === lokasiId);
+    if (!l) return '';
+    return (l.kode || l.nama || '').trim().toUpperCase();
+  }
+  /* "KWSN - Mega Mas", "KWSN", "Mega Mas" → cocok dengan kode lokasi */
+  function cocokLokasi(teksLokasi, kode) {
+    const a = String(teksLokasi || '').trim().toUpperCase();
+    if (!a || !kode) return true;      /* tidak ada info → jangan menebak, biarkan */
+    return a === kode || a.indexOf(kode) >= 0;
+  }
+
+  function imporTerpaduPratinjau(teks, lokasi_id) {
+    const x = excellen(teks, lokasi_id);
+    if (!x.ok) return { ok: false, pesan: x.pesan };
+
+    const skuAda = new Set(db.produk.map(p => p.sku.toLowerCase()));
+    let produkBaru = 0, produkAda = 0, stokKosong = 0;
+    const contoh = [];
+    x.baris.forEach(e => {
+      if (e.nama && !skuAda.has(e.sku.toLowerCase())) produkBaru++; else produkAda++;
+      if (contoh.length < 6) contoh.push({ sku: e.sku, nama: e.nama, varian: e.varian, stok: e.stok });
     });
 
     const hasil = {
-      ok: true, kolom, header, jumlah: sudah.size, totalUnit,
-      produkBaru, produkAda, dilewati, contoh, stokCuriga,
-      kolomTidakKonsisten: p.barisDibuang || 0, stokKosong,
+      ok: true, kolom: x.kolom, header: x.header, pemisah: x.pemisah,
+      jumlah: x.baris.length, totalUnit: x.totalUnit,
+      produkBaru, produkAda, dilewati: x.barisKosong, contoh, stokCuriga: x.curiga,
+      kolomTidakKonsisten: x.kolomTidakKonsisten,
+      stokKosong: x.baris.some(e => !e.stok && e.baris === 1) ? 1 : 0,
+      /* audit baru — wajib ditampilkan ke user */
+      semuaCabang: x.semuaCabang, dipakaiCabang: x.dipakaiCabang,
+      dicampur: x.dicampur, gabungBaris: x.gabungSku, tanpaCabang: x.tanpaCabang,
       totalProdukSekarang: db.produk.length
     };
     const v = validasiImporStok(hasil);
     hasil.peringatan = v.pesan;
     hasil.bermasalah = v.parah;
+    if (x.dicampur) {
+      hasil.bermasalah = true;
+      hasil.peringatan = hasil.peringatan.concat([
+        `File berisi ${x.semuaCabang.length} cabang (${x.semuaCabang.join(', ')}). ` +
+        `Hanya baris cabang "${x.dipakaiCabang || '?'}" yang akan dipakai — sisanya DIBUANG, bukan dijumlahkan.`
+      ]);
+    }
     return hasil;
   }
 
@@ -976,6 +1246,10 @@ const GK = (() => {
     const opnameIds = opnames.map(o => o.id);
     const fisikMap = {};   // sku → total fisik
     db.opname_item.filter(x => opnameIds.includes(x.opname_id)).forEach(x => {
+      /*只有 rak milik lokasi ini yang boleh ikut. Data lama bisa saja punya
+         item dari rak lokasi lain — kalau ikut dijumlahkan, hasil banding
+         lokasi A jadi tercampur lokasi B tanpa jejak. */
+      if (!rakMilikLokasi(x.rak_id, lokasi_id)) return;
       const p = db.produk.find(y => y.id === x.produk_id);
       if (!p) return;
       fisikMap[p.sku] = (fisikMap[p.sku] || 0) + Number(x.qty_fisik);
@@ -1055,7 +1329,9 @@ const GK = (() => {
 
   /* ---------- RAK ---------- */
   function rakTambah(zona_id, kode, nama, level_count) {
-    const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1 };
+    /* tata = null → posisi dihitung grid otomatis di 3D.
+       tata = {x, z, rot} → posisi manual (denah 2D / geser di 3D). */
+    const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1, tata: null };
     db.rak.push(r); logAksi('rak.tambah', r.kode); save(); return r;
   }
 
@@ -1073,7 +1349,7 @@ const GK = (() => {
       if (adaKode.has(kode.toUpperCase())) { dilewati++; continue; }
       db.rak.push({
         id: uid(), zona_id, kode,
-        nama: 'Rak ' + kode, level_count: Number(level_count) || 1
+        nama: 'Rak ' + kode, level_count: Number(level_count) || 1, tata: null
       });
       adaKode.add(kode.toUpperCase());
       dibuat++;
@@ -1171,6 +1447,7 @@ const GK = (() => {
     }).sort((a, b) => a.label.localeCompare(b.label));
   }
   function rakHapus(id) {
+    backupSimpan('sebelum hapus rak ' + id);
     db.rak = db.rak.filter(r => r.id !== id);
     db.posisi = db.posisi.filter(p => p.rak_id !== id);
     logAksi('rak.hapus', id); save();
@@ -1190,9 +1467,178 @@ const GK = (() => {
     return { rak, zona, lokasi, label: rakLabel(rak) };
   }
 
+  /* ---------- TATA RAK (posisi manual) ----------
+     Rak TIDAK punya koordinat bawaan di data — 3D menghitungnya jadi grid
+     otomatis. Field `tata` hanya berisi OVERRIDE:
+        null            → pakai grid otomatis (rak lama, & hasil reset)
+        {x, z, rot}     → posisi manual dalam METER (rot: 0 atau 1 = 90°)
+     Kenapa override, bukan ganti grid: semua rak lama tanpa `tata` tetap
+     persis seperti sekarang → nol risiko data.
+     Normalisasi (bulat ke SNAP, batasi jarak) di sini supaya denah 2D, geser
+     3D, dan hasil baca semua lewat SATU pintu — tidak bisa berbeda antar
+     pemanggil. Cek tumpang tindih TIDAK di sini: butuh ukuran rak, itu
+     urusan lapisan 3D. */
+  const TATA_SNAP = 0.05, TATA_MAX = 60;
+  /* Dimensi rak = SATU sumber kebenaran. Sebelumnya ada di scene3d.js dan
+     denah butuh angka yang sama; begitu scene3d diubah, denah diam-diam
+     berbeda. Sekarang scene3d & denah membacanya dari sini. */
+  const RAK_DIM = { COLS: 8, RX: 1.55, RZ: 0.80, GAPX: 0.42, GAPZ: 1.50, LVL: 0.44 };
+  function rakDim() { return RAK_DIM; }
+
+  function rapikanTata(t) {
+    if (!t || typeof t !== 'object') return null;
+    const x = Number(t.x), z = Number(t.z);
+    if (!isFinite(x) || !isFinite(z)) return null;
+    const bulat = v => Math.round(v / TATA_SNAP) * TATA_SNAP;
+    const clamp = v => Math.max(-TATA_MAX, Math.min(TATA_MAX, v));
+    return {
+      x: Number(clamp(bulat(x)).toFixed(2)),
+      z: Number(clamp(bulat(z)).toFixed(2)),
+      rot: (Number(t.rot) || 0) ? 1 : 0
+    };
+  }
+  /* ===== MESIN TATA LETAK =====
+     Satu fungsi yang mengubah daftar rak menjadi posisi dunia + bentrok.
+     Dipakai oleh: 3D (scene3d), denah 2D (app.js), dan pengecekan simpan.
+     Kalau tiga tempat punya rumus sendiri, mereka pasti akan berbeda
+    wenewaktu salah satu diubah - dan itu yang terjadi: bentrok tidak pernah
+     terdeteksi karena denah memakai x/sx sedangkan scene3d memakai _x/_sx. */
+  function rakTataHitung(daftar) {
+    const D = RAK_DIM;
+    const rows = Math.max(1, Math.ceil((daftar || []).length / D.COLS));
+    const SX = D.RX + D.GAPX, SZ = D.RZ + D.GAPZ;
+    return (daftar || []).map((r, i) => {
+      const t = rapikanTata(r.tata);
+      const rot = t ? t.rot : 0;
+      return {
+        id: r.id, manual: !!t, rot,
+        x: t ? t.x : (i % D.COLS - (D.COLS - 1) / 2) * SX,
+        z: t ? t.z : (Math.floor(i / D.COLS) - (rows - 1) / 2) * SZ,
+        sx: rot ? D.RZ : D.RX,
+        sz: rot ? D.RX : D.RZ
+      };
+    });
+  }
+  /* Dua kotak footprint beririsan? Sengaja tidak memakai _x/_sx: objek rak
+     di scene3d dan di denah punya nama field berbeda, dan{-/+} underscore
+     itu dulu membuat semua perbandingan NaN sehingga bentrok tidak pernah
+     terdeteksi. Sekarang semua lapisan memakai x/z/sx/sz yang sama. */
+  function rakTumpang(a, b) {
+    if (!a || !b || a.id === b.id) return false;
+    const ax = (a.sx || RAK_DIM.RX) / 2, az = (a.sz || RAK_DIM.RZ) / 2;
+    const bx = (b.sx || RAK_DIM.RX) / 2, bz = (b.sz || RAK_DIM.RZ) / 2;
+    if ([a.x, a.z, b.x, b.z].some(v => typeof v !== 'number' || !isFinite(v))) return false;
+    return Math.abs(a.x - b.x) < (ax + bx) - 0.001 && Math.abs(a.z - b.z) < (az + bz) - 0.001;
+  }
+  /* Rak pertama yang akan ditimpa bila rak_id diletakkan di tataBaru.
+     Ini penjaga terakhir: denah boleh salah gambar, tapi data tidak boleh rusak. */
+  function rakTataBentrokDengan(rak_id, tataBaru) {
+    const lok = lokasiDariRak(rak_id);
+    const daftar = (lok ? rakListLokasi(lok) : db.rak).map(r => ({ id: r.id, tata: r.tata }));
+    const idx = daftar.findIndex(r => r.id === rak_id);
+    if (idx < 0) return null;
+    const baru = rapikanTata(tataBaru);
+    /* null = kembali ke grid, jadi hitung ulang dengan tata dikosongkan
+       (indeks rak tidak berubah, urutan daftar sama). */
+    const hit = baru
+      ? rakTataHitung(daftar)
+      : rakTataHitung(daftar.map((r, i) => (i === idx ? { id: r.id, tata: null } : r)));
+    let uji;
+    if (baru) {
+      uji = { id: rak_id, x: baru.x, z: baru.z,
+              sx: baru.rot ? RAK_DIM.RZ : RAK_DIM.RX, sz: baru.rot ? RAK_DIM.RX : RAK_DIM.RZ };
+    } else {
+      uji = hit[idx];
+    }
+    for (let i = 0; i < hit.length; i++) {
+      if (hit[i].id === rak_id) continue;
+      if (rakTumpang(uji, hit[i])) {
+        const r = db.rak.find(x => x.id === hit[i].id);
+        return { kode: r ? r.kode : '?', label: r ? rakLabel(r) : hit[i].id };
+      }
+    }
+    return null;
+  }
+
+  /* Tata rak untuk UI (denah / geser). Semua rak di satu lokasi. */
+  function rakTataSemua(lokasi_id) {
+    /* WAJIB lewat petaRak(), bukan rakListLokasi(). Urutan rak menentukan
+       slot grid (slot ke-i = posisi ke-i). petaRak() mengurutkan berdasarkan
+       label; rakListLokasi() tidak. Kalau dua pemanggil memakai urutan
+       berbeda, rak otomatis di denah menduduki slot yang BERBEDA dari 3D -
+       denah dan 3D terlihat tidak sinkron padahal tidak ada bug sama sekali.
+       Dengan lewat petaRak, urutannya dijamin sama oleh konstruksi. */
+    const peta = petaRak(lokasi_id);
+    return peta.map(p => ({
+      id: p.rak.id, kode: p.rak.kode, nama: p.rak.nama, label: p.label,
+      zona_id: p.rak.zona_id, level_count: Number(p.rak.level_count) || 1,
+      tata: rapikanTata(p.rak.tata)
+    }));
+  }
+  /* Simpan posisi satu rak.`tata` null/{} → kembali ke grid otomatis. */
+  function rakTataSimpan(rak_id, tata) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    if (!izin('ubah', lokasiDariRak(r.id))) return { ok: false, pesan: 'Tidak berhak mengubah tata rak cabang ini' };
+    const bersih = rapikanTata(tata);
+    if (tata && !bersih) return { ok: false, pesan: 'Posisi tidak valid' };
+    if (bersih && JSON.stringify(bersih) === JSON.stringify(rapikanTata(r.tata))) return { ok: true, rak: r, berubah: false };
+    /* Penjaga terakhir. Dulu pengecekan bentrok hanya ada di denah, jadi
+       jalur simpan lain (impor, skrip, panggilan langsung) bisa menumpuk
+       dua rak tanpa pernah dicegat. Di data itu berarti 3D menampilkan
+       rak bertumpuk dan area itu tidak bisa diketuk. */
+    const tabrak = rakTataBentrokDengan(r.id, bersih);
+    if (tabrak) return { ok: false, pesan: 'Menimpa rak ' + tabrak.kode + ' (' + tabrak.label + ') \u2014 rak tidak boleh tumpang tindih', bentrok: tabrak };
+    r.tata = bersih;
+    logAksi('rak.tata', `${r.kode} ${bersih ? JSON.stringify(bersih) : 'grid'}`);
+    save();
+    return { ok: true, rak: r, berubah: true };
+  }
+  /* Kembalikan ke grid otomatis — satu rak, atau semua rak di satu lokasi
+     (dipakai tombol "Ratakan Lagi" di denah 2D). Backup dulu karena ini
+     operation yang menghapus hasil kerja tangan yang bisa lama. */
+  function rakTataReset(rak_id, lokasi_id) {
+    if (!rak_id && !lokasi_id) return { ok: false, pesan: 'Tidak ada yang diratakan' };
+    if (!izin('ubah', lokasi_id || lokasiDariRak(rak_id))) return { ok: false, pesan: 'Tidak berhak meratakan tata rak' };
+    const target = rak_id ? db.rak.filter(r => r.id === rak_id)
+      : db.rak.filter(r => lokasiDariRak(r.id) === lokasi_id);
+    if (!target.length) return { ok: false, pesan: 'Tidak ada rak yang diratakan' };
+    /* Hanya rak yang BENAR-BENAR punya tata manual yang dihitung. Kalau
+       ikut menghitung semua rak, toast bilang "6 rak kembali ke grid"
+       padahal cuma 2 yang pernah digeser — user lalu mengira 4 rak
+       posisi manual ikut hilang. */
+    const ada = target.filter(r => rapikanTata(r.tata));
+    if (!ada.length) return { ok: true, jumlah: 0 };
+    /* Kembali ke grid pun bisa menimpa: rak manual mungkin sedang berdiri
+       persis di slot grid milik rak ini. Tolak dulu, baru ratakan sisanya. */
+    const tabrak = ada.map(r => ({ r, t: rakTataBentrokDengan(r.id, null) })).filter(x => x.t);
+    if (tabrak.length) {
+      const p = tabrak[0];
+      return { ok: false, pesan: 'Rak ' + p.r.kode + ' akan menimpa ' + p.t.kode + ' \u2014 pindahkan dulu rak ' + p.t.kode, bentrok: tabrak.map(x => ({ kode: x.r.kode, tabrak: x.t.kode })) };
+    }
+    backupSimpan('sebelum meratakan tata rak');
+    ada.forEach(r => { r.tata = null; });
+    logAksi('rak.tata.reset', `${ada.length} rak`);
+    save();
+    return { ok: true, jumlah: ada.length };
+  }
+  /* Berapa rak yang sudah punya posisi manual (info di denah) */
+  function rakTataManual(lokasi_id) {
+    const daftar = lokasi_id ? rakListLokasi(lokasi_id) : db.rak;
+    return daftar.filter(r => rapikanTata(r.tata)).length;
+  }
+
   /* ---------- PRODUK ---------- */
+  /* SKU itu identitas produk — TIDAK BOLEH ada dua produk dengan SKU sama.
+     Guard-nya taruh DI SINI, bukan di tiap pemanggil: beberapa pemanggil
+     lupa mengecek (mis. Tambah Produk manual), dan tiap kelalaian = satu
+     baris dobel yangikin muncul di daftar produk.
+     Kalau SKU sudah ada, kembalikan produk yang sudah ada — bukan bikin baru. */
   function produkTambah(sku, nama, varian, kategori, satuan) {
-    const r = { id: uid(), sku: String(sku).trim(), nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs', barcodes: [] };
+    const s = String(sku || '').trim();
+    const ada = produkBySku(s);
+    if (ada) return ada;
+    const r = { id: uid(), sku: s, nama, varian: varian || '', kategori: kategori || 'SPAREPART', satuan: satuan || 'Pcs', barcodes: [] };
     db.produk.push(r); save(); return r;
   }
 
@@ -1284,6 +1730,7 @@ const GK = (() => {
   }
   /* impor massal */
   function produkImpor(rows) {
+    backupSimpan('sebelum impor ' + rows.length + ' produk');
     let baru = 0, update = 0, barcodeMasuk = 0, barcodeGagal = 0;
     rows.forEach(r => {
       let p = produkBySku(r.sku);
@@ -1428,6 +1875,19 @@ const GK = (() => {
     if (la === lt && sa === st) return { ok: false, pesan: 'Level & kotak asal sama dengan tujuan' };
     if (!q || q <= 0) return { ok: false, pesan: 'Jumlah tidak valid' };
 
+    /* Level asal & tujuan WAJIB dalam jangkauan rak. Tanpa ini barang bisa
+       ditulis di level yang tidak ada (mis. L9 di rak 5 level) → ada di data
+       tapi tidak pernah tampil di 3D/panel. pindahRak() sudah menjaga level
+       tujuan; pindahLevel harus sama. Dicek SEBELUM kurangStok() supaya tidak
+       Half-Turun kalau ternyata ditolak. */
+    const rk = db.rak.find(x => x.id === rak_id);
+    if (!rk) return { ok: false, pesan: 'Rak tidak ditemukan' };
+    const maksLv = Number(rk.level_count) || 1;
+    if (!Number.isInteger(la) || la < 1 || la > maksLv)
+      return { ok: false, pesan: `Rak ini hanya punya level 1-${maksLv}` };
+    if (!Number.isInteger(lt) || lt < 1 || lt > maksLv)
+      return { ok: false, pesan: `Level tujuan harus di antara 1-${maksLv}` };
+
     // cek hak akses
     if (!izin('ubah', lokasiDariRak(rak_id)))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
@@ -1517,7 +1977,7 @@ const GK = (() => {
   }
 
   /* ---------- MUTASI (barang masuk/keluar) ---------- */
-  const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis' };
+  const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis', RETUR: 'Retur' };
 
   function mutasiTambah(produk_id, rak_id, tipe, qty, ref, alasan, level) {
     const q = Number(qty);
@@ -1525,9 +1985,15 @@ const GK = (() => {
     if (tipe === TIPE.MASUK) {
       tambahStok(produk_id, rak_id, level || 1, q);
     } else if (tipe === TIPE.KELUAR || tipe === TIPE.RUSAK || tipe === TIPE.SERVIS) {
-      // PERBAIKAN: telusuri semua level, bukan hanya level 1
+      /* PERBAIKAN: telusuri semua level, bukan hanya level 1.
+         Kalau level tidak ditentukan, ambil dari yang terendah — tapi level
+         yang BENAR-BENAR terpakai ikut dicatat, supaya riwayat & undo tidak
+         membuat barang kembali ke level yang salah. */
       const r = kurangStok(produk_id, rak_id, q, level);
       if (!r.ok) return { ok: false, pesan: r.pesan };
+      if (level === undefined || level === null || level === '') {
+        level = (r.rincian[0] || {}).level;
+      }
     } else if (tipe === TIPE.PINDAH) {
       return { ok: false, pesan: 'Pindah rak harus lewat menu Pindah Rak' };
     }
@@ -1561,7 +2027,11 @@ const GK = (() => {
      Tidak ada status transit, tidak mungkin ada selisih —
      karena orang yang sama memindahkan.
      -------------------------------------------------------- */
-  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan) {
+  /* Level asal & level tujuan opsional.
+       level        → barang diambil dari level ini saja (kosong = terendah)
+       levelTujuan  → ditaruh di level ini di rak tujuan
+                      (kosong = sama dengan level asal, perilaku lama) */
+  function pindahRak(produk_id, rak_asal, rak_tujuan, qty, catatan, level, levelTujuan) {
     const q = Number(qty);
     if (!produk_id || !rak_asal || !rak_tujuan) return { ok: false, pesan: 'Data tidak lengkap' };
     if (rak_asal === rak_tujuan) return { ok: false, pesan: 'Rak asal dan tujuan sama' };
@@ -1573,13 +2043,28 @@ const GK = (() => {
     if (!izin('ubah', lokAsal) || !izin('ubah', lokTujuan))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
 
-    // kurangi dari rak asal (menelusuri semua level)
-    const kurang = kurangStok(produk_id, rak_asal, q);
+    /* Validasi level tujuan DI AWAL, sebelum stok digurangi. Kalau dicek
+       setelah kurangStok(), rak asal sudah terlanjur berkurang lalu harus
+       "dikembalikan" — rawan Half-Turun kalau salah. */
+    const adaTujuan = (levelTujuan !== undefined && levelTujuan !== null && levelTujuan !== '');
+    if (adaTujuan) {
+      const rk = db.rak.find(r => r.id === rak_tujuan);
+      const maks = rk ? (Number(rk.level_count) || 1) : 1;
+      const nT = Number(levelTujuan);
+      if (!(nT >= 1) || nT > maks) return { ok: false, pesan: `Rak tujuan hanya punya level 1-${maks}` };
+    }
+
+    /* kurangi dari rak asal. Level opsional — kalau diisi, hanya barang di
+       level itu yang dipindah (menu 3D selalu mengirimnya). Kalau kosong,
+       perilaku lama: ambil dari level terendah. */
+    const kurang = kurangStok(produk_id, rak_asal, q,
+      (level === undefined || level === null || level === '') ? undefined : Number(level));
     if (!kurang.ok) return { ok: false, pesan: kurang.pesan };
 
-    // tambah ke rak tujuan, PERTAHANKAN level & kotak asal
+    // tambah ke rak tujuan. Level tujuan: kalau tidak diberi, ikut level asal
+    // (perilaku lama: "level asal dipertahankan").
     kurang.rincian.forEach(r => {
-      tambahStok(produk_id, rak_tujuan, r.level, r.diambil, r.slot);
+      tambahStok(produk_id, rak_tujuan, adaTujuan ? Number(levelTujuan) : r.level, r.diambil, r.slot);
     });
 
     // 3) catat riwayat
@@ -1613,19 +2098,45 @@ const GK = (() => {
     const r = db.mutasi.filter(m => m.tipe === 'Pindah Rak');
     return limit ? r.slice(0, limit) : r;
   }
-  function opnameMulai(lokasi_id, cakupan, keterangan) {
+  /* cakupan: 'Semua' | 'Zona A' | 'Rak KWSN-B-B1'
+     Disimpan juga zona_id / rak_id supaya progres per zona bisa dihitung
+     tanpa parsesi teks cakupan. */
+  function opnameMulai(lokasi_id, cakupan, keterangan, cakupanId) {
     const n = db.opname.filter(o => o.lokasi_id === lokasi_id).length + 1;
     const o = {
       id: uid(), kode: `OPN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
-      lokasi_id, cakupan: cakupan || 'Semua', keterangan: keterangan || '',
+      lokasi_id, cakupan: cakupan || 'Semua', cakupan_id: cakupanId || '',
+      keterangan: keterangan || '',
       status: 'Berjalan', mulai: now(), selesai: null, oleh: db.meta.user || 'admin'
     };
     db.opname.unshift(o); logAksi('opname.mulai', o.kode); save(); return o;
   }
-  function opnameList() { return db.opname; }
-  function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
+  /* WAJIB per lokasi. Dulu mengembalikan SEMUA sesi tanpa filter, sehingga
+     sesi lokasi A ikut tampil di lokasi B — dan karena nama kedua lokasi
+     sama-sama "KWSN · Mega Mas", user melihat satu sesi seolah ada di dua
+     lokasi sekaligus.Bkode sesi juga diulang per lokasi (OPN-2026-001 ada di
+     keduanya), jadi tampilan tanpa nama lokasi yang tegas menyesatkan.
+     lokasi_id kosong = data lama sebelum lokasi wajib; tetap ditampilkan
+     supaya tidak hilang, tapi ditandai supaya user tahu asal-usulnya. */
+  function opnameList(lokasi_id) {
+    if (!lokasi_id) return db.opname;
+    return db.opname.filter(o => (o.lokasi_id || '') === lokasi_id);
+  }
+  /* Lokasi yang benar-benar punya sesi — dipakai untuk badge jumlah. */
+  function opnameJumlahLokasi(lokasi_id) {
+    return db.opname.filter(o => (o.lokasi_id || '') === lokasi_id).length;
+  }
+  /* level & slot WAJIB ikut menentukan identitas item opname.
+     Satu produk bisa ada di beberapa level; kalau identitasnya cuma
+     (opname, produk, rak) maka setiap level saling menimpa dan angka
+     "sistem" yang ditampilkan jadi ambigu. Data lama tanpa field level
+     tetap bisa dibaca (level kosong dianggap level 0). */
+  function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
+    const lv = Number(level) || 0, sl = slot || '';
     const it = {
-      id: uid(), opname_id, produk_id, rak_id,
+      id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl,
       qty_sistem: Number(qty_sistem), qty_fisik: Number(qty_fisik),
       selisih: Number(qty_fisik) - Number(qty_sistem),
       alasan: alasan || '', waktu: now()
@@ -1636,12 +2147,14 @@ const GK = (() => {
   /* Set/update hitungan satu barang dalam SATU operasi + satu simpan.
      Dipakai mode scan bertambah — supaya cepat kalau di-scan puluhan kali.
      Mengembalikan { item, baru } */
-  function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan) {
-    let it = db.opname_item.find(x =>
-      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+  function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
+    const lv = Number(level) || 0, sl = slot || '';
+    let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
       db.opname_item.push(it);
     }
     it.qty_sistem = Number(qty_sistem);
@@ -1654,12 +2167,14 @@ const GK = (() => {
   }
 
   /* tambah +1 dalam satu operasi (khusus mode scan) */
-  function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan) {
-    let it = db.opname_item.find(x =>
-      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id);
+  function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan, level, slot) {
+    const g = opnameCekLokasi(opname_id, rak_id);
+    if (!g.ok) return { ok: false, pesan: g.pesan, item: null, baru: false };
+    const lv = Number(level) || 0, sl = slot || '';
+    let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
       db.opname_item.push(it);
     }
     it.qty_fisik = Number(it.qty_fisik) + 1;
@@ -1670,7 +2185,64 @@ const GK = (() => {
     save();
     return { item: it, baru };
   }
+  /* cari satu item opname dengan identitas lengkap (level + kotak) */
+  function opnameItemCari(opname_id, produk_id, rak_id, level, slot) {
+    const lv = Number(level) || 0, sl = slot || '';
+    return db.opname_item.find(x =>
+      x.opname_id === opname_id && x.produk_id === produk_id && x.rak_id === rak_id &&
+      (Number(x.level) || 0) === lv && (x.slot || '') === sl);
+  }
+
+  /* ---------- PROGRES OPNAME PER ZONA ----------
+     Untuk menampilkan gauge di 3D: berapa item sudah dihitung, berapa yang
+     cocok, berapa yang selisih — dikelompokkan per zona. Sumbernya tetap
+     satu: opname_item + posisi, jadi tidak mungkin melenceng dari menu. */
+  function opnameProgres(opname_id, lokasi_id) {
+    const items = opnameItem(opname_id);
+    const per = {};                      /* {zona_id: {total, sudah, cocok, selisih}} */
+    /* Lokasi WAJIB dari sesi. Dulu jatuh ke lokasi_aktif kalau argumen
+       kosong, jadi progres sesi lokasi A bisa dihitung memakai rak lokasi B. */
+    const lokId = lokasi_id || (db.opname.find(x => x.id === opname_id) || {}).lokasi_id || db.meta.lokasi_aktif;
+    const peta = petaRak(lokId);
+    (peta || []).forEach(pr => {
+      const zonaId = pr.rak.zona_id;
+      const g = per[zonaId] || (per[zonaId] = { zona_id: zonaId, label: pr.label, total: 0, sudah: 0, cocok: 0, selisih: 0 });
+      const pos = db.posisi.filter(p => p.rak_id === pr.rak.id && Number(p.qty) > 0);
+      pos.forEach(p => {
+        /* satu item per (produk, level, kotak) */
+        const rec = items.find(it => it.rak_id === pr.rak.id && it.produk_id === p.produk_id &&
+          (Number(it.level) || 0) === (Number(p.level) || 0) && (it.slot || '') === (p.slot || ''));
+        g.total++;
+        if (!rec) return;
+        g.sudah++;
+        if (Number(rec.qty_fisik) === Number(rec.qty_sistem)) g.cocok++; else g.selisih++;
+      });
+    });
+    const daftar = Object.keys(per).map(k => per[k]);
+    const tot = daftar.reduce((s, x) => ({ total: s.total + x.total, sudah: s.sudah + x.sudah, cocok: s.cocok + x.cocok, selisih: s.selisih + x.selisih }),
+      { total: 0, sudah: 0, cocok: 0, selisih: 0 });
+    return { zona: daftar, total: tot, persen: tot.total ? Math.round(100 * tot.sudah / tot.total) : 0 };
+  }
   function opnameItem(opname_id) { return db.opname_item.filter(x => x.opname_id === opname_id); }
+
+  /* ── PENJAGA LOKASI ──────────────────────────────
+     Satu sesi opname HANYA boleh berisi rak milik lokasi-nya sendiri.
+     Tanpa penjaga ini, sesi lokasi A bisa diisi hasil hitung rak lokasi B
+     (mis. user membuka sesi lama saat lokasi aktif sudahberganti), dan
+     angka sessions itu ikut terhitung di_bandingan_ lokasi yang salah. */
+  function rakMilikLokasi(rak_id, lokasi_id) {
+    const r = db.rak.find(x => x.id === rak_id);
+    if (!r) return false;
+    const z = db.zona.find(x => x.id === r.zona_id);
+    return !!z && !!lokasi_id && z.lokasi_id === lokasi_id;
+  }
+  function opnameCekLokasi(opname_id, rak_id) {
+    const o = db.opname.find(x => x.id === opname_id);
+    if (!o) return { ok: false, pesan: '⚠️ Sesi opname tidak ditemukan' };
+    if (!rakMilikLokasi(rak_id, o.lokasi_id))
+      return { ok: false, pesan: '⚠️ Rak ini bukan milik lokasi sesi — ditolak agar angka tidak tercampur antar lokasi' };
+    return { ok: true, sesi: o };
+  }
   function opnameItemHapus(id) {
     const ids = Array.isArray(id) ? id : [id];
     db.opname_item = db.opname_item.filter(x => !ids.includes(x.id));
@@ -1679,6 +2251,7 @@ const GK = (() => {
   function opnameTutup(id) {
     const o = db.opname.find(x => x.id === id);
     if (o) { o.status = 'Selesai'; o.selesai = now(); }
+    backupSimpan('tutup opname ' + (o ? o.kode : id));
     logAksi('opname.tutup', id); save();
   }
 
@@ -1689,6 +2262,24 @@ const GK = (() => {
      ============================================================ */
   function cekKonsistensi() {
     const masalah = [];
+
+    // 0) SKU duplikat — HARUS di paling atas: ini yang bikin daftar produk
+    //    terlihat dobel, dan semua hitungan opname/banding jadi ambigu.
+    const perSku = new Map();
+    db.produk.forEach(p => {
+      const k = String(p.sku || '').trim().toLowerCase();
+      if (!perSku.has(k)) perSku.set(k, []);
+      perSku.get(k).push(p);
+    });
+    perSku.forEach((list, k) => {
+      if (list.length > 1) {
+        masalah.push({
+          jenis: 'sku_duplikat',
+          pesan: `SKU "${list[0].sku}" terdaftar ${list.length}× — ${list.length - 1} baris dobel`,
+          data: list
+        });
+      }
+    });
 
     // 1) qty negatif atau bukan angka
     db.posisi.forEach(p => {
@@ -1713,6 +2304,59 @@ const GK = (() => {
         masalah.push({ jenis: 'level_lebih', pesan: `Level ${p.level} melebihi jumlah level rak (${rak.level_count})`, data: p });
     });
 
+    // 3b) item opname yang menunjuk rak yang sudah dihapus / lokasi tidak cocok
+    /* Ini yang membuat satu sesi opname "baca" ke lokasi yang salah: itemnya
+       milik rak lokasi lain (atau rak yang sudah dihapus) tapi tetap ikut
+       terjumlah. Deteksi di sini supaya user tahu dan bisa membersihkannya. */
+    const opnameRusak = [];
+    db.opname_item.forEach(x => {
+      const o = db.opname.find(y => y.id === x.opname_id);
+      if (!o) { opnameRusak.push({ item: x, sebab: 'sesi opname tidak ada' }); return; }
+      const r = db.rak.find(y => y.id === x.rak_id);
+      if (!r) { opnameRusak.push({ item: x, sebab: 'rak tidak ada' }); return; }
+      const z = db.zona.find(y => y.id === r.zona_id);
+      if (!z || z.lokasi_id !== o.lokasi_id) {
+        opnameRusak.push({ item: x, sebab: 'rak bukan milik lokasi sesi' });
+      }
+    });
+    if (opnameRusak.length) {
+      masalah.push({
+        jenis: 'opname_lokasi_salah',
+        pesan: `${opnameRusak.length} item opname menunjuk rak yang bukan milik lokasi sesinya (${opnameRusak[0].sebab}) — dikecualikan dari hitungan banding`,
+        data: opnameRusak
+      });
+    }
+    // sesi opname tanpa lokasi_id (data lama sebelum lokasi wajib)
+    const tanpaLok = db.opname.filter(o => !o.lokasi_id);
+    if (tanpaLok.length) {
+      masalah.push({
+        jenis: 'opname_tanpa_lokasi',
+        pesan: `${tanpaLok.length} sesi opname tidak punya lokasi_id — tidak muncul di daftar lokasi mana pun`,
+        data: tanpaLok
+      });
+    }
+
+    // 3c) retur yang raknya hilang / karantinanya jadi rak normal
+    /* Kalau rak karantina dihapus atau diubah jadi rak normal padahal masih
+       ada retur MENUNGGU di dalamnya, barangnya jadi tidak bisa dicek lagi
+       tapi tetap dihitung sebagai retur. */
+    const returRusak = [];
+    db.retur.forEach(r => {
+      const rak = db.rak.find(x => x.id === r.rak_karantina);
+      if (!rak) { returRusak.push({ retur: r, sebab: 'rak karantina tidak ada' }); return; }
+      if (lokasiDariRak(r.rak_karantina) !== r.lokasi_id)
+        returRusak.push({ retur: r, sebab: 'rak karantina pindah lokasi' });
+      else if (!r.ditutup && rakPeran(rak.id) !== RETUR_PERAN)
+        returRusak.push({ retur: r, sebab: 'rak karantina diubah jadi rak normal padahal retur masih menunggu' });
+    });
+    if (returRusak.length) {
+      masalah.push({
+        jenis: 'retur_rak_hilang',
+        pesan: `${returRusak.length} data retur bermasalah (${returRusak[0].sebab})`,
+        data: returRusak
+      });
+    }
+
     // 4) transfer item menunjuk transfer yang tidak ada
     db.transfer_item.forEach(ti => {
       if (!db.transfer.some(t => t.id === ti.transfer_id))
@@ -1725,10 +2369,71 @@ const GK = (() => {
         masalah.push({ jenis: 'rak_yatim', pesan: `Rak ${r.kode} menunjuk zona yang tidak ada`, data: r });
     });
 
+    /* 6) mutasi yatim: riwayatnya menunjuk produk/rak yang SUDAH DIHAPUS.
+       Bukan kerusakan data — mutasi adalah catatan sejarah dan harus tetap
+       disimpan. Tapi kalau tidak ditandai, user melihat "?" polos di riwayat
+       lalu mengira riwayat itu rusak. Ditandai supaya jelas itu barang lama. */
+    db.mutasi.forEach(m => {
+      if (m.produk_id && !db.produk.some(p => p.id === m.produk_id))
+        masalah.push({ jenis: 'mutasi_produk_hilang', pesan: `Mutasi ${m.tipe} menunjuk produk yang sudah dihapus (${m.produk_id})`, data: m });
+      if (m.rak_id && !db.rak.some(r => r.id === m.rak_id))
+        masalah.push({ jenis: 'mutasi_rak_hilang', pesan: `Mutasi ${m.tipe} menunjuk rak yang sudah dihapus (${m.dari_label || m.rak_id})`, data: m });
+    });
+
     return masalah;
   }
 
   /* Bersihkan data cacat: hapus posisi qty 0/negatif, posisi yatim */
+  /* Gabungkan produk bereSKU sama jadi satu.
+     Yang DIPERTAHANKAN = yang punya stok (posisi paling banyak), kalau
+     seri ambil yang datanya paling lengkap (ada varian). Sisanya dihapus
+     dan seluruh posisinya dipindah ke produk yang dipertahankan — supaya
+     stok tidak hilang saat duplikat dibersihkan. */
+  function gabungSkuDuplikat() {
+    const perSku = new Map();
+    db.produk.forEach(p => {
+      const k = String(p.sku || '').trim().toLowerCase();
+      if (!perSku.has(k)) perSku.set(k, []);
+      perSku.get(k).push(p);
+    });
+    const detail = [];
+    let dihapus = 0;
+    perSku.forEach(list => {
+      if (list.length < 2) return;
+      list.sort((a, b) => {
+        const sa = db.posisi.filter(p => p.produk_id === a.id).length;
+        const sb = db.posisi.filter(p => p.produk_id === b.id).length;
+        if (sb !== sa) return sb - sa;
+        return (b.varian ? 1 : 0) - (a.varian ? 1 : 0);
+      });
+      const utan = list[0];
+      list.slice(1).forEach(p => {
+        /* pindahkan posisi supaya stok tidak hilang */
+        db.posisi.forEach(pos => { if (pos.produk_id === p.id) pos.produk_id = utan.id; });
+        /* gabungkan barcode */
+        (p.barcodes || []).forEach(bc => {
+          const ada = (utan.barcodes || []).some(x => x.kode === bc.kode);
+          if (!ada) (utan.barcodes = utan.barcodes || []).push(bc);
+        });
+        db.produk = db.produk.filter(x => x.id !== p.id);
+        dihapus++;
+      });
+      if (!utan.varian) { const v = list.map(x => x.varian).filter(Boolean)[0]; utan.varian = v || ''; }
+      detail.push({ sku: utan.sku, dipertahankan: utan.id, dihapus: list.length - 1 });
+    });
+    /* rapikan: dua produk dobel bisa jadi posisi kembar setelah digabung */
+    const gabar = new Map();
+    db.posisi = db.posisi.filter(p => {
+      if (!Number(p.qty) || Number(p.qty) <= 0) return false;
+      const k = p.produk_id + '|' + p.rak_id + '|' + Number(p.level) + '|' + (p.slot || '');
+      if (gabar.has(k)) { db.posisi[gabar.get(k)].qty += Number(p.qty); return false; }
+      gabar.set(k, db.posisi.indexOf(p));
+      return true;
+    });
+    if (dihapus) { logAksi('gabung.sku', dihapus + ' produk duplikat digabung'); save(); }
+    return { dihapus, detail };
+  }
+
   function bersihkanCacat() {
     const sebelum = db.posisi.length;
     const produkIds = new Set(db.produk.map(p => p.id));
@@ -1804,13 +2509,164 @@ const GK = (() => {
   }
 
   /* ---------- EKSPOR / IMPOR ---------- */
-  function eksporSemua() { return JSON.stringify(db, null, 2); }
+  /* ---------- EKSPOR / BACKUP ----------
+     CATATAN KEAMANAN: versi lama menulis SELURUH db apa adanya, termasuk
+     tabel users yang berisi pin dalam teks biasa. File backup yang dikirim
+     lewat WhatsApp/email = PIN semua akun ikut bocor.
+     Sekarang pin dibuang secara default. */
+  function eksporSemua(opsi) {
+    const ikutAkun = !!(opsi && opsi.sertaAkun);
+    const salinan = JSON.parse(JSON.stringify(db));
+    if (!ikutAkun && Array.isArray(salinan.users)) {
+      salinan.users = salinan.users.map(u => Object.assign({}, u, { pin: '***' }));
+      salinan.user_aktif_punya_pin = false;
+    }
+    salinan.meta = Object.assign({}, salinan.meta, {
+      backup_dibuat: new Date().toISOString(),
+      pin_termasuk: ikutAkun ? 'YA' : 'TIDAK'
+    });
+    return JSON.stringify(salinan, null, 2);
+  }
+
+  /* ---------- BACKUP OTOMATIS (rotasi 5 salinan) ----------
+     Dipanggil saat perubahan besar (hapus rak, impor produk, reset, tutup
+     opname). Kalau salah langkah,Ori yang masih utuh bisa dipulihkan. */
+  const KUNCI_BACKUP = 'gudangku_backup_v1';
+  const BATAS_BACKUP = 5;
+  function backupDaftar() {
+    let daftar = [];
+    try { daftar = JSON.parse(localStorage.getItem(KUNCI_BACKUP) || '[]'); } catch (e) { daftar = []; }
+    if (!Array.isArray(daftar)) daftar = [];
+    return daftar;
+  }
+  function backupRingkas() {
+    return {
+      rak: db.rak.length, produk: db.produk.length, posisi: db.posisi.length,
+      mutasi: db.mutasi.length, lokasi: db.lokasi.length, zona: db.zona.length,
+      opname_item: db.opname_item.length
+    };
+  }
+  function backupSimpan(catatan) {
+    try {
+      const snap = JSON.stringify(db);
+      const daftar = backupDaftar();
+      const id = 'b' + Date.now().toString(36);
+      daftar.unshift({
+        id: id, waktu: new Date().toISOString(), ukuran: snap.length,
+        catatan: catatan || 'otomatis', ringkas: backupRingkas(), pin: true
+      });
+      /* potong yang paling tua supaya kuota localStorage tidak penuh */
+      while (daftar.length > BATAS_BACKUP) {
+        const lama = daftar.pop();
+        try { localStorage.removeItem('gudangku_backup_' + lama.id); } catch (e) { }
+      }
+      localStorage.setItem('gudangku_backup_' + id, snap);
+      localStorage.setItem(KUNCI_BACKUP, JSON.stringify(daftar));
+      return daftar[0];
+    } catch (e) {
+      return null;   /* kuota penuh / storage diblokir — jangan ganggu alur kerja */
+    }
+  }
+  function backupHapus(id) {
+    const daftar = backupDaftar().filter(b => b.id !== id);
+    try { localStorage.removeItem('gudangku_backup_' + id); } catch (e) { }
+    localStorage.setItem(KUNCI_BACKUP, JSON.stringify(daftar));
+    return daftar;
+  }
+  function backupAmbil(id) {
+    const b = backupDaftar().filter(x => x.id === id)[0];
+    if (!b) return null;
+    const raw = localStorage.getItem('gudangku_backup_' + id);
+    if (!raw) return null;
+    return { meta: b, json: raw };
+  }
+  /* pulihkan:backupTerapkan(json) — dipakai oleh backup maupun impor biasa */
+  function backupTerapkan(json) {
+    const d = JSON.parse(json);
+    for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+    db = d; save(); logAksi('restore', 'pulihkan backup'); return true;
+  }
   function imporSemua(json) {
     const d = JSON.parse(json);
     for (const k of Object.keys(seed)) if (d[k] === undefined) d[k] = seed[k];
+    backupSimpan('sebelum impor semua');
     db = d; save(); logAksi('impor.semua', 'restore'); return true;
   }
-  function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); }
+  function resetSemua() { db = JSON.parse(JSON.stringify(seed)); save(); backupSimpan('sebelum reset'); }
+
+  /* ---------- EKSPOR JSON 3D ----------
+     Scene gudang untuk viewer Three.js (kubus rak + isi per level).
+     Bentuk keluaran:
+       { format, version, generated, lokasi, zona, rak, produk, posisi, ringkasan }
+     lokasi / zona / rak / produk -> hanya milik lokasi_id tersebut.
+     posisi -> SELURUH isi db.posisi (tanpa filter lokasi), supaya viewer
+               bebas memakai koordinat yang dibutuhkan; field dinormalkan. */
+  function ekspor3D(lokasi_id) {
+    const hasil = {
+      format: 'gudangku-3d',
+      version: 1,
+      generated: new Date().toISOString(),
+      lokasi: [], zona: [], rak: [], produk: [], posisi: [],
+      ringkasan: { totalRak: 0, totalLevel: 0, totalProduk: 0, totalUnit: 0, lokasi: '', namaLokasi: '' }
+    };
+    const lok = db.lokasi.find(l => l.id === lokasi_id);
+    // lokasi tidak ada -> kembalikan array kosong, jangan throw
+    if (!lok) return hasil;
+
+    hasil.lokasi = [{ id: lok.id, kode: lok.kode, nama: lok.nama }];
+
+    const zona = db.zona.filter(z => z.lokasi_id === lok.id);
+    hasil.zona = zona.map(z => ({ id: z.id, lokasi_id: z.lokasi_id, kode: z.kode, nama: z.nama }));
+
+    const zonaIds = zona.map(z => z.id);
+    const daftarRak = db.rak.filter(r => zonaIds.includes(r.zona_id));
+    hasil.rak = daftarRak.map(r => ({
+      id: r.id, zona_id: r.zona_id, kode: r.kode,
+      nama: r.nama || r.kode, level_count: Number(r.level_count) || 1
+    }));
+
+    // produk milik lokasi ini = produk yang punya posisi di rak lokasi ini
+    const rakIds = daftarRak.map(r => r.id);
+    const produkIds = new Set(db.posisi.filter(p => rakIds.includes(p.rak_id)).map(p => p.produk_id));
+    hasil.produk = db.produk.filter(p => produkIds.has(p.id)).map(p => ({
+      id: p.id, sku: p.sku, nama: p.nama,
+      varian: p.varian || '', kategori: p.kategori || '', satuan: p.satuan || ''
+    }));
+
+    // posisi: semua, tanpa filter lokasi
+    hasil.posisi = db.posisi.map(p => ({
+      produk_id: p.produk_id, rak_id: p.rak_id,
+      level: Number(p.level) || 1, slot: p.slot || '', qty: Number(p.qty) || 0
+    }));
+
+    hasil.ringkasan = {
+      totalRak: hasil.rak.length,
+      totalLevel: hasil.rak.reduce((s, r) => s + (Number(r.level_count) || 0), 0),
+      totalProduk: hasil.produk.length,
+      totalUnit: hasil.posisi.reduce((s, p) => s + p.qty, 0),
+      lokasi: lok.kode,
+      namaLokasi: lok.nama
+    };
+    return hasil;
+  }
+
+  /* ---------- PENGATURAN ---------- */
+  /* Kapasitas level dipakai untuk menandai level "penuh" sebelum masuk.
+     Sebelumnya ambangnya tetap 120 di kode — tidak bisa diubah pengguna. */
+  function pengaturanAmbil(kunci, bawaan) {
+    const m = db.meta.setelan || {};
+    return (m[kunci] === undefined || m[kunci] === null || m[kunci] === '') ? bawaan : m[kunci];
+  }
+  function pengaturanSimpan(kunci, nilai) {
+    db.meta.setelan = db.meta.setelan || {};
+    db.meta.setelan[kunci] = nilai;
+    save();
+    return nilai;
+  }
+  function kapasitasLevel() {
+    const n = Number(pengaturanAmbil('kapasitas_level', 120));
+    return (isFinite(n) && n > 0) ? Math.round(n) : 120;
+  }
 
   function setLokasiAktif(id) { db.meta.lokasi_aktif = id; save(); }
   function getLokasiAktif() {
@@ -1866,6 +2722,9 @@ const GK = (() => {
     // rak
     rakTambah, rakTambahMassal, rakStandarBuat, rakList, rakListLokasi, rakDariKode,
     rakHapus, rakLabel, rakLengkap, petaRak, petakanCepat, sudahDipetakan,
+    // tata rak (posisi manual: denah 2D + geser di 3D)
+    rakDim, rakTataHitung, rakTumpang, rakTataBentrokDengan,
+    rapikanTata, rakTataSemua, rakTataSimpan, rakTataReset, rakTataManual,
     // produk
     produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,
     barcodeList, barcodeTambah, barcodeHapus, barcodeUbah, barcodeSemua, SUMBER_BARCODE,
@@ -1873,7 +2732,10 @@ const GK = (() => {
     // posisi
     posisiDiRak, posisiProduk, posisiTambah, posisiSet, posisiHapus, stokProduk, cariPosisi,
     // mutasi
-    TIPE, mutasiTambah, mutasiList, mutasiTambahMasuk,
+    TIPE, RETUR_KONDISI, RETUR_PERAN,
+    rakPeran, rakSetPeran, rakReturList, returList, returCari, returRingkas,
+    returMasuk, returTentukan, lokasiDariRak,
+    mutasiTambah, mutasiList, mutasiTambahMasuk,
     // inti stok (dipakai internal & uji)
     tambahStok, kurangStok,
     // pindah rak
@@ -1881,7 +2743,7 @@ const GK = (() => {
     // pindah level (dalam rak)
     pindahLevel, isiRakPerLevel, riwayatPindahLevel,
     // opname
-    opnameMulai, opnameList, opnameItemTambah, opnameItem, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
+    opnameMulai, opnameList, opnameJumlahLokasi, opnameCekLokasi, rakMilikLokasi, opnameProgres, opnameItemTambah, opnameItem, opnameItemCari, opnameItemHapus, opnameItemSet, opnameItemTambahSatu, opnameTutup,
     // transfer
     TRF, transferBuat, transferItemTambah, transferItem, transferList, transferAmbil,
     transferTerima, transferBatal, transferRingkas,
@@ -1897,13 +2759,17 @@ const GK = (() => {
     // laporan
     ringkasan, laporanSelisih,
     // cek konsistensi
-    cekKonsistensi, ringkasAngka, bersihkanCacat,
+    cekKonsistensi, ringkasAngka, bersihkanCacat, gabungSkuDuplikat,
     // stok sistem (iNOX) & bandingkan
     tebakKolomStok, stokSistemPratinjau, stokSistemImpor, stokSistemList, stokSistemMeta,
     stokSistemBySku, stokSistemHapus, bandingkan,
-    imporTerpadu, imporTerpaduPratinjau,
+    imporTerpadu, imporTerpaduPratinjau, excellen,
     // util
-    eksporSemua, imporSemua, resetSemua, isiContoh,
-    setLokasiAktif, getLokasiAktif, setUser, save
+    eksporSemua, imporSemua, ekspor3D, resetSemua, isiContoh,
+    setLokasiAktif, getLokasiAktif, setUser, save,
+    // backup & ekspor
+    backupDaftar, backupSimpan, backupAmbil, backupHapus, backupRingkas, backupTerapkan,
+    // pengaturan
+    pengaturanAmbil, pengaturanSimpan, kapasitasLevel
   };
 })();

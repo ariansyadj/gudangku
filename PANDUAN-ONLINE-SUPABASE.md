@@ -7,6 +7,8 @@ Satu database di internet. Semua HP lihat data sama. Scan tetap jalan saat sinya
 1. Daftar di **supabase.com** → **New project**. Password bebas. Tunggu ~2 menit.
 2. Buka **SQL Editor** → **New query**.
 3. Buka file `supabase/schema.sql` di repo ini. Copy semua. Paste. **Run**.
+   Lalu file `supabase/migrasi-002-level-slot.sql`. Sama: paste, **Run**.
+   (Sudah Run schema.sql duluan? Cukup Run migrasi-002 saja.)
 4. Buka **Project Settings** → **API**. Copy dua ini:
    - `Project URL` → `https://xxx.supabase.co`
    - `anon public key` → `eyJ…` (jangan yang `service_role`!)
@@ -44,6 +46,12 @@ Project gratis tidur kalau 7 hari tak dibuka. Data aman, tapi HP gagal load seka
 ## 6. Kembali offline
 
 Pengaturan → **Matikan Sync**. Data lokal aman. Isi config lagi untuk nyala.
+
+## Keamanan (baca!)
+
+Mode ini pakai anon key + kebijakan terbuka: siapa pegang URL + key bisa baca semua data, termasuk PIN.
+- Jangan sebar key ke luar tim. Ganti PIN `admin/1234` segera.
+- Mau ketat (login per user)? Tahap lanjut: Supabase Auth + RLS per user.
 
 ## Batas gratis (cukup untuk 10 HP)
 
