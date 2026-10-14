@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=71">
+<link rel="stylesheet" href="style.css?v=72">
 </head>
 <body>
 
@@ -86,6 +86,11 @@
   <!-- ============ BERANDA ============ -->
   <section class="page active" id="page-home">
     <h1 class="page-title">Beranda</h1>
+    <div class="card">
+      <div class="card-head"><h2>☁️ Status Sync</h2><span id="syncPill" class="badge badge-abu">Offline</span></div>
+      <button class="btn-outline" id="btnSyncSekarang">🔄 Sync Sekarang</button>
+      <div id="syncInfo" class="hint"></div>
+    </div>
     <div class="stat-grid" id="statGrid"></div>
 
     <div class="card">
@@ -750,6 +755,16 @@
       <button class="btn-danger" id="btnReset">🗑 Reset Semua Data</button>
     </div>
     <div class="card">
+      <div class="card-head"><h2>☁️ Sync Online (Supabase)</h2></div>
+      <p class="hint" style="margin-top:0">Kosong = offline. Isi untuk sync antar HP. Gratis.</p>
+      <label>Supabase URL</label>
+      <input type="text" id="supaUrl" placeholder="https://xxx.supabase.co" autocomplete="off">
+      <label>Anon Key</label>
+      <input type="password" id="supaKey" placeholder="eyJ…" autocomplete="off">
+      <button class="btn-outline" id="btnSimpanSupa">💾 Simpan & Sync</button>
+      <button class="btn-outline" id="btnPutusSupa">🔌 Matikan Sync</button>
+    </div>
+    <div class="card">
       <div class="card-head"><h2>🔔 Bunyi & Getar</h2></div>
       <p class="hint" style="margin-top:0">
         Bunyi & getar saat ada konfirmasi — berhasil simpan, gagal, ada selisih.
@@ -774,8 +789,9 @@
     <div class="card">
       <div class="card-head"><h2>Info</h2></div>
       <p class="hint">
-        <strong>GudangKu by iNOX v1.0</strong><br>
+        <strong>GudangKu by iNOX v1.1</strong><br>
         Data disimpan <strong>lokal di perangkat ini</strong> (localStorage).<br>
+        Isi config ☁️ di atas untuk sync antar HP (Supabase, gratis).<br>
         Backup rutin: gunakan Ekspor Semua Data.
       </p>
     </div>
@@ -818,12 +834,13 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=71"></script>
-<script src="xlsx-baca.js?v=71"></script>
-<script src="barcode.js?v=71"></script>
-<script src="suara.js?v=71"></script>
-<script src="qr.js?v=71"></script>
-<script src="store.js?v=71"></script>
-<script src="app.js?v=71"></script>
+<script src="xlsx.js?v=72"></script>
+<script src="xlsx-baca.js?v=72"></script>
+<script src="barcode.js?v=72"></script>
+<script src="suara.js?v=72"></script>
+<script src="qr.js?v=72"></script>
+<script src="store.js?v=72"></script>
+<script src="supa.js?v=72"></script>
+<script src="app.js?v=72"></script>
 </body>
 </html>
