@@ -1,0 +1,19 @@
+# Ping harian agar project Supabase gratis tidak tidur (pause 7 hari).
+# Hemat: 1 request kecil/hari, <1KB. Tidak makan limit.
+# Setup sekali: repo Settings → Secrets → Actions → New secret:
+#   SUPABASE_URL = https://xxx.supabase.co
+#   SUPABASE_KEY = anon key (bukan service_role!)
+name: Supabase keepalive
+on:
+  schedule:
+    - cron: '0 1 * * *'  # 08:00 WIB tiap hari
+  workflow_dispatch:      # boleh jalan manual
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf -o /dev/null \
+            -H "apikey: ${{ secrets.SUPABASE_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_KEY }}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/gk_rows?select=kind&limit=1"
