@@ -1759,9 +1759,23 @@ const GK = (() => {
     return { baru, update, barcodeMasuk, barcodeGagal };
   }
   function produkHapus(id) {
-    db.produk = db.produk.filter(p => p.id !== id);
-    db.posisi = db.posisi.filter(p => p.produk_id !== id);
-    logAksi('produk.hapus', id); save();
+      db.produk = db.produk.filter(p => p.id !== id);
+      db.posisi = db.posisi.filter(p => p.produk_id !== id);
+      logAksi('produk.hapus', id); save();
+    }
+  /* Hapus SELURUH master produk (mis. hasil impor salah file).
+     Posisi rak ikut dibersihkan; riwayat (mutasi/opname) dibiarkan
+     sebagai arsip — tampilan sudah tahan produk hilang. */
+  function produkHapusSemua() {
+    const nProduk = db.produk.length;
+    if (!nProduk) return { ok: false, pesan: 'Tidak ada produk', dihapus: 0, posisi: 0 };
+    backupSimpan('sebelum hapus semua produk (' + nProduk + ')');
+    const ids = new Set(db.produk.map(p => p.id));
+    const nPosisi = db.posisi.filter(p => ids.has(p.produk_id)).length;
+    db.produk = [];
+    db.posisi = db.posisi.filter(p => !ids.has(p.produk_id));
+    logAksi('produk.hapusSemua', nProduk + ' produk, ' + nPosisi + ' posisi'); save();
+    return { ok: true, dihapus: nProduk, posisi: nPosisi };
   }
 
   /* ---------- POSISI (produk di rak) ---------- */
@@ -2726,7 +2740,7 @@ const GK = (() => {
     rakDim, rakTataHitung, rakTumpang, rakTataBentrokDengan,
     rapikanTata, rakTataSemua, rakTataSimpan, rakTataReset, rakTataManual,
     // produk
-    produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus,
+    produkTambah, produkList, produkCari, produkBySku, produkByBarcode, produkImpor, produkHapus, produkHapusSemua,
     barcodeList, barcodeTambah, barcodeHapus, barcodeUbah, barcodeSemua, SUMBER_BARCODE,
     imporPratinjau, imporJalankan, tebakKolom,
     // posisi

@@ -1612,6 +1612,17 @@ function hapusProduk(id) {
     }, 'Hapus');
 }
 
+function hapusSemuaProduk() {
+  const n = GK.produkList().length;
+  if (!n) { toast('Belum ada produk'); return; }
+  konfirmasi('HAPUS SEMUA ' + n + ' PRODUK?\n\nBiasanya dipakai untuk membatalkan hasil impor yang salah file.\nPosisi rak ikut dibersihkan. Riwayat mutasi/opname tetap tersimpan.\nBackup otomatis dibuat dulu.', 'Hapus Semua Produk', function () {
+    const r = GK.produkHapusSemua();
+    if (!r.ok) { toast('⚠️ ' + r.pesan); return; }
+    toast(`🗑 ${r.dihapus} produk dihapus`);
+    renderProduk(); renderBeranda();
+  }, 'Hapus Semua');
+}
+
 /* ============================================================
    BARCODE ASING — daftarkan tanpa menyentuh CSV
    Dipanggil saat scan menghasilkan kode yang belum dikenal.
