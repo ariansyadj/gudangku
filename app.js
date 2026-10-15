@@ -2161,6 +2161,66 @@ function eksporIsiRakExcel() {
   }
 }
 
+/* ============================================================
+   EKSPOR HASIL SCAN OPNAME — riwayat hitung per sesi, per rak.
+   mode 'aktif' = sesi yang sedang dibuka (opnameTerpilih).
+   mode 'semua' = semua sesi di lokasi aktif.
+   ============================================================ */
+function eksporHasilScanExcel(mode) {
+  const tgl = v => { try { return new Date(v).toLocaleString('id-ID'); } catch { return v || ''; } };
+  let daftar = [];
+  if (mode === 'aktif') {
+    if (!opnameTerpilih) { toast('Buka dulu sesinya (Lanjut Hitung), baru export'); return; }
+    const o = GK.opnameList().find(x => x.id === opnameTerpilih);
+    if (!o) { toast('⚠️ Sesi tidak ditemukan'); return; }
+    daftar = [o];
+  } else {
+    daftar = GK.opnameList(GK.getLokasiAktif());
+    if (!daftar.length) { toast('Belum ada sesi opname'); return; }
+  }
+
+  const baris = [];
+  baris.push(['HASIL SCAN OPNAME']);
+  baris.push(['Dicetak', new Date().toLocaleString('id-ID')]);
+  baris.push([]);
+
+  daftar.forEach(o => {
+    const lok = GK.lokasiList().find(l => l.id === o.lokasi_id);
+    baris.push(['SESI', o.kode, (lok ? lok.kode + ' — ' + lok.nama : '-'),
+      'Mulai: ' + tgl(o.mulai), o.selesai ? 'Selesai: ' + tgl(o.selesai) : 'Berjalan',
+      'Oleh: ' + (o.oleh || '-')]);
+    baris.push(['Rak', 'Level', 'Kotak', 'SKU', 'Produk', 'Varian',
+      'Sistem', 'Fisik', 'Selisih', 'Jam Scan', 'Petugas']);
+    const its = GK.opnameItem(o.id);
+    const perRak = {};
+    its.forEach(it => { (perRak[it.rak_id] = perRak[it.rak_id] || []).push(it); });
+    let totFisik = 0;
+    Object.keys(perRak).sort().forEach(rid => {
+      const label = GK.rakLengkap(rid).label;
+      perRak[rid].forEach(it => {
+        const p = GK.produkList().find(x => x.id === it.produk_id) || {};
+        baris.push([label, it.level || '', it.slot || '', p.sku || '', p.nama || '',
+          p.varian || '', it.qty_sistem, it.qty_fisik, it.selisih,
+          tgl(it.waktu), it.oleh || o.oleh || '']);
+        totFisik += Number(it.qty_fisik) || 0;
+      });
+      const sub = perRak[rid].reduce((s, x) => s + (Number(x.qty_fisik) || 0), 0);
+      baris.push(['', '', '', '', '', 'Subtotal ' + label, '', sub, '', '', '']);
+    });
+    if (!its.length) baris.push(['(belum ada item dihitung)', '', '', '', '', '', '', '', '', '', '']);
+    baris.push(['TOTAL SESI', '', '', '', '', its.length + ' baris', '', totFisik, '', '', '']);
+    baris.push([]);
+  });
+
+  const nama = 'hasil-scan-' + (mode === 'aktif' ? daftar[0].kode : 'semua-sesi');
+  if (typeof XLSX !== 'undefined') {
+    const ukuran = XLSX.unduh(nama + '.xlsx', 'Hasil Scan', baris);
+    toast('📊 Excel diunduh (' + Math.round(ukuran / 1024) + ' KB)');
+  } else {
+    unduhExcel(nama + '.xls', 'Hasil Scan', baris);
+  }
+}
+
 
 
 /* ============================================================

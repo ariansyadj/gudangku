@@ -2153,7 +2153,7 @@ const GK = (() => {
       id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl,
       qty_sistem: Number(qty_sistem), qty_fisik: Number(qty_fisik),
       selisih: Number(qty_fisik) - Number(qty_sistem),
-      alasan: alasan || '', waktu: now()
+      alasan: alasan || '', waktu: now(), oleh: db.meta.user || 'admin'
     };
     db.opname_item.push(it); save(); return it;
   }
@@ -2168,7 +2168,7 @@ const GK = (() => {
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: 0, qty_fisik: 0, selisih: 0, alasan: '', waktu: now(), oleh: db.meta.user || 'admin' };
       db.opname_item.push(it);
     }
     it.qty_sistem = Number(qty_sistem);
@@ -2176,6 +2176,7 @@ const GK = (() => {
     it.selisih = it.qty_fisik - it.qty_sistem;
     if (alasan !== undefined) it.alasan = alasan || '';
     it.waktu = now();
+    it.oleh = db.meta.user || 'admin';
     save();
     return { item: it, baru };
   }
@@ -2188,7 +2189,7 @@ const GK = (() => {
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
     if (!it) {
-      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now() };
+      it = { id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl, qty_sistem: Number(qty_sistem), qty_fisik: 0, selisih: 0, alasan: '', waktu: now(), oleh: db.meta.user || 'admin' };
       db.opname_item.push(it);
     }
     it.qty_fisik = Number(it.qty_fisik) + 1;
@@ -2196,6 +2197,7 @@ const GK = (() => {
     it.selisih = it.qty_fisik - it.qty_sistem;
     if (alasan !== undefined) it.alasan = alasan || '';
     it.waktu = now();
+    it.oleh = db.meta.user || 'admin';
     save();
     return { item: it, baru };
   }
