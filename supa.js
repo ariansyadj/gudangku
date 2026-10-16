@@ -127,8 +127,22 @@
   function pushDebounce() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 2000); }
 
   /* ---------- PULL: server → lokal ---------- */
+  // Cek ringan (~1KB): ambil 1 baris terbaru saja. Kalau tidak ada yang
+  // lebih baru dari terakhir tarik → lewati unduh penuh (~100KB).
+  // Hemat bandwidth 5GB/bulan (reset tiap bulan).
+  async function adaBaru() {
+    try {
+      const r = await api('/gk_rows?select=updated_at&order=updated_at.desc&limit=1');
+      const l = await api('/gk_scan_log?select=ts&order=ts.desc&limit=1');
+      const tR = (r && r[0] && r[0].updated_at) || '';
+      const tL = (l && l[0] && l[0].ts) || '';
+      if (!st.lastPull || !st.lastScanPull) return true; // pertama kali → tarik penuh
+      return tR > st.lastPull || tL > st.lastScanPull;
+    } catch { return true; } // gagal cek → tarik penuh (aman, bukan hemat)
+  }
   async function pull(manual) {
     if (!on() || syncing) return false;
+    if (!manual && !(await adaBaru())) { status('ok'); return false; }
     syncing = true; if (manual) status('kerja');
     try {
       const t0 = new Date().toISOString(), db = dbLokal();

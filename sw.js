@@ -12,7 +12,7 @@
    Dari file:// ( dibuka langsung dari Files ) ia tidak aktif — aplikasinya
    tetap jalan normal, hanya tidak bisa di-install & tidak ter-cache otomatis.
    ============================================================ */
-const VERSI = 'gk-v106';
+const VERSI = 'gk-v107';
 const INTI = 'gk-inti-' + VERSI;
 const BESAR = 'gk-besar-' + VERSI;
 
