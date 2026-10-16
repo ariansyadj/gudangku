@@ -60,6 +60,30 @@ ok(progLv.total.total === 1, 'progres sesi level 1 = 1 item (dapat ' + progLv.to
 const oLv0 = GK.opnameMulai(lok.id, 'Rak semua level', '', r1.id, 0);
 ok(GK.opnameProgres(oLv0.id, lok.id).total.total === 2, 'sesi rak level 0 = semua level rak itu');
 
+/* ---------- PENJAGA TULIS (3D/menu/supabase lewat sini semua) ---------- */
+const oJaga = GK.opnameMulai(lok.id, 'Rak jaga', '', r1.id, 0);
+const tolakRak = GK.opnameItemTambahSatu(oJaga.id, p1.id, r3.id, 5, '', 1, '');
+ok(tolakRak && tolakRak.ok === false, 'tulis rak luar cakupan ditolak');
+ok(GK.opnameItem(oJaga.id).length === 0, 'tidak ada baris bocor dari rak lain');
+
+const oJagaLv = GK.opnameMulai(lok.id, 'Level jaga', '', r1.id, 1);
+const tolakLv = GK.opnameItemTambahSatu(oJagaLv.id, p1.id, r1.id, 10, '', 2, '');
+ok(tolakLv && tolakLv.ok === false, 'tulis level lain ditolak');
+const autoLv = GK.opnameItemTambahSatu(oJagaLv.id, p1.id, r1.id, 10, '', null, '');
+ok(autoLv.item && Number(autoLv.item.level) === 1, 'otomatis dipaksa ke level sesi (=1)');
+
+const oJagaZona = GK.opnameMulai(lok.id, 'Zona jaga', '', zB.id);
+const tolakZona = GK.opnameItemSet(oJagaZona.id, p1.id, r1.id, 10, 5, '', 1, '');
+ok(tolakZona && tolakZona.ok === false, 'tulis zona lain ditolak');
+
+const idAsing = GK.opnameItemTambahSatu(oSemua.id, p2.id, r3.id, 5, '', 1, '').item.id;
+const hHapus = GK.opnameItemHapus([idAsing, 'tidak-ada']);
+ok(hHapus.dihapus === 1 && hHapus.ditolak === 1, 'hapus campur: 1 jalan, 1 ditolak');
+const itBebas = GK.opnameItemTambah(oSemua.id, p1.id, r3.id, 5, 5, '', 1, '');
+ok(itBebas && itBebas.id, 'sesi Semua tetap bebas tulis');
+GK.opnameItemHapus([itBebas.id]);
+ok(!GK.opnameItem(oSemua.id).some(x => x.id === itBebas.id), 'hapus sesi Semua jalan normal');
+
 console.log(LOG.join('\n'));
 if (errs.length) { console.log('\nGAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
 console.log('\nSEMUA UJI LULUS');

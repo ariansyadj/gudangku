@@ -574,6 +574,19 @@
   function sesiOpnameSemua() {
     return (G().opnameList() || []).filter(function (o) { return o.status === 'Berjalan'; });
   }
+  /* Apakah sesi mencakup rak ini? Sesi "Semua" (tanpa cakupan_id) mencakup
+     semua. Dipakai agar ketuk rak lain di 3D tidak menulis ke sesi
+     bercakupan (penjaga store tetap jadi palang terakhir). */
+  function sesiCakupRak(sesi, rakId) {
+    if (!sesi || !sesi.cakupan_id) return true;
+    var raks = G().rakListLokasi ? G().rakListLokasi(sesi.lokasi_id) : [];
+    var isRak = false, i;
+    for (i = 0; i < raks.length; i++) if (raks[i].id === sesi.cakupan_id) isRak = true;
+    if (isRak) return rakId === sesi.cakupan_id;
+    var r = null;
+    for (i = 0; i < raks.length; i++) if (raks[i].id === rakId) r = raks[i];
+    return !!r && r.zona_id === sesi.cakupan_id;
+  }
   function pilihSesiOpname(rakId, sesi) {
     window.modal('Pilih Sesi Opname · ' + (rakInfo(rakId) || {}).kode,
       '<div class="s3d-hint">Ada <b>' + sesi.length + '</b> sesi berjalan. Pilih yang sedang dihitung — ' +
@@ -617,17 +630,22 @@
     var r = rakInfo(rakId);
     var label = r ? (r.kode + ' · ' + (r.label || '')) : rakId;
     var semua = sesiOpnameSemua();
-    var aktif = semua[0] || null;
+    var cocok = semua.filter(function (s) { return sesiCakupRak(s, rakId); });
+    var aktif = cocok[0] || null;
 
     /* --- lebih dari satu sesi berjalan: minta pilih dulu --- */
     if (semua.length > 1) { pilihSesiOpname(rakId, semua); return; }
 
-    /* --- belum ada sesi: tawarkan mulai sesi bercakupan rak ini --- */
+    /* --- belum ada sesi YANG MENCAKUP rak ini: tawarkan mulai sesi baru --- */
     if (!aktif) {
       var zona = (S().D.zona || []).filter(function (z) {
         return (S().D.rak || []).some(function (x) { return x.id === rakId && x.zona_id === z.id; });
       })[0];
+      var notice = semua.length
+        ? '<div class="s3d-hint">Sesi berjalan (<b>' + esc(semua[0].kode) + ' · ' + esc(semua[0].cakupan || 'Semua') + '</b>) ' +
+          'tidak mencakup rak ini — mulai sesi baru atau selesaikan dulu.</div>' : '';
       window.modal('Mulai Opname — ' + label,
+        notice +
         '<div class="s3d-hint">Belum ada sesi opname berjalan. Sesi bisa difokuskan ke satu rak ' +
         'atau satu zona (lebih cepat untuk opname sebagian gudang), dan tetap bisa dilanjutkan di menu Opname.</div>' +
         '<div style="font-size:13px;margin:0 0 6px">Cakupan:</div>' +
@@ -718,13 +736,17 @@
         'otomatis masuk ke level yang belum penuh.</div>';
     }
 
+    /* sesi per level → kunci ke level sesi (tulis level lain ditolak store) */
+    var lvSesi = Number(sesi.cakupan_level) || 0;
+    if (lvSesi) lvPilih = lvSesi;
     /* pemilih level — sama seperti menu, jadi angka di 3D dan menu sinkron */
-    var lvOpsi = '<option value="">Semua level (otomatis)</option>';
+    var lvOpsi = lvSesi ? '' : '<option value="">Semua level (otomatis)</option>';
     for (var iL = 1; iL <= levelCount(rakId); iL++) {
+      if (lvSesi && iL !== lvSesi) continue;
       lvOpsi += '<option value="' + iL + '"' + (lvPilih === iL ? ' selected' : '') + '>Level ' + iL + '</option>';
     }
-    html += '<div class="s3d-f"><label>Level yang dihitung</label>' +
-      '<select id="s3dOmLevel">' + lvOpsi + '</select>' +
+    html += '<div class="s3d-f"><label>Level yang dihitung' + (lvSesi ? ' (dikunci sesi)' : '') + '</label>' +
+      '<select id="s3dOmLevel"' + (lvSesi ? ' disabled' : '') + '>' + lvOpsi + '</select>' +
       '<div class="s3d-hint" style="margin:6px 0 0">' + (lvPilih === ''
         ? 'Kosongkan untuk semua level — scan otomatis ke level yang belum penuh.'
         : 'Hanya <b>L' + lvPilih + '</b> yang dihitung. Barang di level lain tidak ikut tersentuh.') +
@@ -814,12 +836,13 @@
           ? window.opnameTambah(rakId, prod.id, lvKunci === '' ? null : lvKunci, '', sesi.id)
           : null;
         if (!res) { const rr = G().opnameItemTambahSatu(sesi.id, prod.id, rakId, qtyDiRak(rakId, prod.id), 'Dari 3D'); if (rr && rr.ok === false) G().toast(rr.pesan); }
+        else if (res.ditolak) { /* pesan sudah tampil dari penjaga cakupan */ }
         else if (!res.adaDiRak) {
           /* barang tidak terdaftar di rak ini — tetap dicatat sebagai kejujuran */
           toast('⚠️ ' + prod.nama + ' tidak terdaftar di rak ini');
         }
+        else toast('✅ +1 dicatat · ' + (res.pos ? 'L' + res.pos.level : ''));
         si.value = '';
-        toast('✅ +1 dicatat · ' + (res && res.pos ? 'L' + res.pos.level : ''));
         if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
         /* jangan tutup modal — scan berikutnya langsung bisa */
         setTimeout(function () { tampilOpname(rakId, sesi); si.focus(); }, 20);
@@ -837,8 +860,9 @@
           var pid = inp.getAttribute('data-pid');
           var lv = Number(inp.getAttribute('data-lv')) || 0, sl = inp.getAttribute('data-sl') || '';
           var sistem = qtyPosisi(rakId, pid, lv, sl);
-          if (window.opnameSet) window.opnameSet(rakId, pid, lv, sl, Number(inp.value), sesi.id);
-          else G().opnameItemSet(sesi.id, pid, rakId, sistem, Number(inp.value), '', lv, sl);
+          var rs = window.opnameSet ? window.opnameSet(rakId, pid, lv, sl, Number(inp.value), sesi.id)
+            : G().opnameItemSet(sesi.id, pid, rakId, sistem, Number(inp.value), '', lv, sl);
+          if (rs && rs.ditolak !== undefined && (rs.ditolak || rs.ok === false)) { setTimeout(function () { tampilOpname(rakId, sesi); }, 20); return; }
           var beda = Number(inp.value) - sistem;
           toast(beda === 0 ? '✅ Cocok' : '⚠️ Selisih ' + (beda > 0 ? '+' : '') + beda);
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
@@ -864,11 +888,11 @@
         btn.onclick = function () {
           var pid = btn.getAttribute('data-pid');
           var lv = Number(btn.getAttribute('data-lv')) || 0, sl = btn.getAttribute('data-sl') || '';
-          G().opnameItemHapus(G().opnameItem(sesi.id).filter(function (x) {
+          var rh = G().opnameItemHapus(G().opnameItem(sesi.id).filter(function (x) {
             return x.produk_id === pid && x.rak_id === rakId &&
               (Number(x.level) || 0) === lv && (x.slot || '') === sl;
           }).map(function (x) { return x.id; }));
-          toast('↺ Dihitung ulang');
+          toast(rh && rh.ditolak ? '⚠️ Di luar cakupan sesi — tidak dihapus' : '↺ Dihitung ulang');
           if (window.Scene3D && window.Scene3D.perbarui) window.Scene3D.perbarui();
           setTimeout(function () { tampilOpname(rakId, sesi); }, 20);
         };

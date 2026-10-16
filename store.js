@@ -2149,6 +2149,9 @@ const GK = (() => {
   function opnameItemTambah(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
     const g = opnameCekLokasi(opname_id, rak_id);
     if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
+    const ck = opnameCakupanCek(opname_id, rak_id, level);
+    if (!ck.ok) return { ok: false, pesan: ck.pesan, item: null };
+    if (ck.paksaLevel) level = ck.paksaLevel;
     const lv = Number(level) || 0, sl = slot || '';
     const it = {
       id: uid(), opname_id, produk_id, rak_id, level: lv, slot: sl,
@@ -2165,6 +2168,9 @@ const GK = (() => {
   function opnameItemSet(opname_id, produk_id, rak_id, qty_sistem, qty_fisik, alasan, level, slot) {
     const g = opnameCekLokasi(opname_id, rak_id);
     if (!g.ok) return { ok: false, pesan: g.pesan, item: null };
+    const ck = opnameCakupanCek(opname_id, rak_id, level);
+    if (!ck.ok) return { ok: false, pesan: ck.pesan, item: null };
+    if (ck.paksaLevel) level = ck.paksaLevel;
     const lv = Number(level) || 0, sl = slot || '';
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
@@ -2186,6 +2192,9 @@ const GK = (() => {
   function opnameItemTambahSatu(opname_id, produk_id, rak_id, qty_sistem, alasan, level, slot) {
     const g = opnameCekLokasi(opname_id, rak_id);
     if (!g.ok) return { ok: false, pesan: g.pesan, item: null, baru: false };
+    const ck = opnameCakupanCek(opname_id, rak_id, level);
+    if (!ck.ok) return { ok: false, pesan: ck.pesan, item: null, baru: false };
+    if (ck.paksaLevel) level = ck.paksaLevel;
     const lv = Number(level) || 0, sl = slot || '';
     let it = opnameItemCari(opname_id, produk_id, rak_id, lv, sl);
     const baru = !it;
@@ -2270,10 +2279,42 @@ const GK = (() => {
       return { ok: false, pesan: '⚠️ Rak ini bukan milik lokasi sesi — ditolak agar angka tidak tercampur antar lokasi' };
     return { ok: true, sesi: o };
   }
+  /* ── PENJAGA CAKUPAN ────────────────────────────────
+     Satu-satunya pintu tulis opname. Menu mengunci dropdown, 3D TIDAK —
+     ketuk rak lain di 3D / scan level lain tetap sampai ke sini, jadi
+     penjaga WAJIB di store (bukan di UI). Menolak dengan pesan jelas.
+     Sesi level: level kosong (otomatis) dipaksa ke level sesi. */
+  function opnameCakupanCek(opname_id, rak_id, level) {
+    const o = db.opname.find(x => x.id === opname_id);
+    if (!o) return { ok: false, pesan: '⚠️ Sesi opname tidak ditemukan' };
+    if (!o.cakupan_id) return { ok: true, sesi: o, paksaLevel: 0 };
+    const isRak = (db.rak || []).some(r => r.id === o.cakupan_id);
+    if (isRak) {
+      if (rak_id !== o.cakupan_id)
+        return { ok: false, pesan: '⚠️ Di luar cakupan sesi (' + (o.cakupan || '') + ') — rak ini tidak ikut dihitung' };
+      const lvSesi = Number(o.cakupan_level) || 0;
+      if (lvSesi && (level === null || level === undefined || level === ''))
+        return { ok: true, sesi: o, paksaLevel: lvSesi }; // otomatis → level sesi
+      if (lvSesi && (Number(level) || 0) !== lvSesi)
+        return { ok: false, pesan: '⚠️ Sesi ini hanya Level ' + lvSesi + ' — level lain tidak ikut dihitung' };
+      return { ok: true, sesi: o, paksaLevel: 0 };
+    }
+    const r = (db.rak || []).find(x => x.id === rak_id);
+    if (!r || r.zona_id !== o.cakupan_id)
+      return { ok: false, pesan: '⚠️ Di luar cakupan sesi (' + (o.cakupan || '') + ') — rak ini tidak ikut dihitung' };
+    return { ok: true, sesi: o, paksaLevel: 0 };
+  }
   function opnameItemHapus(id) {
     const ids = Array.isArray(id) ? id : [id];
-    db.opname_item = db.opname_item.filter(x => !ids.includes(x.id));
-    save();
+    // jangan hapus baris di luar cakupan sesinya (mis. reset dari 3D)
+    const boleh = ids.filter(i => {
+      const x = db.opname_item.find(y => y.id === i);
+      if (!x) return false;
+      return opnameCakupanCek(x.opname_id, x.rak_id, x.level).ok;
+    });
+    const ditolak = ids.length - boleh.length;
+    if (boleh.length) { db.opname_item = db.opname_item.filter(x => !boleh.includes(x.id)); save(); }
+    return { ok: ditolak === 0, dihapus: boleh.length, ditolak };
   }
   function opnameTutup(id) {
     const o = db.opname.find(x => x.id === id);

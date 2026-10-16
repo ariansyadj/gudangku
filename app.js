@@ -1111,6 +1111,8 @@ function scanBarangOpname() {
   // === MODE TAMBAH: scan otomatis +1, tanpa ketik jumlah ===
   if (modeOpname() === 'tambah') {
     const r = opnameTambah(rak_id, prod.id, lvDipilih === '' ? null : lvDipilih, '');
+    /* ditolak penjaga cakupan/lokasi (pesan sudah di-toast) — jangan sentuh r.item */
+    if (!r.item) { inp.value = ''; inp.focus(); return; }
     const sistem = r.sistem;
     const fisikBaru = Number(r.item.qty_fisik);
     const lv = r.pos.level, sl = r.pos.slot || '';
@@ -1282,6 +1284,7 @@ function simpanHitung() {
   const lv = Number(inp.dataset.level) || 0, sl = inp.dataset.slot || '';
 
   const r = opnameSet(rakId, prodId, lv, sl, fisik);
+  if (r.ditolak) return; // pesan sudah di-toast
   const sistem = r.sistem;
   const sel = fisik - sistem;
 
