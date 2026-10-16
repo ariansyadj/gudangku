@@ -1,0 +1,55 @@
+/* Uji cakupan sesi opname (Semua / zona / rak).
+   Yang dijaga:
+   - cakupan_id tersimpan saat mulai sesi
+   - progres sesi rak hanya hitung rak itu (bukan serak lain)
+   - progres sesi zona hanya hitung zona itu
+   - progres sesi Semua hitung semua
+   Jalankan: node test-opname-cakupan.js */
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const LOG = [];
+const errs = [];
+function ok(c, m) { LOG.push((c ? '  OK  ' : ' FAIL ') + m); if (!c) errs.push(m); return c; }
+
+const store = {};
+const sb = {
+  localStorage: {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+  },
+  console,
+};
+sb.globalThis = sb;
+const ctx = vm.createContext(sb);
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'store.js'), 'utf8'), ctx, { filename: 'store.js' });
+const GK = vm.runInContext('GK', ctx);
+
+const lok = GK.lokasiTambah('KWSN', 'KWSN');
+const zA = GK.zonaTambah(lok.id, 'A', 'A');
+const zB = GK.zonaTambah(lok.id, 'B', 'B');
+const r1 = GK.rakTambah(zA.id, 'A1', 'Rak A1', 2);
+const r2 = GK.rakTambah(zA.id, 'A2', 'Rak A2', 2);
+const r3 = GK.rakTambah(zB.id, 'B1', 'Rak B1', 2);
+const p1 = GK.produkTambah('SKU-1', 'Battery', 'A', 'SP');
+const p2 = GK.produkTambah('SKU-2', 'LCD', 'W', 'SP');
+GK.posisiTambah(p1.id, r1.id, 1, 10, '');
+GK.posisiTambah(p2.id, r3.id, 1, 5, '');
+
+const oRak = GK.opnameMulai(lok.id, 'Rak test', '', r1.id);
+ok(oRak.cakupan_id === r1.id, 'cakupan_id rak tersimpan');
+const progRak = GK.opnameProgres(oRak.id, lok.id);
+ok(progRak.total.total === 1, 'progres sesi rak = 1 item (dapat ' + progRak.total.total + ')');
+
+const oZona = GK.opnameMulai(lok.id, 'Zona test', '', zA.id);
+const progZona = GK.opnameProgres(oZona.id, lok.id);
+ok(progZona.total.total === 1, 'progres sesi zona A = 1 item (dapat ' + progZona.total.total + ')');
+
+const oSemua = GK.opnameMulai(lok.id, 'Semua', '', '');
+const progSemua = GK.opnameProgres(oSemua.id, lok.id);
+ok(progSemua.total.total === 2, 'progres sesi Semua = 2 item (dapat ' + progSemua.total.total + ')');
+
+console.log(LOG.join('\n'));
+if (errs.length) { console.log('\nGAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
+console.log('\nSEMUA UJI LULUS');

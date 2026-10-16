@@ -2219,7 +2219,15 @@ const GK = (() => {
     /* Lokasi WAJIB dari sesi. Dulu jatuh ke lokasi_aktif kalau argumen
        kosong, jadi progres sesi lokasi A bisa dihitung memakai rak lokasi B. */
     const lokId = lokasi_id || (db.opname.find(x => x.id === opname_id) || {}).lokasi_id || db.meta.lokasi_aktif;
-    const peta = petaRak(lokId);
+    const sesi = db.opname.find(x => x.id === opname_id) || {};
+    let peta = petaRak(lokId);
+    /* Cakupan sesi ikut menyempitkan progres: sesi rak/zona hanya
+       menghitung rak dalam cakupannya (gauge 3D ikut benar). */
+    if (sesi.cakupan_id) {
+      const isRak = (db.rak || []).some(r => r.id === sesi.cakupan_id);
+      peta = isRak ? peta.filter(pr => pr.rak.id === sesi.cakupan_id)
+                   : peta.filter(pr => pr.rak.zona_id === sesi.cakupan_id);
+    }
     (peta || []).forEach(pr => {
       const zonaId = pr.rak.zona_id;
       const g = per[zonaId] || (per[zonaId] = { zona_id: zonaId, label: pr.label, total: 0, sudah: 0, cocok: 0, selisih: 0 });

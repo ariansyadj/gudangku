@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=144">
-<link rel="stylesheet" href="scene3d.css?v=144">
+<link rel="stylesheet" href="style.css?v=145">
+<link rel="stylesheet" href="scene3d.css?v=145">
 </head>
 <body>
 
@@ -595,6 +595,15 @@
     <div class="card">
       <div class="card-head"><h2>Sesi Aktif</h2></div>
       <div id="opnameAktif" class="list"></div>
+      <label>Cakupan sesi baru <span class="opsional">cabang ini</span></label>
+      <select id="opnameCakupan">
+        <option value="semua">Semua (seluruh cabang ini)</option>
+        <option value="zona">Satu zona</option>
+        <option value="rak">Satu rak</option>
+      </select>
+      <select id="opnameCakupanZona" style="display:none;margin-top:6px"></select>
+      <select id="opnameCakupanRak" style="display:none;margin-top:6px"></select>
+      <p class="hint" style="margin-top:4px">Sesi zona/rak mengunci layar Hitung ke cakupan itu — tidak bisa nyasar ke rak lain.</p>
       <button class="btn-primary" id="btnMulaiOpname">+ Mulai Sesi Opname Baru</button>
     </div>
     <div class="card" id="opnameKerja" style="display:none">
@@ -1085,20 +1094,20 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=144"></script>
-<script src="xlsx-baca.js?v=144"></script>
-<script src="barcode.js?v=144"></script>
-<script src="suara.js?v=144"></script>
-<script src="qr.js?v=144"></script>
-<script src="store.js?v=144"></script>
-<script src="supa.js?v=144"></script>
-<script src="lib/three.min.js?v=144"></script>
-<script src="lib/OrbitControls.js?v=144"></script>
-<script src="gambar/logo-inox-data.js?v=144"></script>
-<script src="scene3d.js?v=144"></script>
-<script src="scene3d-ops.js?v=144"></script>
-<script src="alur.js?v=144"></script>
-<script src="pwa.js?v=144"></script>
-<script src="app.js?v=144"></script>
+<script src="xlsx.js?v=145"></script>
+<script src="xlsx-baca.js?v=145"></script>
+<script src="barcode.js?v=145"></script>
+<script src="suara.js?v=145"></script>
+<script src="qr.js?v=145"></script>
+<script src="store.js?v=145"></script>
+<script src="supa.js?v=145"></script>
+<script src="lib/three.min.js?v=145"></script>
+<script src="lib/OrbitControls.js?v=145"></script>
+<script src="gambar/logo-inox-data.js?v=145"></script>
+<script src="scene3d.js?v=145"></script>
+<script src="scene3d-ops.js?v=145"></script>
+<script src="alur.js?v=145"></script>
+<script src="pwa.js?v=145"></script>
+<script src="app.js?v=145"></script>
 </body>
 </html>

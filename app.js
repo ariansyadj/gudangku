@@ -726,6 +726,22 @@ function renderOpname() {
         'Setiap sesi hanya berlaku untuk satu lokasi.'
       : '';
   }
+
+  /* Cakupan sesi baru: Semua / satu zona / satu rak (lokasi aktif). */
+  const selCak = $('#opnameCakupan'), selZ = $('#opnameCakupanZona'), selR = $('#opnameCakupanRak');
+  if (selCak && selZ && selR) {
+    const zs = GK.zonaList(lokId);
+    selZ.innerHTML = zs.length ? zs.map(z => `<option value="${z.id}">${esc(z.kode)} · ${esc(z.nama)}</option>`).join('')
+      : '<option value="">— buat zona dulu —</option>';
+    const rks = semuaRak(lokId);
+    selR.innerHTML = rks.length ? rks.map(r => `<option value="${r.id}">${esc(r.label)}</option>`).join('')
+      : '<option value="">— belum ada rak —</option>';
+    const aturCak = () => {
+      selZ.style.display = selCak.value === 'zona' ? '' : 'none';
+      selR.style.display = selCak.value === 'rak' ? '' : 'none';
+    };
+    selCak.onchange = aturCak; aturCak();
+  }
 }
 
 function mulaiOpname(zonaId, rakId) {
@@ -783,10 +799,39 @@ function bukaKerjaOpname(id) {
   if (rSesi && Array.from($('#opnameRak').options).some(x => x.value === rSesi.id)) {
     $('#opnameRak').value = rSesi.id;
   }
+  /* KUNCI CAKUPAN: sesi rak → dropdown dikunci; sesi zona → opsi luar
+     zona dibuang. Sesi "Semua" → kunci dibuka lagi (bekas sesi lama). */
+  kunciCakupanOpname(o);
   isiPilihanLevelOpname();
   gantiLevelOpname();
   renderHitung();
   setTimeout(() => { const el = $('#opnameScanBarang'); if (el) el.focus(); }, 300);
+}
+
+/* Kunci dropdown rak layar Hitung ke cakupan sesi (o = sesi opname).
+   Dipakai bukaKerjaOpname + scan QR rak (menolak rak luar cakupan). */
+function cakupanSesi(o) {
+  if (!o || !o.cakupan_id) return null;
+  const raks = GK.rakListLokasi ? GK.rakListLokasi(o.lokasi_id) : [];
+  if (raks.some(r => r.id === o.cakupan_id)) return { tipe: 'rak', id: o.cakupan_id };
+  return { tipe: 'zona', id: o.cakupan_id };
+}
+function kunciCakupanOpname(o) {
+  const sel = $('#opnameRak');
+  if (!sel) return;
+  const cak = cakupanSesi(o);
+  sel.disabled = false;
+  if (!cak) return;
+  if (cak.tipe === 'rak') {
+    if (Array.from(sel.options).some(x => x.value === cak.id)) sel.value = cak.id;
+    sel.disabled = true;
+  } else {
+    const raks = GK.rakListLokasi(o.lokasi_id);
+    Array.from(sel.options).forEach(op => {
+      const r = raks.find(x => x.id === op.value);
+      if (r && r.zona_id !== cak.id) op.remove();
+    });
+  }
 }
 
 /* Saat dock scan memanggil: buka sesi yang sedang berjalan supaya kolom
@@ -2340,7 +2385,19 @@ function pasangEvent() {
   /* JANGAN `= mulaiOpname` langsung: browser meneruskan objek Event sebagai
      argumen pertama, jadi zonaId berisi PointerEvent → sesi tersimpan dengan
      cakupan "Zona [object PointerEvent]" dan tidak terikat zona/rak mana pun. */
-  $('#btnMulaiOpname').onclick = function () { mulaiOpname(); };
+  $('#btnMulaiOpname').onclick = function () {
+    const t = $('#opnameCakupan');
+    const tipe = t ? t.value : 'semua';
+    if (tipe === 'zona') {
+      const zid = $('#opnameCakupanZona') ? $('#opnameCakupanZona').value : '';
+      if (!zid) { toast('Pilih zonanya dulu'); return; }
+      mulaiOpname(zid, '');
+    } else if (tipe === 'rak') {
+      const rid = $('#opnameCakupanRak') ? $('#opnameCakupanRak').value : '';
+      if (!rid) { toast('Pilih raknya dulu'); return; }
+      mulaiOpname('', rid);
+    } else mulaiOpname();
+  };
   /* rak berubah → pilihan level dibangun ulang, jumlah level tiap rak berbeda.
      Kalau tidak, user bisa memilih level yang tidak ada di rak itu. */
   $('#opnameRak').addEventListener('change', function () {
@@ -3523,6 +3580,16 @@ function isiRakDariScan(inputId, selectId, infoId) {
   if (!kata) { toast('Scan QR rak dulu'); return; }
   const r = rakDariScan(kata);
   if (!r) { toast(`QR "${kata}" tidak dikenali sebagai rak`); return; }
+  /* sesi opname bercakupan → tolak rak luar cakupan (termasuk QR). */
+  if (selectId === '#opnameRak' && opnameTerpilih) {
+    const o = GK.opnameList().find(x => x.id === opnameTerpilih);
+    const cak = cakupanSesi(o);
+    if (cak) {
+      const diDalam = cak.tipe === 'rak' ? r.id === cak.id
+        : (GK.rakListLokasi(o.lokasi_id).find(x => x.id === r.id) || {}).zona_id === cak.id;
+      if (!diDalam) { toast('⚠️ Rak ini di luar cakupan sesi (' + (o.cakupan || '') + ')'); return; }
+    }
+  }
   $(selectId).value = r.id;
   $(selectId).dispatchEvent(new Event('change', { bubbles: true }));
   inp.value = '';
