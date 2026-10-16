@@ -205,7 +205,13 @@ button { font-family: inherit; }
 }
 
 /* ============ LIST ============ */
-.list { display: flex; flex-direction: column; gap: 8px; }
+/* Daftar panjang jadi jendela scroll (semua menu): tidak makan halaman.
+   46vh = muat ~5-6 baris di HP, kontrol atas/bawah tetap terlihat. */
+.list {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding-right: 2px;
+}
 .item {
   border: 1px solid var(--garis); border-radius: 10px;
   padding: 11px 12px; background: #fcfdff;

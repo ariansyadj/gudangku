@@ -70,6 +70,27 @@ tangkap = 'DITOLAK';
 ekspor('aktif'); // opnameTerpilih null -> tolak halus
 ok(tangkap === 'DITOLAK', 'mode aktif tanpa sesi terbuka ditolak tanpa throw');
 
+/* ---------- cetak laporan (print/PDF) ---------- */
+const srcCetak = srcApp.slice(srcApp.indexOf('function cetakLaporanOpname('));
+const akhirCetak = srcCetak.indexOf('\nfunction ');
+ok(srcCetak.indexOf('function cetakLaporanOpname(') === 0, 'fungsi cetakLaporanOpname ditemukan di app.js');
+let htmlCetak = '';
+const sbCetak = {
+  GK,
+  toast: () => {},
+  window: { open: () => ({ document: { write: (h) => { htmlCetak = h; }, close: () => {} } }) },
+  console,
+};
+sbCetak.globalThis = sbCetak;
+vm.createContext(sbCetak);
+vm.runInContext(srcCetak.slice(0, akhirCetak < 0 ? undefined : akhirCetak), sbCetak, { filename: 'cetakLaporanOpname' });
+vm.runInContext('cetakLaporanOpname', sbCetak)(opn.id);
+ok(htmlCetak.indexOf(opn.kode) >= 0, 'laporan memuat kode sesi');
+ok(htmlCetak.indexOf('SKU-1') >= 0 && htmlCetak.indexOf('budi') >= 0, 'laporan memuat item + petugas');
+ok(htmlCetak.indexOf('Subtotal') >= 0, 'laporan ada subtotal per rak');
+ok(htmlCetak.indexOf('tanda tangan') >= 0, 'laporan ada kotak tanda tangan');
+ok(htmlCetak.indexOf('window.print') >= 0, 'laporan auto-print');
+
 console.log(LOG.join('\n'));
 if (errs.length) { console.log('\nGAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
 console.log('\nSEMUA UJI LULUS');

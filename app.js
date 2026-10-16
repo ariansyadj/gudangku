@@ -708,6 +708,7 @@ function renderOpname() {
           </div>
           <div class="item-sub">${esc(lok ? lok.kode + ' · ' + lok.nama : '?')} · ${esc(o.cakupan || 'Semua')} · ${jml} item dihitung</div>
           <button class="btn-mini" style="margin-top:8px" onclick="bukaKerjaOpname('${o.id}')">▶ Lanjut Hitung</button>
+          <button class="btn-mini" style="margin-top:8px" onclick="cetakLaporanOpname('${o.id}')">🖨 Cetak</button>
           <button class="btn-mini" style="margin-top:8px;background:#fee2e2;color:#b91c1c" onclick="tutupOpname('${o.id}')">✓ Tutup Sesi</button>
         </div>`;
       }).join('')
@@ -726,6 +727,7 @@ function renderOpname() {
           </div>
           <div class="item-sub">${esc(lok ? lok.kode : '?')} · ${its.length} item · ${new Date(o.selesai).toLocaleDateString('id-ID')}</div>
           <button class="btn-mini" style="margin-top:8px" onclick="lihatOpname('${o.id}')">Lihat Detail</button>
+          <button class="btn-mini" style="margin-top:8px" onclick="cetakLaporanOpname('${o.id}')">🖨 Cetak</button>
         </div>`;
       }).join('')
     : '<div class="empty">Belum ada sesi selesai.</div>';
@@ -2306,6 +2308,67 @@ function eksporHasilScanExcel(mode) {
   } else {
     unduhExcel(nama + '.xls', 'Hasil Scan', baris);
   }
+}
+
+/* ============================================================
+   CETAK LAPORAN OPNAME — struk kertas per sesi (print/PDF).
+   Isi = Excel hasil scan, ditambah kotak tanda tangan.
+   ============================================================ */
+function cetakLaporanOpname(opnameId) {
+  const o = GK.opnameList().find(x => x.id === opnameId);
+  if (!o) { toast('⚠️ Sesi tidak ditemukan'); return; }
+  const lok = GK.lokasiList().find(l => l.id === o.lokasi_id);
+  const tgl = v => { try { return new Date(v).toLocaleString('id-ID'); } catch { return v || ''; } };
+  const e2 = v => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const its = GK.opnameItem(o.id);
+  const perRak = {};
+  its.forEach(it => { (perRak[it.rak_id] = perRak[it.rak_id] || []).push(it); });
+  let totFisik = 0, totSelisih = 0;
+  const badan = Object.keys(perRak).sort().map(rid => {
+    const label = GK.rakLengkap(rid).label;
+    const rows = perRak[rid].map(it => {
+      const p = GK.produkList().find(x => x.id === it.produk_id) || {};
+      totFisik += Number(it.qty_fisik) || 0;
+      if (Number(it.selisih) !== 0) totSelisih++;
+      return `<tr><td>${e2(label)}</td><td style="text-align:center">${e2(it.level || '')}</td>` +
+        `<td>${e2(p.sku || '')}</td><td>${e2(p.nama || '')}${p.varian ? ' — ' + e2(p.varian) : ''}</td>` +
+        `<td style="text-align:right">${e2(it.qty_sistem)}</td><td style="text-align:right"><b>${e2(it.qty_fisik)}</b></td>` +
+        `<td style="text-align:right">${e2(it.selisih)}</td><td>${e2(it.oleh || '')}</td></tr>`;
+    }).join('');
+    const sub = perRak[rid].reduce((s, x) => s + (Number(x.qty_fisik) || 0), 0);
+    return rows + `<tr class="sub"><td colspan="5">Subtotal ${e2(label)}</td><td style="text-align:right"><b>${sub}</b></td><td></td><td></td></tr>`;
+  }).join('');
+
+  const w = window.open('', '_blank');
+  if (!w) { toast('Izinkan popup untuk mencetak'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Laporan ${e2(o.kode)}</title>
+    <style>
+      body{font-family:-apple-system,'Segoe UI',sans-serif;margin:18px;color:#111;font-size:12px}
+      h1{font-size:18px;margin:0}h2{font-size:13px;margin:16px 0 6px}
+      .meta{color:#444;margin:4px 0 12px}.meta b{color:#111}
+      table{width:100%;border-collapse:collapse}
+      th,td{border:1px solid #999;padding:4px 6px;text-align:left}
+      th{background:#eee}tr.sub td{background:#f5f5f5;font-weight:700}
+      .total{margin-top:10px;font-size:13px}
+      .ttd{display:flex;gap:24px;margin-top:28px}
+      .ttd div{flex:1;text-align:center}.ttd .garis{margin-top:64px;border-top:1px solid #111;padding-top:4px}
+      @media print{.noprint{display:none}body{margin:10px}}
+    </style></head><body>
+    <h1>LAPORAN HASIL OPNAME</h1>
+    <div class="meta">Sesi <b>${e2(o.kode)}</b> · ${e2((lok ? lok.kode + ' — ' + lok.nama : '') + ' · ' + (o.cakupan || 'Semua'))}<br>
+    Mulai: ${e2(tgl(o.mulai))} · ${o.selesai ? 'Selesai: ' + e2(tgl(o.selesai)) : 'Berjalan'} · Oleh: ${e2(o.oleh || '-')}</div>
+    <table><thead><tr><th>Rak</th><th>Lv</th><th>SKU</th><th>Produk</th>
+    <th>Sistem</th><th>Fisik</th><th>Selisih</th><th>Petugas</th></tr></thead><tbody>
+    ${badan || '<tr><td colspan="8">Belum ada item dihitung.</td></tr>'}
+    </tbody></table>
+    <div class="total">Total fisik: <b>${totFisik}</b> pcs · ${its.length} baris · ${totSelisih} baris selisih</div>
+    <div class="ttd"><div>Dihitung oleh<div class="garis">( nama & tanda tangan )</div></div>
+    <div>Diperiksa oleh<div class="garis">( nama & tanda tangan )</div></div></div>
+    <div class="noprint" style="margin-top:16px"><button onclick="window.print()">🖨 Cetak / Simpan PDF</button></div>
+    <script>setTimeout(()=>window.print(),600)<\/script>
+    </body></html>`);
+  w.document.close();
 }
 
 
