@@ -664,8 +664,23 @@ function bukaHitungRak(opnameId, rakId) {
   bukaKerjaOpname(opnameId);
   const sel = document.getElementById('opnameRak');
   if (sel && rakId) {
-    sel.value = rakId;
-    if (sel.dispatchEvent) sel.dispatchEvent(new Event('change'));
+    /* bukaKerjaOpname sudah mengunci dropdown ke cakupan sesi — jangan
+       timpa (dulu tombol "Layar Hitung" dari 3D memaksa rak lain masuk). */
+    let boleh = true;
+    const o = GK.opnameList().find(x => x.id === opnameId);
+    const cak = o ? cakupanSesi(o) : null;
+    if (cak) {
+      if (cak.tipe === 'rak') boleh = (rakId === cak.id);
+      else {
+        const r = GK.rakListLokasi(o.lokasi_id).find(x => x.id === rakId);
+        boleh = !!r && r.zona_id === cak.id;
+      }
+      if (!boleh) toast('⚠️ Rak ini di luar cakupan sesi (' + (o.cakupan || '') + ') — tetap di rak terkunci');
+    }
+    if (boleh) {
+      sel.value = rakId;
+      if (sel.dispatchEvent) sel.dispatchEvent(new Event('change'));
+    }
   }
   renderHitung();
   return true;
