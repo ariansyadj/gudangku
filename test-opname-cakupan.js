@@ -50,6 +50,16 @@ const oSemua = GK.opnameMulai(lok.id, 'Semua', '', '');
 const progSemua = GK.opnameProgres(oSemua.id, lok.id);
 ok(progSemua.total.total === 2, 'progres sesi Semua = 2 item (dapat ' + progSemua.total.total + ')');
 
+// tambah 1 produk lagi di level 2 rak yang sama
+const p3 = GK.produkTambah('SKU-3', 'Kabel', 'C', 'ACC');
+GK.posisiTambah(p3.id, r1.id, 2, 7, '');
+const oLv = GK.opnameMulai(lok.id, 'Level 1', '', r1.id, 1);
+ok(oLv.cakupan_level === 1, 'cakupan_level tersimpan (=1)');
+const progLv = GK.opnameProgres(oLv.id, lok.id);
+ok(progLv.total.total === 1, 'progres sesi level 1 = 1 item (dapat ' + progLv.total.total + ')');
+const oLv0 = GK.opnameMulai(lok.id, 'Rak semua level', '', r1.id, 0);
+ok(GK.opnameProgres(oLv0.id, lok.id).total.total === 2, 'sesi rak level 0 = semua level rak itu');
+
 console.log(LOG.join('\n'));
 if (errs.length) { console.log('\nGAGAL ' + errs.length + ':\n- ' + errs.join('\n- ')); process.exit(1); }
 console.log('\nSEMUA UJI LULUS');

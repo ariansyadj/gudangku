@@ -2115,11 +2115,12 @@ const GK = (() => {
   /* cakupan: 'Semua' | 'Zona A' | 'Rak KWSN-B-B1'
      Disimpan juga zona_id / rak_id supaya progres per zona bisa dihitung
      tanpa parsesi teks cakupan. */
-  function opnameMulai(lokasi_id, cakupan, keterangan, cakupanId) {
+  function opnameMulai(lokasi_id, cakupan, keterangan, cakupanId, cakupanLevel) {
     const n = db.opname.filter(o => o.lokasi_id === lokasi_id).length + 1;
     const o = {
       id: uid(), kode: `OPN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
       lokasi_id, cakupan: cakupan || 'Semua', cakupan_id: cakupanId || '',
+      cakupan_level: Number(cakupanLevel) || 0, // 0 = semua level
       keterangan: keterangan || '',
       status: 'Berjalan', mulai: now(), selesai: null, oleh: db.meta.user || 'admin'
     };
@@ -2221,17 +2222,19 @@ const GK = (() => {
     const lokId = lokasi_id || (db.opname.find(x => x.id === opname_id) || {}).lokasi_id || db.meta.lokasi_aktif;
     const sesi = db.opname.find(x => x.id === opname_id) || {};
     let peta = petaRak(lokId);
-    /* Cakupan sesi ikut menyempitkan progres: sesi rak/zona hanya
-       menghitung rak dalam cakupannya (gauge 3D ikut benar). */
+    /* Cakupan sesi ikut menyempitkan progres: sesi rak/zona/level hanya
+       menghitung yang dalam cakupannya (gauge 3D ikut benar). */
     if (sesi.cakupan_id) {
       const isRak = (db.rak || []).some(r => r.id === sesi.cakupan_id);
       peta = isRak ? peta.filter(pr => pr.rak.id === sesi.cakupan_id)
                    : peta.filter(pr => pr.rak.zona_id === sesi.cakupan_id);
     }
+    const lvSesi = Number(sesi.cakupan_level) || 0;
     (peta || []).forEach(pr => {
       const zonaId = pr.rak.zona_id;
       const g = per[zonaId] || (per[zonaId] = { zona_id: zonaId, label: pr.label, total: 0, sudah: 0, cocok: 0, selisih: 0 });
-      const pos = db.posisi.filter(p => p.rak_id === pr.rak.id && Number(p.qty) > 0);
+      const pos = db.posisi.filter(p => p.rak_id === pr.rak.id && Number(p.qty) > 0 &&
+        (!lvSesi || (Number(p.level) || 0) === lvSesi));
       pos.forEach(p => {
         /* satu item per (produk, level, kotak) */
         const rec = items.find(it => it.rak_id === pr.rak.id && it.produk_id === p.produk_id &&

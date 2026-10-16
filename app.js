@@ -727,40 +727,54 @@ function renderOpname() {
       : '';
   }
 
-  /* Cakupan sesi baru: Semua / satu zona / satu rak (lokasi aktif). */
-  const selCak = $('#opnameCakupan'), selZ = $('#opnameCakupanZona'), selR = $('#opnameCakupanRak');
-  if (selCak && selZ && selR) {
+  /* Cakupan sesi baru: Semua / satu zona / satu rak / satu level (lokasi aktif). */
+  const selCak = $('#opnameCakupan'), selZ = $('#opnameCakupanZona'),
+        selR = $('#opnameCakupanRak'), selL = $('#opnameCakupanLevel');
+  if (selCak && selZ && selR && selL) {
     const zs = GK.zonaList(lokId);
     selZ.innerHTML = zs.length ? zs.map(z => `<option value="${z.id}">${esc(z.kode)} · ${esc(z.nama)}</option>`).join('')
       : '<option value="">— buat zona dulu —</option>';
     const rks = semuaRak(lokId);
     selR.innerHTML = rks.length ? rks.map(r => `<option value="${r.id}">${esc(r.label)}</option>`).join('')
       : '<option value="">— belum ada rak —</option>';
-    const aturCak = () => {
-      selZ.style.display = selCak.value === 'zona' ? '' : 'none';
-      selR.style.display = selCak.value === 'rak' ? '' : 'none';
+    const isiLevelCak = () => {
+      const r = (GK.rakListLokasi(lokId) || []).find(x => x.id === selR.value);
+      const n = r ? (Number(r.level_count) || 1) : 1;
+      let h = '<option value="0">Semua level</option>';
+      for (let i = 1; i <= n; i++) h += `<option value="${i}">Level ${i}</option>`;
+      selL.innerHTML = h;
     };
-    selCak.onchange = aturCak; aturCak();
+    const aturCak = () => {
+      const isRak = selCak.value === 'rak';
+      selZ.style.display = selCak.value === 'zona' ? '' : 'none';
+      selR.style.display = isRak ? '' : 'none';
+      selL.style.display = isRak ? '' : 'none';
+      if (isRak) isiLevelCak();
+    };
+    selCak.onchange = aturCak;
+    selR.onchange = isiLevelCak;
+    aturCak();
   }
 }
 
-function mulaiOpname(zonaId, rakId) {
+function mulaiOpname(zonaId, rakId, level) {
   /* defensif: kalau dipanggil dari handler DOM tanpa argumen, id-nya bisa
      berupa Event. Buang — lebih baik cakupan "Semua" daripada rusak. */
   if (zonaId && typeof zonaId !== 'string') zonaId = '';
   if (rakId && typeof rakId !== 'string') rakId = '';
+  const lv = Number(level) || 0;
   const lokId = GK.getLokasiAktif() || (GK.lokasiList()[0] || {}).id;
   if (!lokId) { toast('Buat lokasi dulu di Master Rak'); return; }
   let cakupan = 'Semua', cakupanId = '';
   if (rakId) {
     const r = (GK.rakList() || []).find(x => x.id === rakId);
     const lab = r ? (GK.rakLengkap(rakId).label + ' · ' + r.kode) : rakId;
-    cakupan = 'Rak ' + lab; cakupanId = rakId;
+    cakupan = (lv ? 'Level ' + lv + ' · Rak ' : 'Rak ') + lab; cakupanId = rakId;
   } else if (zonaId) {
     const z = (GK.zonaList(lokId) || []).find(x => x.id === zonaId);
     cakupan = 'Zona ' + (z ? z.kode + ' · ' + z.nama : zonaId); cakupanId = zonaId;
   }
-  const o = GK.opnameMulai(lokId, cakupan, '', cakupanId);
+  const o = GK.opnameMulai(lokId, cakupan, '', cakupanId, lv);
   toast('Sesi ' + o.kode + ' dibuat — ' + cakupan);
   bukaKerjaOpname(o.id);
   renderOpname();
@@ -799,11 +813,12 @@ function bukaKerjaOpname(id) {
   if (rSesi && Array.from($('#opnameRak').options).some(x => x.value === rSesi.id)) {
     $('#opnameRak').value = rSesi.id;
   }
-  /* KUNCI CAKUPAN: sesi rak → dropdown dikunci; sesi zona → opsi luar
-     zona dibuang. Sesi "Semua" → kunci dibuka lagi (bekas sesi lama). */
-  kunciCakupanOpname(o);
   isiPilihanLevelOpname();
   gantiLevelOpname();
+  /* KUNCI CAKUPAN: sesi rak/level → dropdown dikunci; sesi zona → opsi
+     luar zona dibuang. Sesi "Semua" → kunci dibuka lagi (bekas sesi lama).
+     Wajib sesudah isiPilihanLevelOpname (opsi level baru ada). */
+  kunciCakupanOpname(o);
   renderHitung();
   setTimeout(() => { const el = $('#opnameScanBarang'); if (el) el.focus(); }, 300);
 }
@@ -813,18 +828,27 @@ function bukaKerjaOpname(id) {
 function cakupanSesi(o) {
   if (!o || !o.cakupan_id) return null;
   const raks = GK.rakListLokasi ? GK.rakListLokasi(o.lokasi_id) : [];
-  if (raks.some(r => r.id === o.cakupan_id)) return { tipe: 'rak', id: o.cakupan_id };
-  return { tipe: 'zona', id: o.cakupan_id };
+  if (raks.some(r => r.id === o.cakupan_id))
+    return { tipe: 'rak', id: o.cakupan_id, level: Number(o.cakupan_level) || 0 };
+  return { tipe: 'zona', id: o.cakupan_id, level: 0 };
 }
 function kunciCakupanOpname(o) {
   const sel = $('#opnameRak');
   if (!sel) return;
   const cak = cakupanSesi(o);
+  const selLv = $('#opnameLevel');
   sel.disabled = false;
+  if (selLv) selLv.disabled = false;
   if (!cak) return;
   if (cak.tipe === 'rak') {
     if (Array.from(sel.options).some(x => x.value === cak.id)) sel.value = cak.id;
     sel.disabled = true;
+    /* sesi per level → kunci levelnya juga (opsi sudah diisi per rak). */
+    if (cak.level && selLv) {
+      if (Array.from(selLv.options).some(x => Number(x.value) === cak.level)) selLv.value = String(cak.level);
+      selLv.disabled = true;
+      if (typeof gantiLevelOpname === 'function') gantiLevelOpname();
+    }
   } else {
     const raks = GK.rakListLokasi(o.lokasi_id);
     Array.from(sel.options).forEach(op => {
@@ -2395,7 +2419,8 @@ function pasangEvent() {
     } else if (tipe === 'rak') {
       const rid = $('#opnameCakupanRak') ? $('#opnameCakupanRak').value : '';
       if (!rid) { toast('Pilih raknya dulu'); return; }
-      mulaiOpname('', rid);
+      const lv = $('#opnameCakupanLevel') ? $('#opnameCakupanLevel').value : 0;
+      mulaiOpname('', rid, lv);
     } else mulaiOpname();
   };
   /* rak berubah → pilihan level dibangun ulang, jumlah level tiap rak berbeda.
