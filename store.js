@@ -219,6 +219,7 @@ const GK = (() => {
     const r = returCari(id);
     if (!r) return { ok: false, pesan: 'Data retur tidak ditemukan' };
     if (r.ditutup) return { ok: false, pesan: `Retur ${r.kode} sudah ditutup dengan hasil "${r.kondisi}"` };
+    if (!izin('retur.tentukan', r.lokasi_id)) return { ok: false, pesan: 'Tidak berhak menentukan hasil retur' };
     const k = String(kondisi || '').trim();
     if ([RETUR_KONDISI.LAYAK, RETUR_KONDISI.CACAT, RETUR_KONDISI.TOLAK].indexOf(k) < 0)
       return { ok: false, pesan: 'Hasil harus salah satu: Layak / Cacat / Tolak' };
@@ -497,14 +498,34 @@ const GK = (() => {
     STAF: 'Staf Gudang',
   };
 
-  /* preset akses per peran */
+  /* preset akses per peran — izin spesifik per fitur, bukan cuma buat/ubah/hapus polos */
   const PRESET_AKSES = {
-    // Admin: semua wewenang
-    'Admin':          { cek: true,  buat: true,  ubah: true,  hapus: true  },
-    // Kepala Gudang: bisa ubah/pindah, tidak bisa hapus data
-    'Kepala Gudang':  { cek: true,  buat: true,  ubah: true,  hapus: false },
-    // Staf Gudang: input + pindah barang (pekerjaan harian), tidak bisa hapus
-    'Staf Gudang':    { cek: true,  buat: true,  ubah: true,  hapus: false },
+    'Admin': {
+      'lokasi.tambah': true, 'lokasi.hapus': true,
+      'zona.tambah': true, 'zona.hapus': true,
+      'rak.tambah': true, 'rak.hapus': true,
+      'produk.tambah': true, 'produk.hapus': true,
+      'mutasi.tambah': true, 'opname.tambah': true, 'opname.tutup': true,
+      'retur.masuk': true, 'retur.tentukan': true,
+    },
+    // Kepala Gudang: kelola struktur + operasi, tapi tidak boleh hapus lokasi
+    'Kepala Gudang': {
+      'lokasi.tambah': true, 'lokasi.hapus': false,
+      'zona.tambah': true, 'zona.hapus': true,
+      'rak.tambah': true, 'rak.hapus': true,
+      'produk.tambah': true, 'produk.hapus': false,
+      'mutasi.tambah': true, 'opname.tambah': true, 'opname.tutup': true,
+      'retur.masuk': true, 'retur.tentukan': true,
+    },
+    // Staf Gudang: cuma operasi harian, TIDAK boleh ubah struktur gudang
+    'Staf Gudang': {
+      'lokasi.tambah': false, 'lokasi.hapus': false,
+      'zona.tambah': false, 'zona.hapus': false,
+      'rak.tambah': false, 'rak.hapus': false,
+      'produk.tambah': false, 'produk.hapus': false,
+      'mutasi.tambah': true, 'opname.tambah': true, 'opname.tutup': false,
+      'retur.masuk': true, 'retur.tentukan': false,
+    },
   };
 
   function userList() { return db.users; }
@@ -549,7 +570,9 @@ const GK = (() => {
   }
 
   /* ---------- CEK IZIN ---------- */
-  /* izin(user, aksi, lokasi_id) → true/false */
+  /* izin(aksi, lokasi_id) → true/false.
+     aksi spesifik per fitur: 'lokasi.tambah', 'zona.hapus', 'rak.tambah',
+     'produk.tambah', 'mutasi.tambah', 'opname.tambah', 'retur.masuk', ... */
   function izin(aksi, lokasi_id) {
     const u = userAktif();
     if (!u) return true;                         // belum ada user → bebas
@@ -1297,11 +1320,13 @@ const GK = (() => {
 
   /* ---------- LOKASI ---------- */
   function lokasiTambah(nama, kode) {
+    if (!izin('lokasi.tambah')) return { ok: false, pesan: 'Tidak berhak menambah lokasi' };
     const r = { id: uid(), nama, kode: kode || nama.slice(0, 4).toUpperCase() };
     db.lokasi.push(r); logAksi('lokasi.tambah', r.nama); save(); return r;
   }
   function lokasiList() { return db.lokasi; }
   function lokasiHapus(id) {
+    if (!izin('lokasi.hapus')) return { ok: false, pesan: 'Tidak berhak menghapus lokasi' };
     db.lokasi = db.lokasi.filter(x => x.id !== id);
     const zids = db.zona.filter(z => z.lokasi_id === id).map(z => z.id);
     db.zona = db.zona.filter(z => z.lokasi_id !== id);
@@ -1313,6 +1338,7 @@ const GK = (() => {
 
   /* ---------- ZONA ---------- */
   function zonaTambah(lokasi_id, nama, kode) {
+    if (!izin('zona.tambah')) return { ok: false, pesan: 'Tidak berhak menambah zona' };
     const r = { id: uid(), lokasi_id, nama, kode: kode || nama.slice(0, 3).toUpperCase() };
     db.zona.push(r); logAksi('zona.tambah', r.nama); save(); return r;
   }
@@ -1320,6 +1346,7 @@ const GK = (() => {
     return lokasi_id ? db.zona.filter(z => z.lokasi_id === lokasi_id) : db.zona;
   }
   function zonaHapus(id) {
+    if (!izin('zona.hapus')) return { ok: false, pesan: 'Tidak berhak menghapus zona' };
     db.zona = db.zona.filter(z => z.id !== id);
     const rids = db.rak.filter(r => r.zona_id === id).map(r => r.id);
     db.rak = db.rak.filter(r => r.zona_id !== id);
@@ -1329,6 +1356,7 @@ const GK = (() => {
 
   /* ---------- RAK ---------- */
   function rakTambah(zona_id, kode, nama, level_count) {
+    if (!izin('rak.tambah')) return { ok: false, pesan: 'Tidak berhak menambah rak' };
     /* tata = null → posisi dihitung grid otomatis di 3D.
        tata = {x, z, rot} → posisi manual (denah 2D / geser di 3D). */
     const r = { id: uid(), zona_id, kode, nama: nama || kode, level_count: level_count || 1, tata: null };
@@ -1447,6 +1475,7 @@ const GK = (() => {
     }).sort((a, b) => a.label.localeCompare(b.label));
   }
   function rakHapus(id) {
+    if (!izin('rak.hapus')) return { ok: false, pesan: 'Tidak berhak menghapus rak' };
     backupSimpan('sebelum hapus rak ' + id);
     db.rak = db.rak.filter(r => r.id !== id);
     db.posisi = db.posisi.filter(p => p.rak_id !== id);
@@ -1635,6 +1664,7 @@ const GK = (() => {
      baris dobel yangikin muncul di daftar produk.
      Kalau SKU sudah ada, kembalikan produk yang sudah ada — bukan bikin baru. */
   function produkTambah(sku, nama, varian, kategori, satuan) {
+    if (!izin('produk.tambah')) return { ok: false, pesan: 'Tidak berhak menambah produk' };
     const s = String(sku || '').trim();
     const ada = produkBySku(s);
     if (ada) return ada;
@@ -1759,14 +1789,17 @@ const GK = (() => {
     return { baru, update, barcodeMasuk, barcodeGagal };
   }
   function produkHapus(id) {
-      db.produk = db.produk.filter(p => p.id !== id);
-      db.posisi = db.posisi.filter(p => p.produk_id !== id);
-      logAksi('produk.hapus', id); save();
-    }
+    if (!izin('produk.hapus')) return { ok: false, pesan: 'Tidak berhak menghapus produk' };
+    db.produk = db.produk.filter(p => p.id !== id);
+    db.posisi = db.posisi.filter(p => p.produk_id !== id);
+    logAksi('produk.hapus', id); save();
+    return { ok: true };
+  }
   /* Hapus SELURUH master produk (mis. hasil impor salah file).
      Posisi rak ikut dibersihkan; riwayat (mutasi/opname) dibiarkan
      sebagai arsip — tampilan sudah tahan produk hilang. */
   function produkHapusSemua() {
+    if (!izin('produk.hapus')) return { ok: false, pesan: 'Tidak berhak menghapus produk' };
     const nProduk = db.produk.length;
     if (!nProduk) return { ok: false, pesan: 'Tidak ada produk', dihapus: 0, posisi: 0 };
     backupSimpan('sebelum hapus semua produk (' + nProduk + ')');
@@ -1994,6 +2027,7 @@ const GK = (() => {
   const TIPE = { MASUK: 'Masuk', KELUAR: 'Keluar', PINDAH: 'Pindah Rak', RUSAK: 'Rusak', SERVIS: 'Servis', RETUR: 'Retur' };
 
   function mutasiTambah(produk_id, rak_id, tipe, qty, ref, alasan, level) {
+    if (!izin('mutasi.tambah', lokasiDariRak(rak_id))) return { ok: false, pesan: 'Tidak berhak mencatat mutasi stok' };
     const q = Number(qty);
 
     if (tipe === TIPE.MASUK) {
@@ -2020,8 +2054,128 @@ const GK = (() => {
     return limit ? db.mutasi.slice(0, limit) : db.mutasi;
   }
 
+  /* ============================================================
+     RIAWAT STOK — timeline gabungan gerak stok
+     Sumber: mutasi (masuk/keluar/pindah/...) + stok_sistem_meta (impor)
+     + opname_item (hitung fisik). Setiap baris = satu gerak.
+     ============================================================ */
+  function riwayatStok(opsi) {
+    const lokId = (opsi && opsi.lokasi_id) || getLokasiAktif();
+    const items = [];
+
+    /* 1. Mutasi — gerak stok per rak */
+    db.mutasi.forEach(m => {
+      const p = db.produk.find(x => x.id === m.produk_id);
+      const r = m.rak_id ? rakLengkap(m.rak_id) : null;
+      /* qty signed: masuk positif, keluar/pindah negatif */
+      let qty = Math.abs(Number(m.qty || 0));
+      if (m.tipe === 'Keluar' || m.tipe === 'Rusak' || m.tipe === 'Servis' || m.tipe === 'Retur') qty = -qty;
+      items.push({
+        waktu: m.waktu,
+        produk_id: m.produk_id,
+        sku: p ? p.sku : '-',
+        nama: p ? p.nama : '-',
+        varian: p && p.varian ? p.varian : '',
+        kategori: p && p.kategori ? p.kategori : '',
+        rak_id: m.rak_id || '',
+        rak_kode: r && r.rak ? r.rak.kode : '-',
+        rak_label: r ? r.label : '-',
+        zona_kode: r && r.zona ? r.zona.kode : '-',
+        level: m.level || 0,
+        slot: m.slot || '',
+        tipe: m.tipe || 'Masuk',
+        qty: qty,
+        ref: m.ref || '',
+        alasan: m.alasan || '',
+        oleh: m.oleh || db.meta.user || 'admin',
+        sumber: 'mutasi'
+      });
+    });
+
+    /* 2. Impor stok sistem — baris ringkasan per batch */
+    db.stok_sistem_meta.forEach(meta => {
+      if (lokId && meta.lokasi_id !== lokId) return;
+      items.push({
+        waktu: meta.waktu,
+        produk_id: '',
+        sku: '(impor)',
+        nama: 'Impor Stok Sistem',
+        varian: '',
+        kategori: '',
+        rak_id: '',
+        rak_kode: '-',
+        rak_label: 'Sistem',
+        zona_kode: '-',
+        level: 0,
+        slot: '',
+        tipe: 'Impor Sistem',
+        qty: meta.totalUnit || 0,
+        ref: meta.batch || '',
+        alasan: 'Impor stok awal (' + (meta.sumber || '-') + ')',
+        oleh: meta.oleh || db.meta.user || 'admin',
+        sumber: 'impor'
+      });
+    });
+
+    /* 3. Opname — hasil hitung fisik per item */
+    db.opname.forEach(opn => {
+      if (lokId && opn.lokasi_id !== lokId) return;
+      db.opname_item.filter(x => x.opname_id === opn.id).forEach(x => {
+        const p = db.produk.find(y => y.id === x.produk_id);
+        const r = x.rak_id ? rakLengkap(x.rak_id) : null;
+        items.push({
+          waktu: opn.selesai || opn.mulai,
+          produk_id: x.produk_id,
+          sku: p ? p.sku : '-',
+          nama: p ? p.nama : '-',
+          varian: p && p.varian ? p.varian : '',
+          kategori: p && p.kategori ? p.kategori : '',
+          rak_id: x.rak_id || '',
+          rak_kode: r && r.rak ? r.rak.kode : '-',
+          rak_label: r ? r.label : '-',
+          zona_kode: r && r.zona ? r.zona.kode : '-',
+          level: x.level || 0,
+          slot: x.slot || '',
+          tipe: 'Opname',
+          qty: Number(x.qty_fisik || 0),
+          ref: opn.kode || '',
+          alasan: 'Hitung fisik: ' + Number(x.qty_fisik || 0) + ' pcs',
+          oleh: opn.oleh || db.meta.user || 'admin',
+          sumber: 'opname'
+        });
+      });
+    });
+
+    /* Urut waktu terlama dulu untuk hitung running balance */
+    items.sort((a, b) => new Date(a.waktu) - new Date(b.waktu));
+
+    /* Running balance per produk+rak (hanya mutasi yang punya produk_id) */
+    const bal = {};
+    items.forEach(it => {
+      if (!it.produk_id || !it.rak_id) { it.stok_setelah = '-'; return; }
+      const key = it.produk_id + '|' + it.rak_id + '|' + (it.level || 0) + '|' + (it.slot || '');
+      bal[key] = (bal[key] || 0) + it.qty;
+      it.stok_setelah = bal[key];
+    });
+
+    /* Kembalikan urut terbaru dulu */
+    items.sort((a, b) => new Date(b.waktu) - new Date(a.waktu));
+
+    /* Filter */
+    if (opsi) {
+      if (opsi.tanggal_dari) items = items.filter(i => i.waktu >= opsi.tanggal_dari);
+      if (opsi.tanggal_sampai) items = items.filter(i => i.waktu <= opsi.tanggal_sampai);
+      if (opsi.produk_id) items = items.filter(i => i.produk_id === opsi.produk_id);
+      if (opsi.rak_id) items = items.filter(i => i.rak_id === opsi.rak_id);
+      if (opsi.tipe) items = items.filter(i => i.tipe === opsi.tipe);
+    }
+
+    return items;
+  }
+
   /* barang masuk dengan pilihan level + kotak */
   function mutasiTambahMasuk(produk_id, rak_id, level, qty, ref, slot) {
+    if (!izin('mutasi.tambah', lokasiDariRak(rak_id))) return { ok: false, pesan: 'Tidak berhak mencatat barang masuk' };
     const q = Number(qty), lv = Number(level) || 1, sl = slot || '';
     tambahStok(produk_id, rak_id, lv, q, sl);
     const lab = rakLengkap(rak_id).label;
@@ -2054,7 +2208,7 @@ const GK = (() => {
     // cek hak akses
     const lokAsal = lokasiDariRak(rak_asal);
     const lokTujuan = lokasiDariRak(rak_tujuan);
-    if (!izin('ubah', lokAsal) || !izin('ubah', lokTujuan))
+    if (!izin('mutasi.tambah', lokAsal) || !izin('mutasi.tambah', lokTujuan))
       return { ok: false, pesan: 'Tidak berhak memindah barang di lokasi ini' };
 
     /* Validasi level tujuan DI AWAL, sebelum stok digurangi. Kalau dicek
@@ -2116,6 +2270,7 @@ const GK = (() => {
      Disimpan juga zona_id / rak_id supaya progres per zona bisa dihitung
      tanpa parsesi teks cakupan. */
   function opnameMulai(lokasi_id, cakupan, keterangan, cakupanId, cakupanLevel) {
+    if (!izin('opname.tambah', lokasi_id)) return { ok: false, pesan: 'Tidak berhak memulai opname di lokasi ini' };
     const n = db.opname.filter(o => o.lokasi_id === lokasi_id).length + 1;
     const o = {
       id: uid(), kode: `OPN-${new Date().getFullYear()}-${String(n).padStart(3, '0')}`,
@@ -2318,9 +2473,12 @@ const GK = (() => {
   }
   function opnameTutup(id) {
     const o = db.opname.find(x => x.id === id);
+    if (!o) return { ok: false, pesan: 'Opname tidak ditemukan' };
+    if (!izin('opname.tutup', o.lokasi_id)) return { ok: false, pesan: 'Tidak berhak menutup opname di lokasi ini' };
     if (o) { o.status = 'Selesai'; o.selesai = now(); }
     backupSimpan('tutup opname ' + (o ? o.kode : id));
     logAksi('opname.tutup', id); save();
+    return { ok: true };
   }
 
   /* ============================================================
@@ -2826,6 +2984,7 @@ const GK = (() => {
     FREK, jadwalTambah, jadwalList, jadwalHapus, jadwalSelesai, cekPengingat, hariFrekuensi,
     // laporan
     ringkasan, laporanSelisih,
+    riwayatStok,
     // cek konsistensi
     cekKonsistensi, ringkasAngka, bersihkanCacat, gabungSkuDuplikat,
     // stok sistem (iNOX) & bandingkan

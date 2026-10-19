@@ -1,14 +1,10 @@
 /* ============================================================
    alur.js — ALUR KERJA GUDANGKU
    ------------------------------------------------------------
-   1. DOCK SCAN GLOBAL — satu kolom scan untuk semua halaman.
-      Scanner Bluetooth = keyboard-wedge (ketik + Enter). Kalau tiap
-      halaman punya input sendiri, petugas harus mengulang ketik untuk
-      tiap form. Satu dock global + fokus otomatis tiap pindah halaman.
-   2. UNDO — pembatalan aksi terakhir (pindah/masuk/keluar).
+   1. UNDO — pembatalan aksi terakhir (pindah/masuk/keluar).
       Salah scan saat gudang ramai itu fatal tanpa cara balik.
-   3. RIWAYAT PER BARANG — mutasi satu barang, sekali lihat.
-   4. KAPASITAS LEVEL — penanda level yang sudah penuh supaya "Masuk"
+   2. RIWAYAT PER BARANG — mutasi satu barang, sekali lihat.
+   3. KAPASITAS LEVEL — penanda level yang sudah penuh supaya "Masuk"
       ditolak lebih awal dengan pesan jelas.
    Semua menulis lewat GK.* — tidak ada jalur data kedua.
    ============================================================ */
@@ -24,131 +20,9 @@
   function konfirmasi(p, j, ya, l) { if (typeof window.konfirmasi === 'function') window.konfirmasi(p, j, ya, l); }
 
   /* ============================================================
-     1. DOCK SCAN GLOBAL
+     1. UNDO — pembatalan aksi terakhir
      ============================================================ */
-  /* WAJIB cek id NYATA di index.html — dulu dipakai '#mskProduk',
-     '#trfScan', '#petakanScan' yang tidak pernah ada → dock tidak pernah
-     mengarah ke halaman itu. */
-  var SCAN_TARGET = {
-    home: '#scanCepat', scan: '#scanUtama',
-    masuk: '#masukScanRak', keluar: '#keluarScanRak',
-    pindah: '#pdScanRak', opname: '#opnameScanBarang',
-    peta: '#pkScanRak', '3d': '#s3dCari'
-  };
-  function pasangDock() {
-    if (document.getElementById('scanDock')) return;
-    var d = document.createElement('div');
-    d.id = 'scanDock';
-    d.className = 'scan-dock tampil';
-    d.innerHTML =
-      '<button type="button" class="scan-dock-btn" id="scanDockBtn" aria-label="Proses scan">⌕</button>' +
-      '<input type="text" id="scanDockInput" class="scan-dock-input" autocomplete="off" placeholder="Scan / ketik di sini…">' +
-      '<button type="button" class="btn-mini" id="scanDockUndo" title="Batalkan aksi terakhir (Ctrl+Z)">↺ Undo</button>';
-    document.body.appendChild(d);
-    var inp = document.getElementById('scanDockInput');
-    document.getElementById('scanDockBtn').onclick = function () { kirimScan(inp.value); inp.value = ''; };
-    inp.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); kirimScan(inp.value); inp.value = ''; }
-    });
-    document.getElementById('scanDockUndo').onclick = function () { undo(); };
-  }
-  function halamanAktif() {
-    var p = document.querySelector('.page.active');
-    return p ? String(p.id || '').replace('page-', '') : 'home';
-  }
-  function fokuskanDock() {
-    var dock = document.getElementById('scanDock');
-    if (!dock) return;
-    dock.classList.add('tampil');
-    var sel = SCAN_TARGET[halamanAktif()] || '';
-    /* WAJIB cek element-nya benar-benar TERLIHAT. Kolom scan opname ada di
-       DOM sejak awal tapi panel hitungnya masih display:none → kalau hanya
-       "ada di DOM", dock terlihat siap menerima scan padahal tidak ada yang
-       akan terjadi. Itu sebabnya scan di opname terasa "sama saja dengan
-       menu awal". */
-    var el = sel ? document.querySelector(sel) : null;
-    var kelihatan = !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
-    dock.classList.toggle('ada-tujuan', kelihatan);
-  }
-  /* Enter dari scanner diarahkan ke dock, lalu dock meneruskan ke halaman aktif */
-  function pasangEnterGlobal() {
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter') return;
-      var t = e.target;
-      if (!t || t.tagName !== 'INPUT') return;
-      if (t.id === 'scanDockInput') return;                 /* sudah ditangani dock */
-      var dockInp = document.getElementById('scanDockInput');
-      if (!dockInp) return;
-      /* kalau input halaman punya aksi sendiri (tombol scan / form), biarkan;
-         kalau tidak, teruskan ke dock */
-      var adaTombol = t.parentNode && t.parentNode.querySelector('.btn-scan, button');
-      if (adaTombol) return;
-      kirimScan(t.value);
-      t.value = '';
-    }, true);
-  }
-  /* SKU/barcode/nama → produk, lalu fokuskan 3D ke rak-nya */
-  function fokuskanDariSKU(teks) {
-    var g = G(); if (!g) return;
-    var ket = String(teks || '').trim().toLowerCase();
-    if (!ket) return;
-    var prod = (g.produkList() || []).filter(function (p) {
-      return String(p.sku || '').toLowerCase() === ket || String(p.barcode || '') === teks ||
-        String(p.nama || '').toLowerCase().indexOf(ket) >= 0;
-    })[0];
-    if (prod) fokuskanRak(prod.id);
-  }
-
-  function kirimScan(teks) {
-    var t = String(teks || '').trim();
-    if (!t) return;
-    var hal = halamanAktif();
-    /* Di halaman Opname: kalau belum ada layar hitung terbuka, buka dulu
-       sesi yang sedang berjalan. Tanpa ini scan masuk ke input yang tidak
-       terlihat (panel masih display:none) dan staff merasa seperti
-       scan di menu awal — tidak ada yang terjadi. */
-    if (hal === 'opname' && typeof window.siapkanOpnameUntukScan === 'function') {
-      window.siapkanOpnameUntukScan();
-    }
-    var sel = SCAN_TARGET[hal] || '';
-    var target = sel ? document.querySelector(sel) : null;
-    if (target) {
-      target.value = t;
-      target.dispatchEvent(new Event('input'));
-      /* PENTING: pilih SATU cara. Klik tombol DAN Enter sekaligus memanggil
-         handler yang sama dua kali → satu scan terhitung 2x.
-         Klik HANYA tombol .btn-scan — jangan tombol lain (mis. #s3dClear
-         "BERSIH" yang justru menghapus isi kolom), dan jangan Enter kalau
-         inputnya sudah bereaksi pada event 'input'. */
-      var btn = target.parentNode && target.parentNode.querySelector('.btn-scan');
-      if (btn) btn.click();
-      else target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      /* Di halaman 3D, scan juga harus memindahkan kamera ke rak barang itu. */
-      if (hal === '3d') fokuskanDariSKU(t);
-      return;
-    }
-    /* fallback: cari produk di seluruh data lalu buka halaman Cari */
-    var g = G(); if (!g) return;
-    var ket = t.toLowerCase();
-    var prod = (g.produkList() || []).filter(function (p) {
-      return String(p.sku || '').toLowerCase() === ket || String(p.barcode || '') === t ||
-        String(p.nama || '').toLowerCase().indexOf(ket) >= 0;
-    })[0];
-    if (!prod) { toast('⚠️ "' + t + '" tidak dikenali di halaman ini'); return; }
-    if (typeof window.pindahPage === 'function') window.pindahPage('scan');
-    var el = document.getElementById('scanUtama');
-    if (el) {
-      el.value = t;
-      el.dispatchEvent(new Event('input'));
-      var b = document.getElementById('btnScanUtama');
-      if (b) b.click();
-    }
-    fokuskanRak(prod.id);
-  }
-
-  /* Saran #8: hasil scan langsung membawa 3D ke rak barang itu.
-     Hanya kalau halaman 3D sedang aktif — kalau tidak, cukup simpan
-     "rak terakhir hasil scan" supaya 3D bisa langsung ke sana saat dibuka. */
+  var BATAS_UNDO = 25;
   var RAK_TERAKHIR = null;
   function fokuskanRak(produkId) {
     var g = G(); if (!g) return;
@@ -196,10 +70,11 @@
     badgeUndo();
   }
   function badgeUndo() {
-    var b = document.getElementById('scanDockUndo');
-    if (!b) return;
     var n = undoStack.length;
-    b.textContent = n ? '↺ Undo (' + n + ')' : '↺ Undo';
+    if (typeof window.toast === 'function' && n && !window._undoTold) {
+      window._undoTold = true;
+      setTimeout(function () { window._undoTold = false; }, 3000);
+    }
   }
   function undo() {
     if (!undoStack.length) { toast('Tidak ada aksi untuk dibatalkan'); return; }
@@ -295,18 +170,7 @@
      ============================================================ */
   function boot() {
     refreshKapasitas();
-    pasangDock();
-    pasangEnterGlobal();
-    fokuskanDock();
     pasangPemantau();
-    if (typeof window.pindahPage === 'function') {
-      var asli = window.pindahPage;
-      window.pindahPage = function () {
-        var r = asli.apply(this, arguments);
-        setTimeout(fokuskanDock, 30);
-        return r;
-      };
-    }
     document.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'z') { e.preventDefault(); undo(); }
     });
@@ -317,7 +181,7 @@
     catatUndo: catatUndo, undo: undo, undoMutasi: undoMutasi,
     riwayatBarang: riwayatBarang,
     isiLevel: isiLevel, levelPenuh: levelPenuh, KAPASITAS_LEVEL: KAPASITAS_LEVEL,
-    kirimScan: kirimScan, pasang: boot,
+    pasang: boot,
     rakTerakhir: rakTerakhir, fokuskanRak: fokuskanRak,
     pingKapasitas: function () { refreshKapasitas(); return KAPASITAS_LEVEL; },
     kapasitas: function () { return KAPASITAS_LEVEL; },

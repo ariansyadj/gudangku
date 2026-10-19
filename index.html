@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" sizes="64x64" href="ikon/favicon-64.png">
 <link rel="icon" type="image/png" sizes="192x192" href="ikon/icon-192.png">
 <title>GudangKu by iNOX</title>
-<link rel="stylesheet" href="style.css?v=149">
-<link rel="stylesheet" href="scene3d.css?v=149">
+<link rel="stylesheet" href="style.css?v=164">
+<link rel="stylesheet" href="scene3d.css?v=164">
 </head>
 <body>
 
@@ -41,9 +41,6 @@
 
       <div id="loginError" class="login-error"></div>
       <button class="btn-primary" id="btnLogin">Masuk</button>
-
-      <button type="button" class="login-pilih" id="btnPilihUser">👤 Pilih dari daftar pengguna</button>
-      <div id="loginDaftarUser" class="login-daftar"></div>
     </div>
 
     <p class="login-info">
@@ -73,6 +70,8 @@
     <strong>Menu</strong>
     <button id="btnTutupDrawer" class="icon-btn">✕</button>
   </div>
+
+  <div class="menu-kat">Operasi</div>
   <a data-page="home" class="nav-item active">🏠 Beranda</a>
   <a data-page="scan" class="nav-item">🔍 Cari / Scan</a>
   <a data-page="masuk" class="nav-item">📥 Barang Masuk</a>
@@ -81,17 +80,26 @@
   <a data-page="transfer" class="nav-item">🔁 Transfer Antar Lokasi</a>
   <a data-page="opname" class="nav-item">📋 Opname</a>
   <a data-page="retur" class="nav-item">↩ Retur <span id="badgeRetur" class="nav-badge"></span></a>
+
+  <div class="menu-kat">Gudang</div>
   <a data-page="rak" class="nav-item">🗄️ Master Rak</a>
   <a data-page="label" class="nav-item">🏷️ Cetak Label Rak</a>
   <a data-page="peta" class="nav-item">🗺️ Peta Rak</a>
   <a data-page="3d" class="nav-item">🏙️ Tampilan 3D</a>
+
+  <div class="menu-kat">Data &amp; Laporan</div>
   <a data-page="produk" class="nav-item">📦 Produk</a>
   <a data-page="laporan" class="nav-item">📊 Laporan</a>
   <a data-page="banding" class="nav-item">🔍 Bandingkan Sistem</a>
   <a data-page="notif" class="nav-item">🔔 Notifikasi <span id="badgeNotif" class="nav-badge"></span></a>
-  <div class="drawer-sep"></div>
+  <a data-page="riwayat" class="nav-item">📜 Riwayat Stok</a>
+  <a data-page="riwayat-produk" class="nav-item">📦 Riwayat Per Produk</a>
+
+  <div class="menu-kat">Sistem</div>
   <a data-page="hakakses" class="nav-item">🔐 Hak Akses</a>
   <a data-page="pengaturan" class="nav-item">⚙️ Pengaturan</a>
+
+  <div class="drawer-sep"></div>
 </nav>
 <div class="overlay" id="overlay"></div>
 
@@ -895,6 +903,53 @@
     </div>
   </section>
 
+  <!-- ============ RIAWAT STOK ============ -->
+  <section class="page" id="page-riwayat">
+    <h1 class="page-title">📜 Riwayat Stok</h1>
+    <div class="card">
+      <div class="card-head">
+        <h2>Filter</h2>
+        <span>
+          <input type="date" id="rhTglDari">
+          <input type="date" id="rhTglSampai">
+          <select id="rhProduk"><option value="">Semua Produk</option></select>
+          <select id="rhRak"><option value="">Semua Rak</option></select>
+          <select id="rhTipe"><option value="">Semua Tipe</option></select>
+          <button class="btn-mini" id="rhReset">Reset</button>
+          <button class="btn-mini" id="rhEkspor">⬇ CSV</button>
+          <button class="btn-mini" id="rhEksporXls" style="background:#dcfce7;color:#15803d">📊 Excel</button>
+        </span>
+      </div>
+      <p class="hint" style="margin-top:0">
+        Setiap baris = satu gerak stok (masuk, keluar, pindah rak, opname, impor).
+        Stok setelah dihitung running balance per produk + rak + level.
+      </p>
+    </div>
+    <div id="rhKosong" class="empty" style="display:none">Tidak ada gerak stok untuk filter yang dipilih.</div>
+    <div id="listRiwayat" class="list"></div>
+  </section>
+
+  <!-- ============ RIAWAT PER PRODUK ============ -->
+  <section class="page" id="page-riwayat-produk">
+    <h1 class="page-title">📦 Riwayat Per Produk</h1>
+    <div class="card">
+      <div class="card-head">
+        <h2>Pilih Produk</h2>
+        <span>
+          <select id="rpProduk"><option value="">— pilih produk —</option></select>
+          <button class="btn-mini" id="rpEkspor">⬇ CSV</button>
+          <button class="btn-mini" id="rpEksporXls" style="background:#dcfce7;color:#15803d">📊 Excel</button>
+        </span>
+      </div>
+      <p class="hint" style="margin-top:0">
+        Semua gerak stok untuk satu produk: masuk, keluar, pindah rak, opname, dan impor sistem.
+        Stok setelah dihitung running balance per rak + level.
+      </p>
+    </div>
+    <div id="rpKosong" class="empty" style="display:none">Pilih produk dulu untuk melihat riwayatnya.</div>
+    <div id="listRiwayatProduk" class="list"></div>
+  </section>
+
   <!-- ============ HAK AKSES ============ -->
   <section class="page" id="page-hakakses">
     <h1 class="page-title">🔐 Hak Akses</h1>
@@ -924,13 +979,26 @@
       <div id="haLokasi" class="list"></div>
       <p class="hint">Kosongkan = tidak ada akses lokasi (kecuali Admin).</p>
 
-      <label>Akses (CRUD)</label>
+      <label>Akses per Fitur</label>
       <div class="izin-grid">
-        <label class="izin-item"><input type="checkbox" id="haCek" checked> <span>Lihat</span></label>
-        <label class="izin-item"><input type="checkbox" id="haBuat" checked> <span>Tambah</span></label>
-        <label class="izin-item"><input type="checkbox" id="haUbah"> <span>Ubah</span></label>
-        <label class="izin-item"><input type="checkbox" id="haHapus"> <span>Hapus</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturLokasiTambah" checked> <span>Tambah Lokasi</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturLokasiHapus"> <span>Hapus Lokasi</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturZonaTambah" checked> <span>Tambah Zona</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturZonaHapus"> <span>Hapus Zona</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturRakTambah" checked> <span>Tambah Rak</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturRakHapus"> <span>Hapus Rak</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturProdukTambah" checked> <span>Tambah Produk</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturProdukHapus"> <span>Hapus Produk</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturMutasiTambah" checked> <span>Masuk/Keluar Stok</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturOpnameTambah" checked> <span>Mulai Opname</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturOpnameTutup"> <span>Tutup Opname</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturReturMasuk" checked> <span>Terima Retur</span></label>
+        <label class="izin-item"><input type="checkbox" id="haFiturReturTentukan"> <span>Tentukan Hasil Retur</span></label>
       </div>
+      <p class="hint" style="font-size:11px;color:#64748b;margin-top:6px">
+        Staf Gudang = hanya operasi harian (masuk/keluar, opname, terima retur).<br>
+        Tidak boleh ubah struktur gudang (lokasi, zona, rak, produk).
+      </p>
       <button class="btn-primary" id="btnHaTambah">Tambah Pengguna</button>
     </div>
 
@@ -1095,20 +1163,20 @@
   </div>
 </div>
 
-<script src="xlsx.js?v=149"></script>
-<script src="xlsx-baca.js?v=149"></script>
-<script src="barcode.js?v=149"></script>
-<script src="suara.js?v=149"></script>
-<script src="qr.js?v=149"></script>
-<script src="store.js?v=149"></script>
-<script src="supa.js?v=149"></script>
-<script src="lib/three.min.js?v=149"></script>
-<script src="lib/OrbitControls.js?v=149"></script>
-<script src="gambar/logo-inox-data.js?v=149"></script>
-<script src="scene3d.js?v=149"></script>
-<script src="scene3d-ops.js?v=149"></script>
-<script src="alur.js?v=149"></script>
-<script src="pwa.js?v=149"></script>
-<script src="app.js?v=149"></script>
+<script src="xlsx.js?v=164"></script>
+<script src="xlsx-baca.js?v=164"></script>
+<script src="barcode.js?v=164"></script>
+<script src="suara.js?v=164"></script>
+<script src="qr.js?v=164"></script>
+<script src="store.js?v=164"></script>
+<script src="supa.js?v=164"></script>
+<script src="lib/three.min.js?v=164"></script>
+<script src="lib/OrbitControls.js?v=164"></script>
+<script src="gambar/logo-inox-data.js?v=164"></script>
+<script src="scene3d.js?v=164"></script>
+<script src="scene3d-ops.js?v=164"></script>
+<script src="alur.js?v=164"></script>
+<script src="pwa.js?v=164"></script>
+<script src="app.js?v=164"></script>
 </body>
 </html>

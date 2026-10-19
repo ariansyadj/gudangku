@@ -704,10 +704,23 @@
       for (k = 0; k < H; k++) (k < 2 ? zb : zs).push([xDinding, k + 0.5, i, 1, 1, 1]);
     for (i = zBelakang; i <= zDepan; i++)
       for (k = 0; k < H; k++) (k < 2 ? zb : zd).push([xKiri, k + 0.5, i, 1, 1, 1]);
-    var mB = batch(zb, DINDING2), mD = batch(zd, DINDING);
-    if (mB) g.add(mB); if (mD) g.add(mD);
-    var mS = batch(zs, DINDING);
-    if (mS) { mS.castShadow = false; g.add(mS); }
+    var pBack = [], pLeft = [], pRight = [];
+    for (i = xKiri; i <= xDinding; i++)
+      for (k = 0; k < H; k++) pBack.push([i, k + 0.5, zBelakang, 1, 1, 1]);
+    for (i = zBelakang; i <= zDepan; i++)
+      for (k = 0; k < H; k++) pLeft.push([xKiri, k + 0.5, i, 1, 1, 1]);
+    for (i = zBelakang; i <= zDepan; i++)
+      for (k = 0; k < H; k++) pRight.push([xDinding, k + 0.5, i, 1, 1, 1]);
+    var mBack = batch(pBack, DINDING, { _w: 'back' }), mLeft = batch(pLeft, DINDING, { _w: 'left' }), mRight = batch(pRight, DINDING, { _w: 'right' });
+    if (mBack) g.add(mBack); if (mLeft) g.add(mLeft); if (mRight) g.add(mRight);
+    S.dindingBelakang = mBack;
+    S.dindingKiri = mLeft;
+    S.dindingKanan = mRight;
+
+    /* Pusat dinding tiap sisi, dipakai hitung mana dinding yang dihadap kamera */
+    S.dCBack = [(xKiri + xDinding) / 2, H / 2, zBelakang];
+    S.dCLeft = [xKiri, H / 2, (zBelakang + zDepan) / 2];
+    S.dCRight = [xDinding, H / 2, (zBelakang + zDepan) / 2];
 
     /* ================= PILAR SUDUT: DIHAPUS =================
        Dulu ada 4 pilar berwarna (warna zona) di sudut ruangan. selain
@@ -1669,6 +1682,33 @@
     if (S.hit.length) {
       var k = 1 + Math.sin(now / 220) * 0.025;
       S.hit.forEach(function (h) { h.scale.x = (RX + 0.12) * k; h.scale.z = (RZ + 0.12) * k; });
+    }
+    /* Dinding yang dihadap kamera → transparan, sisanya pakat.
+       Pakai Raycaster, tapi dicoret tiap 3 frame supaya tidak bikin lag. */
+    if (S.camera && S.dindingBelakang) {
+      if (!(S.frmN % 3)) {
+        var cp = new THREE.Vector3();
+        S.camera.getWorldPosition(cp);
+        var best = null, bd = Infinity;
+        [{ m: S.dindingBelakang, c: S.dCBack }, { m: S.dindingKiri, c: S.dCLeft }, { m: S.dindingKanan, c: S.dCRight }].forEach(function (w) {
+          if (w.m && w.c) {
+            var d = cp.distanceTo(new THREE.Vector3(w.c[0], w.c[1], w.c[2]));
+            if (d < bd) { bd = d; best = w.m; }
+          }
+        });
+        S.wallTerhadap = best;
+      }
+      if (S.wallTerhadap) {
+        [S.dindingBelakang, S.dindingKiri, S.dindingKanan].forEach(function (m) {
+          if (m && m.material) {
+            var transparan = (m === S.wallTerhadap);
+            if (m.material.transparent !== transparan || m.material.opacity !== (transparan ? 0.15 : 1)) {
+              m.material.transparent = transparan;
+              m.material.opacity = transparan ? 0.15 : 1;
+            }
+          }
+        });
+      }
     }
     S.renderer.render(S.scene, S.camera);
     monitorFrame(now);
